@@ -25,7 +25,7 @@ export const PIE_BOY_BINDINGS = {
   "pieBoy.radio.next": { defaultKeys: "n" },
   "pieBoy.radio.volumeUp": { defaultKeys: ["+", "="] },
   "pieBoy.radio.volumeDown": { defaultKeys: "-" },
-  "pieBoy.radio.deleteStation": { defaultKeys: "delete" },
+  "pieBoy.radio.deleteStation": { defaultKeys: "d" },
   "pieBoy.radio.addPlaylist": { defaultKeys: "a" },
   "pieBoy.models.toggleScope": { defaultKeys: "s" },
   "pieBoy.tree.help": { defaultKeys: "?" },

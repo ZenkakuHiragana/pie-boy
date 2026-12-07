@@ -31,7 +31,7 @@ export default async function () {
     assert.equal(defaults.matches('j', 'pieBoy.panel.down'), true);
     const panelDefaults = {
       'pieBoy.radio.next': ['n'], 'pieBoy.radio.volumeUp': ['+', '='], 'pieBoy.radio.volumeDown': ['-'],
-      'pieBoy.radio.deleteStation': ['delete'], 'pieBoy.radio.addPlaylist': ['a'], 'pieBoy.models.toggleScope': ['s'],
+      'pieBoy.radio.deleteStation': ['d'], 'pieBoy.radio.addPlaylist': ['a'], 'pieBoy.models.toggleScope': ['s'],
       'pieBoy.tree.help': ['?'], 'pieBoy.tree.previousBranch': ['['], 'pieBoy.tree.nextBranch': [']'],
       'pieBoy.tree.here': ['.'], 'pieBoy.field.cancel': ['escape', 'tab'],
     };

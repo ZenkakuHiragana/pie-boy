@@ -93,8 +93,8 @@ export default async function () {
     handlers.get('session_shutdown')();
   } finally { tui.setKeybindings(global); }
 
-  // A key the panel uses is the panel's: the default Delete arms removing a station,
-  // and a second Delete removes it.
+  // A key the panel uses is the panel's: the default d arms removing a station,
+  // and a second d removes it.
   const { setupRadio, radioData } = await load('features/radio.ts');
   await load('panels/radio.ts');
   const { PANELS } = await load('panels/registry.ts');
@@ -117,11 +117,12 @@ export default async function () {
     handlers.get('session_start')({}, { mode: 'tui', hasUI: true, ui });
     shell.handleFor = () => station;
     panelMode = true; editor = 'draft';
-    assert.deepEqual(send('\x1b[3~'), { consume: true });
-    assert.ok(!calls.some(c => c[0] === 'ignored'), 'the stations take Delete');
-    assert.equal(radioData(panelEnv.state).stations.length, 1, 'the first Delete only arms');
-    assert.deepEqual(send('\x1b[3~'), { consume: true });
-    assert.equal(radioData(panelEnv.state).stations.length, 0, 'the second Delete removes');
+    assert.equal(send('\x1b[3~'), undefined, 'Delete is not the stations\' (Pi\'s editor drops it)');
+    assert.deepEqual(send('d'), { consume: true });
+    assert.ok(!calls.some(c => c[0] === 'ignored'), 'the stations take d');
+    assert.equal(radioData(panelEnv.state).stations.length, 1, 'the first d only arms');
+    assert.deepEqual(send('d'), { consume: true });
+    assert.equal(radioData(panelEnv.state).stations.length, 0, 'the second d removes');
     handlers.get('session_shutdown')();
   } finally {
     radioHandlers.get('session_shutdown')?.({ reason: 'quit' });
