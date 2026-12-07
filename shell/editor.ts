@@ -13,13 +13,21 @@
  * summary) in the line above the editor. Another extension that sets an editor
  * replaces this one, and pie-boy then leaves the keys to Pi.
  */
-import { renderFakeCursor, truncateToWidth, visibleWidth, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
-import { CustomEditor, keyHint } from "@earendil-works/pi-coding-agent";
+import { getKeybindings, renderFakeCursor, truncateToWidth, visibleWidth, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
+import { type AppKeybinding, CustomEditor, keyHint } from "@earendil-works/pi-coding-agent";
 import { elapsedText, SPINNER } from "../panels/common.ts";
 import type { Shell } from "./controller.ts";
 import { panelHints, scrollTarget, typingList } from "./input.ts";
 
 type EditorArgs = ConstructorParameters<typeof CustomEditor>;
+
+/**
+ * Pi's actions that would change the draft or send it out of sight while a panel has
+ * the keys: sending it as a follow-up, taking queued messages back into it, and pasting
+ * an image into it. Pi's other actions on the draft run: clearing it (ctrl+c), which
+ * the user asks for, and the external editor, which the user sees.
+ */
+const DRAFT_ACTIONS: ReadonlySet<AppKeybinding> = new Set<AppKeybinding>(["app.message.followUp", "app.message.dequeue", "app.clipboard.pasteImage"]);
 
 /** The status label, cut to `width` cells. */
 function borderLabel(shell: Shell, width: number): string {
@@ -97,13 +105,52 @@ export function pieBoyEditor(shell: Shell, onRender: () => void, ...args: Editor
       return super.capturesViewportInput || (shell.tabsShown() && scrollTarget(shell) !== undefined);
     }
 
+    /**
+     * While a panel has the keys, the keys that reach the editor (those shell/input.ts
+     * leaves to Pi) do only what Pi's shortcuts do: an extension's shortcut, Pi's
+     * actions but DRAFT_ACTIONS, Esc, and the exit key on an empty draft. Others,
+     * the editor's own keys among them, would change the draft or send it out of
+     * sight; they are dropped as typed text is, and ALT+O TO TYPE shows it. A paste
+     * handed to the editor itself (Pi's right-click paste on Windows, an extension's
+     * pasteToEditor) goes in and, when it changed the draft, gives the editor the keys,
+     * so that it is seen.
+     */
     override handleInput(data: string): void {
-      const before = this.getText();
-      super.handleInput(data);
-      if (shell.tabsShown() && shell.panelMode() && this.getText() !== before) {
-        shell.setPanelMode(false);
-        shell.requestRender();
+      if (!(shell.tabsShown() && shell.panelMode())) return super.handleInput(data);
+      if (data.startsWith("\x1b[200~")) {
+        const before = this.getText();
+        super.handleInput(data);
+        if (this.getText() !== before) {
+          shell.setPanelMode(false);
+          shell.requestRender();
+        }
+        return;
       }
+      if (this.onExtensionShortcut?.(data)) return;
+      const shortcut = this.piShortcut(data);
+      if (shortcut) return shortcut();
+      shell.ignoreTyping();
+      shell.requestRender();
+    }
+
+    /**
+     * What Pi's shortcut on this key does, but DRAFT_ACTIONS, as CustomEditor runs it.
+     * It is run here rather than by passing the key to CustomEditor, which may take the
+     * key for the draft first when the user bound it to that too (history, image paste).
+     */
+    private piShortcut(data: string): (() => void) | undefined {
+      const keybindings = getKeybindings();
+      if (keybindings.matches(data, "app.interrupt")) {
+        // With an autocomplete menu open, Pi gives the key to the editor (to close the
+        // menu) rather than interrupt; the editor does not take it here.
+        if (this.isShowingAutocomplete()) return undefined;
+        return this.onEscape ?? this.actionHandlers.get("app.interrupt");
+      }
+      if (keybindings.matches(data, "app.exit")) return this.getText() === "" ? (this.onCtrlD ?? this.actionHandlers.get("app.exit")) : undefined;
+      for (const [action, handler] of this.actionHandlers) {
+        if (!DRAFT_ACTIONS.has(action) && keybindings.matches(data, action)) return handler;
+      }
+      return undefined;
     }
 
     override handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {

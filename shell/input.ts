@@ -135,8 +135,9 @@ export function setupInput(pi: ExtensionAPI, shell: Shell): void {
    * Raw input ahead of Pi. Takes Pi's viewport keys for the panel they scroll
    * (scrollPanel); every key but ctrl+c while a panel's text field is typed into;
    * and, while the panels have the keys, the keys the selected panel uses and the
-   * text it has no use for (but `/` and `!` in an empty editor). The rest goes on to
-   * Pi. `editorEmpty` tells whether Pi's editor holds no text.
+   * text it has no use for (but `/` and `!` in an empty editor, and Pi's exit key on an
+   * empty editor). The rest goes on to Pi, where the editor takes only Pi's shortcuts
+   * (shell/editor.ts). `editorEmpty` tells whether Pi's editor holds no text.
    */
   const onInput = (data: string, editorEmpty: () => boolean): { consume?: boolean } | undefined => {
     // Keys belong to Pi when the tabs are not on screen or something other than the
@@ -168,7 +169,9 @@ export function setupInput(pi: ExtensionAPI, shell: Shell): void {
       // Text a panel has no use for is not typed into the editor, so that a stray
       // key and Enter cannot send a prompt. In an empty editor, `/` (a command) and
       // `!` (a shell command) start one and give the editor the keys; after other
-      // text they start nothing. Other keys (Pi's shortcuts) go on to Pi.
+      // text they start nothing. Pi's exit key exits on an empty editor, whatever key it
+      // is. Other keys go on to Pi.
+      if (editorEmpty() && getKeybindings().matches(data, "app.exit")) return undefined;
       const text = typedText(data);
       if (text === undefined) return undefined;
       if ((text === "/" || text === "!") && editorEmpty()) {
