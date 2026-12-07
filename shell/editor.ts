@@ -112,18 +112,17 @@ export function pieBoyEditor(shell: Shell, onRender: () => void, ...args: Editor
      * the editor's own keys among them, would change the draft or send it out of
      * sight; they are dropped as typed text is, and ALT+O TO TYPE shows it. A paste
      * handed to the editor itself (Pi's right-click paste on Windows, an extension's
-     * pasteToEditor) goes in and, when it changed the draft, gives the editor the keys,
-     * so that it is seen.
+     * pasteToEditor) goes where a paste from the keyboard goes (shell/input.ts): into
+     * the panel's text field being typed into, or nowhere. The keys move to the editor
+     * only when the user moves them.
      */
     override handleInput(data: string): void {
       if (!(shell.tabsShown() && shell.panelMode())) return super.handleInput(data);
       if (data.startsWith("\x1b[200~")) {
-        const before = this.getText();
-        super.handleInput(data);
-        if (this.getText() !== before) {
-          shell.setPanelMode(false);
-          shell.requestRender();
-        }
+        const typing = typingList(shell);
+        if (typing) typing.key?.(data);
+        else shell.ignoreTyping();
+        shell.requestRender();
         return;
       }
       if (this.onExtensionShortcut?.(data)) return;

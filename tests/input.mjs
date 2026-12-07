@@ -219,14 +219,24 @@ export default async function () {
     }
     piEditor.setText('draft');
     piKeybindings.setUserBindings({});
-    // A paste handed to the editor itself (not through the raw input) goes in and
-    // gives the editor the keys, when it changed the draft.
-    piEditor.handleInput('\x1b[200~\x1b[201~');
-    assert.equal(piEditor.getText(), 'draft'); assert.equal(editorPanelMode, true);
+    // A paste handed to the editor itself (not through the raw input) goes where a
+    // paste from the keyboard goes: nowhere, or into the panel's field being typed into.
+    const paste = '\x1b[200~ pasted\x1b[201~';
+    assert.deepEqual(press(paste), ['ignored'], 'a paste from the keyboard is dropped');
     editorCalls.length = 0;
-    piEditor.handleInput('\x1b[200~ pasted\x1b[201~');
-    assert.deepEqual(editorCalls, []);
-    assert.equal(piEditor.getText(), 'draft pasted'); assert.equal(editorPanelMode, false);
+    piEditor.handleInput(paste);
+    assert.deepEqual(editorCalls, ['ignored']);
+    assert.equal(piEditor.getText(), 'draft'); assert.equal(editorPanelMode, true);
+    panelList.typing = () => true;
+    panelList.key = (data) => { editorCalls.push(['field', data]); return true; };
+    editorCalls.length = 0;
+    piEditor.handleInput(paste);
+    assert.deepEqual(editorCalls, [['field', paste]]);
+    assert.equal(piEditor.getText(), 'draft'); assert.equal(editorPanelMode, true);
+    delete panelList.typing; panelList.key = () => false;
+    editorPanelMode = false;
+    piEditor.handleInput(paste);
+    assert.equal(piEditor.getText(), 'draft pasted');
     // With the keys, the editor takes its own.
     press('\x7f');
     assert.equal(piEditor.getText(), 'draft paste');
