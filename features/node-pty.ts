@@ -15,6 +15,7 @@ interface WindowsTerminal {
   _agent: {
     _inSocket: { on(event: "error", listener: (error: Error) => void): unknown; destroy(): void };
     _conoutSocketWorker: { dispose(): void };
+    kill(): void;
   };
 }
 
@@ -22,7 +23,7 @@ function windowsTerminal(pty: Pty): WindowsTerminal | undefined {
   const terminal = pty as Partial<WindowsTerminal>;
   const agent = terminal._agent;
   return typeof terminal._isReady === "boolean" && typeof agent?._inSocket?.on === "function" && typeof agent._inSocket.destroy === "function" &&
-    typeof agent._conoutSocketWorker?.dispose === "function"
+    typeof agent._conoutSocketWorker?.dispose === "function" && typeof agent.kill === "function"
     ? (terminal as WindowsTerminal)
     : undefined;
 }
@@ -40,10 +41,10 @@ function windowsTerminal(pty: Pty): WindowsTerminal | undefined {
  * - After an exit the input pipe stays open, and the thread that reads the program's
  *   output stays, as it does after a kill until output comes, which it does not:
  *   about 10 MB a run. Both are closed then.
- * - node-pty puts off a kill until the program's first output (_isReady, set by a
- *   listener of its own that runs after this one); the kill is made just after that
- *   output, so that it runs at once, and the thread is disposed after it: without the
- *   thread the output, and so a put-off kill, would never come.
+ * - node-pty puts off a kill until the program's first output (_isReady), which may
+ *   never come, Pi exiting first, for one; the kill goes to the agent at once
+ *   (closing the pseudo console, or keeping the program from starting when it is not
+ *   connected yet), and the thread is disposed after it.
  * The fields are those of the pinned version; in a version that moved them, the
  * program runs as node-pty runs it.
  */
@@ -51,35 +52,21 @@ function windowsPty(pty: Pty): Pty {
   const terminal = windowsTerminal(pty);
   if (!terminal) return pty;
   terminal._agent._inSocket.on("error", () => {});
-  let closed = false;
-  const closeAfterExit = () => {
-    if (closed) return;
-    closed = true;
-    terminal._agent._inSocket.destroy();
-    terminal._agent._conoutSocketWorker.dispose();
-  };
-  let disposed = false;
+  let readerDisposed = false;
   const disposeReader = () => {
-    if (disposed) return;
-    disposed = true;
+    if (readerDisposed) return;
+    readerDisposed = true;
     terminal._agent._conoutSocketWorker.dispose();
-  };
-  const kill = pty.kill.bind(pty);
-  const killNow = () => {
-    kill();
-    disposeReader();
   };
   return Object.assign(pty, {
     kill: () => {
-      if (terminal._isReady) return killNow();
-      const first = pty.onData(() => {
-        first.dispose();
-        queueMicrotask(killNow);
-      });
+      terminal._agent.kill();
+      disposeReader();
     },
     release: () => {
-      closeAfterExit();
-      disposed = true;
+      if (readerDisposed) return;
+      terminal._agent._inSocket.destroy();
+      disposeReader();
     },
   });
 }

@@ -44,9 +44,11 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const screen = () => { const b = term.buffer.active; const out = []; for (let y = 0; y < ROWS; y++) out.push(b.getLine(b.viewportY + y)?.translateToString(true) ?? ''); return out; };
 const has = (text) => screen().some((line) => line.includes(text));
 const until = async (condition, ms = 10000) => { const end = Date.now() + ms; while (!condition() && Date.now() < end) await wait(100); return condition(); };
+/** Running `sleep <seconds>` processes; the test sleeps for a number of seconds nothing else uses. */
+const seconds = 300000 + Math.floor(Math.random() * 600000);
 const sleeps = () => windows
-  ? Number(execSync('powershell -NoProfile -Command "(Get-Process sleep -ErrorAction SilentlyContinue | Measure-Object).Count"').toString().trim())
-  : Number(execSync('ps -e -o comm= | grep -cx sleep || true').toString().trim());
+  ? Number(execSync(`powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter 'Name=''sleep.exe''' | Where-Object { $_.CommandLine -match ' ${seconds}$' } | Measure-Object).Count"`).toString().trim())
+  : Number(execSync(`ps -e -o args= | grep -cx 'sleep ${seconds}' || true`).toString().trim());
 const key = async (data, ms = 500) => { pi.write(data); await wait(ms); };
 const alt = (c) => '\x1b[' + c.charCodeAt(0) + ';3u';
 const failures = [];
@@ -75,12 +77,12 @@ try {
   check('Alt+O gives the keys to the terminal', has('◆ SH'));
   await key('echo e2e-$((6*7))', 300); await key('\r', 300);
   check('bash runs', await until(() => has('e2e-42')));
-  const idle = sleeps();
-  await key('sleep 100', 300); await key('\r', 300);
-  await until(() => sleeps() > idle, 5000);
+  const idle = 0;
+  await key('sleep ' + seconds, 300); await key('\r', 300);
+  check('a command runs in bash', await until(() => sleeps() > idle, 5000));
   await key('\x1b[99;5u', 300);
   check('Ctrl+C stops the command', await until(() => sleeps() === idle, 5000));
-  await key('sleep 100', 300); await key('\r', 300);
+  await key('sleep ' + seconds, 300); await key('\r', 300);
   check('a command runs again', await until(() => sleeps() > idle, 5000));
   await key(alt('o'), 500);
   check('Alt+O gives the keys back to the editor', !has('◆ SH'));

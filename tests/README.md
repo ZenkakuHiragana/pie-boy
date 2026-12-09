@@ -54,8 +54,9 @@ live terminal or provider; they do not verify live terminal or provider behavior
 ## Terminal panel checks
 
 `terminal.mjs` covers the `terminals` and `pages` settings, key encoding, color
-mapping, Windows command lookup, and a program's life: start on first draw, exit,
-restart, failure, flow control, synchronized output and shutdown. It also drives the
+mapping, command lookup, and what happens to a program: it starts on first draw,
+exits, restarts, fails, is paused (flow control), holds its screen (synchronized
+output) and is killed at shutdown. It also drives the
 terminal panels through Pie-Boy's real shell (`createShell`) and input routing. A
 fake pty stands in for node-pty, so no program runs; the emulator is the real
 `@xterm/headless`, read from this repository's `node_modules`. The startup
@@ -68,12 +69,12 @@ repository's `node_modules`; `PIE_BOY_TEST_MODULES` does not apply to it.
 
 ## Checks on the real node-pty and Pi
 
-`tests/live/` holds checks that need what `run.mjs` does without: the native
-node-pty, real programs and a real Pi. Run them on Windows and on Linux (WSL works)
+`tests/live/` holds checks that need the native node-pty, real programs and a
+real Pi, which `run.mjs` does without. Run them on Windows and on Linux (WSL works)
 after changing the terminal panels, node-pty or its version:
 
 ```sh
-PI_SCRATCHPAD=<dir> node --expose-gc tests/live/terminal-live.mjs
+PI_SCRATCHPAD=<dir> node tests/live/terminal-live.mjs
 PI_SCRATCHPAD=<dir> PI_CLI=<Pi's dist/cli.js> node tests/live/pi-e2e.mjs
 ```
 
@@ -81,12 +82,12 @@ PI_SCRATCHPAD=<dir> PI_CLI=<Pi's dist/cli.js> node tests/live/pi-e2e.mjs
 finds node-pty's fields, and that programs start, exit, restart, get killed (right
 after starting, and while a command runs) and take keys (Ctrl+C, keys right after an
 exit, keys while node-pty is paused) without leaving processes, pseudo consoles or
-handles behind. `pi-e2e.mjs` runs Pi in a pseudo-terminal with this checkout loaded
+handles behind. Like `run.mjs`, it reads Pi's packages from Pi's managed install,
+or from `PI_TEST_MODULES` (this checkout's `node_modules` works, on Linux for
+one). `pi-e2e.mjs` runs Pi in a pseudo-terminal with this checkout loaded
 and drives a pager (`less`) and a shell (`bash`; Git's on Windows) in terminal
 panels: keys, exit and restart, a missing command, `focus`, Ctrl+C and `/new`.
-`PI_CLI` defaults to the Pi in this checkout's devDependencies. Outside the Windows
-installs of Pi, `PI_TEST_MODULES` points the test support at a `node_modules` with
-Pi's packages (this checkout's works).
+`PI_CLI` defaults to the Pi in this checkout's devDependencies.
 
 ## Behavioral and representation checks
 

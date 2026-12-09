@@ -39,8 +39,8 @@
  * Panels: transcript, thinking, tools, toollog, vitals, context, usage, history, git,
  * gitfiles, gitdiff, gitlog, promptparts, prompttext, toollist, tooldetail,
  * skilllist, skilltext, modellist, modeldetail, extensions, tree, location, sessions,
- * stations, radiosearch, radiooutput, nowplaying, nosignal, and term:<name> for each
- * of the config's terminals
+ * stations, radiosearch, radiooutput, nowplaying, nosignal, questlist, questdetail,
+ * and term:<name> for each of the config's terminals
  *
  * The config's `pages` are written in the same way and applied last (applyPages).
  *

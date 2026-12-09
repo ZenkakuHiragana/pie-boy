@@ -47,6 +47,16 @@ export default async function () {
   }
   assert.deepEqual(Object.keys(schema.properties.terminals.additionalProperties.properties).sort(), ['args', 'command', 'theme']);
 
+  // Each row and column has exactly one part without a size, as screen/layout-rules.ts checks.
+  for (const kind of ['row', 'column']) {
+    const parts = schema.$defs.node.anyOf.find((option) => option.properties?.[kind]).properties[kind];
+    assert.equal(parts.minContains, 1);
+    assert.equal(parts.maxContains, 1);
+    assert.deepEqual(parts.contains, { anyOf: [{ type: 'string' }, { type: 'object', not: { required: ['size'] } }] });
+  }
+  for (const [layout, ok] of [[{ row: ['git', { panel: 'gitlog', size: '30%' }] }, true], [{ row: ['git', 'gitlog'] }, false], [{ column: [{ panel: 'git', size: '50%' }, { panel: 'gitlog', size: '50%' }] }, false]]) {
+    assert.equal(accepts({ pages: [{ tab: 'DATA', label: 'X', layout }] }), ok, JSON.stringify(layout));
+  }
   const namePattern = schema.properties.terminals.propertyNames.pattern;
   for (const name of ['lazygit', 'a-b_c', 'A1', '0x', '-x', '_x', 'é', 'a.b', 'a b', 'ターミナル', '']) {
     assert.equal(matches(namePattern, name), accepts({ terminals: { [name]: { command: 'x' } } }), 'terminal name ' + JSON.stringify(name));

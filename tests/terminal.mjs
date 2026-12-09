@@ -147,6 +147,7 @@ export default async function () {
   assert.equal(encodeKey('\x1b[200~hi\x1b[201~', legacy), 'hi');
   assert.equal(encodeKey('\x1b[200~hi\x1b[201~', { ...legacy, bracketedPaste: true }), '\x1b[200~hi\x1b[201~');
   assert.equal(encodeKey('\x1b[200~a\x1b[201~rm\r\x1b[201~', { ...legacy, bracketedPaste: true }), '\x1b[200~arm\r\x1b[201~', 'pasted end markers cannot end the paste early');
+  assert.equal(encodeKey('\x1b[200~ls \x1b[20\x1b[201~1~; echo x\r\x1b[201~', { ...legacy, bracketedPaste: true }), '\x1b[200~ls ; echo x\r\x1b[201~', 'nor markers that taking one out would form');
   const kitty = { ...legacy, kittyFlags: 1 };
   for (const [input, expected] of [
     ['a', 'a'], ['\x1b[27u', '\x1b[27u'], ['\x1b[99;5u', '\x1b[99;5u'], ['\x1b[97;4u', '\x1b[97;4u'], ['\r', '\r'], ['\x1b[13;5u', '\x1b[13;5u'],
@@ -248,9 +249,14 @@ export default async function () {
       const events = [];
       const windowsFake = (ready = true) => {
         const listeners = {};
-        const pty = { ...fakePty(), _isReady: ready, kill() { events.push('kill'); },
-          _agent: { _inSocket: { on(event, fn) { listeners[event] = fn; }, destroy() { events.push('close input'); } }, _conoutSocketWorker: { dispose() { events.push('dispose'); } } } };
-        pty.inputError = () => listeners.error?.(Object.assign(new Error('write EAGAIN'), { code: 'EAGAIN' }));
+        const pty = { ...fakePty(), _isReady: ready, kill() { events.push('deferred kill'); },
+          _agent: { kill() { events.push('kill'); }, _inSocket: { on(event, fn) { listeners[event] = fn; }, destroy() { events.push('close input'); } }, _conoutSocketWorker: { dispose() { events.push('dispose'); } } } };
+        // As a socket does: an error nothing listens to is thrown.
+        pty.inputError = () => {
+          const error = Object.assign(new Error('write EAGAIN'), { code: 'EAGAIN' });
+          if (!listeners.error) throw error;
+          listeners.error(error);
+        };
         return pty;
       };
       // A command with a directory is not looked up on PATH, so this runs on any platform.
@@ -262,17 +268,13 @@ export default async function () {
       events.length = 0;
       win(windowsFake()).kill();
       assert.deepEqual(events, ['kill', 'dispose']);
-      // A kill before the program's first output waits for it: without the reader, the output, and so node-pty's put-off kill, would never come.
+      // A kill before the program's first output goes to the agent at once, rather than wait for output that may never come.
       events.length = 0;
-      const early = windowsFake(false);
-      win(early).kill();
-      assert.deepEqual(events, [], 'not yet');
-      early.data('first output');
-      early._isReady = true; // node-pty's own listener runs after pie-boy's
-      await Promise.resolve();
+      win(windowsFake(false)).kill();
       assert.deepEqual(events, ['kill', 'dispose']);
       // A node-pty whose fields moved runs as node-pty runs it.
       const moved = { ...fakePty(), kill() { events.push('moved kill'); } };
+      assert.throws(() => windowsFake().inputError(), /EAGAIN/, 'the fake throws without the listener, as a socket does');
       const plain = win(moved);
       assert.equal(plain.release, undefined);
       plain.kill();
@@ -321,7 +323,12 @@ export default async function () {
     await until(() => pty.resumed === 1, 'the program goes on once the emulator caught up');
     let released = 0;
     pty.release = () => { released++; };
+    // Paused (flow control) when the program exits: the output still parsed does not resume the exited program.
+    pty.data('y'.repeat(1_200_000));
+    assert.equal(pty.paused, 2);
     pty.exit({ exitCode: 3 });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(pty.resumed, 1, 'not resumed after its exit');
     assert.deepEqual(session.status, { kind: 'exited', code: 3 });
     assert.equal(released, 1, 'what node-pty keeps of the exited program is freed');
     session.input('q'); session.input('\x1b[97;5u'); await tick(); await tick();
@@ -411,14 +418,16 @@ export default async function () {
       const next = fakeLoader();
       const nextState = { version: 0 };
       const nextHandlers = { on() {} };
+      const hooksBefore = process.listeners('exit');
       setupTerminals(nextHandlers, { ...env, state: nextState }, { a: { command: 'a2', args: [], theme: 'pie-boy' } }, next.load);
+      const nextHook = process.listeners('exit').find((hook) => !hooksBefore.includes(hook));
       assert.notEqual(terminalSession(nextState, 'a'), terminalSession(state, 'a'));
       registerTerminalPanels({ a: {} });
       const panel = PANELS.get('term:a')({ state: nextState, theme: () => theme, focused: () => false, tui: () => undefined, now: () => 0, every: () => 0, redrawAt() {}, cwd: () => '.' });
       renderLayoutFrame(panel.component, 30, 6, () => {}); renderLayoutFrame(panel.component, 30, 6, () => {}); await tick();
       assert.deepEqual(next.spawned.map((s) => s.file), ['a2'], 'the panel of the new instance starts the new instance\'s program');
       terminalSession(nextState, 'a').dispose();
-      process.removeListener('exit', process.listeners('exit').at(-1));
+      process.removeListener('exit', nextHook);
     }
     for (const fn of handlers.get('session_shutdown')) fn({ reason: 'new' });
     assert.deepEqual(loader.spawned.map((s) => s.pty.killed), [1, 1]);
@@ -426,10 +435,11 @@ export default async function () {
     // Pi exiting without a shutdown kills the programs too.
     const other = fakeLoader();
     const otherState = { version: 0 };
+    const hooksBefore = process.listeners('exit');
     setupTerminals(pi, { ...env, state: otherState }, { c: { command: 'c', args: [], theme: 'pie-boy' } }, other.load);
+    const otherHook = process.listeners('exit').find((hook) => !hooksBefore.includes(hook));
     terminalSession(otherState, 'c').resize(10, 3); await tick();
-    const hooks = process.listeners('exit');
-    hooks[hooks.length - 1]();
+    otherHook();
     assert.equal(other.spawned[0].pty.killed, 1);
     assert.equal(process.listenerCount('exit'), exitListeners, 'the exit hook removes itself');
   }
@@ -490,7 +500,7 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   assert.equal(loader.spawned.length, 0, 'a program starts only when its panel is shown');
   shell.selectTab(1);
   frame();
-  assert.ok(has(screen.getScreenLines().map(plain), 'GIT  STARTING') || loader.spawned.length === 0);
+  assert.ok(has(screen.getScreenLines().map(plain), 'GIT  STARTING'), 'STARTING until the program runs');
   // The first frame of the page has no height yet; the panel asks for the next frame itself.
   await until(() => loader.spawned.length === 1, 'shown, the panel starts its program without another key or frame');
   const git = loader.spawned[0];

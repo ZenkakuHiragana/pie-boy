@@ -414,7 +414,7 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
     return ids.find((id) => {
       if (id === "transcript") return false;
       const handle = handleFor(id);
-      return handle.list ?? handle.terminal;
+      return handle.list !== undefined || handle.terminal !== undefined;
     }) ?? primaryPanel();
   };
 

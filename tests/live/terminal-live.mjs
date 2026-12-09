@@ -3,7 +3,7 @@
 // node-pty's fields, and programs start, exit, restart, get killed and take keys
 // without leaving processes or handles behind. Not part of tests/run.mjs, which runs
 // without native dependencies; run it after changing node-pty or its version:
-//   PI_SCRATCHPAD=<dir> node --expose-gc tests/live/terminal-live.mjs
+//   PI_SCRATCHPAD=<dir> node tests/live/terminal-live.mjs
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
 import { load, root } from '../support.mjs';
@@ -15,10 +15,12 @@ const until = async (condition, what, ms = 15000) => {
   while (!condition() && Date.now() < end) await wait(20);
   assert.ok(condition(), what);
 };
-/** Processes named `name` (sleep), anywhere. */
-const processes = (name) => windows
-  ? Number(execSync(`powershell -NoProfile -Command "(Get-Process ${name} -ErrorAction SilentlyContinue | Measure-Object).Count"`).toString().trim())
-  : Number(execSync(`ps -e -o comm= | grep -cx ${name} || true`).toString().trim());
+/** A number of seconds no other sleep on the machine is likely to use, so that the test counts its own sleeps only. */
+const unique = () => 300000 + Math.floor(Math.random() * 600000);
+/** Running `sleep <seconds>` processes. */
+const sleeping = (seconds) => windows
+  ? Number(execSync(`powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter 'Name=''sleep.exe''' | Where-Object { $_.CommandLine -match ' ${seconds}$' } | Measure-Object).Count"`).toString().trim())
+  : Number(execSync(`ps -e -o args= | grep -cx 'sleep ${seconds}' || true`).toString().trim());
 /** Pseudo consoles this process keeps (Windows); 0 elsewhere. */
 const consoles = () => windows
   ? Number(execSync(`powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${process.pid} and (Name=''conhost.exe'' or Name=''OpenConsole.exe'')' | Measure-Object).Count"`).toString().trim())
@@ -61,33 +63,36 @@ const session = (command, args) => new TerminalSession({ command, args, theme: '
 
 // Killed while running, right after starting, and while a command runs: no process stays.
 {
-  const sleeping = processes('sleep');
+  const early = unique();
   for (let i = 0; i < 3; i++) {
-    const s = session(bash, ['--norc', '-c', 'sleep 300']);
+    const s = session(bash, ['--norc', '-c', 'sleep ' + early]);
     s.resize(80, 10);
     await wait(5);
     s.dispose();
   }
+  const seconds = unique();
   const s = session(bash, ['--norc']);
   s.resize(80, 10);
   await wait(1500);
-  s.input('sleep 300'); s.input('\r');
-  await until(() => processes('sleep') > sleeping, 'sleep runs');
+  s.input('sleep ' + seconds); s.input('\r');
+  await until(() => sleeping(seconds) === 1, 'sleep runs');
   s.dispose();
-  await until(() => processes('sleep') === sleeping, 'no sleep stays after the kills', 10000);
+  await until(() => sleeping(seconds) === 0, 'no sleep stays after a kill while it runs', 10000);
+  await wait(1000);
+  assert.equal(sleeping(early), 0, 'no sleep stays after a kill right after starting');
   assert.equal(consoles(), 0, 'no pseudo console stays');
 }
 
 // Ctrl+C stops the command; keys right after an exit go nowhere, without an error.
 {
-  const sleeping = processes('sleep');
+  const seconds = unique();
   const s = session(bash, ['--norc']);
   s.resize(80, 10);
   await wait(1500);
-  s.input('sleep 300'); s.input('\r');
-  await until(() => processes('sleep') > sleeping, 'sleep runs');
+  s.input('sleep ' + seconds); s.input('\r');
+  await until(() => sleeping(seconds) === 1, 'sleep runs');
   s.input('\x1b[99;5u');
-  await until(() => processes('sleep') === sleeping, 'Ctrl+C stops sleep');
+  await until(() => sleeping(seconds) === 0, 'Ctrl+C stops sleep');
   s.input('exit'); s.input('\r');
   for (let i = 0; i < 100; i++) { await wait(5); s.input('x'); }
   await until(() => s.status.kind === 'exited', 'bash exits');

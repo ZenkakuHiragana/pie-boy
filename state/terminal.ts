@@ -42,7 +42,7 @@ export interface PtyOptions {
   useConptyDll?: boolean;
 }
 
-/** node-pty's spawn. */
+/** node-pty's spawn, as features/node-pty.ts gives it: a bare command looked up (resolveCommand), and on Windows set up as VS Code sets it up. */
 export type PtySpawn = (file: string, args: string[], options: PtyOptions) => Pty;
 /** node-pty's spawn, loaded when a program first starts; rejects with why it cannot be loaded. */
 export type PtyLoader = () => Promise<PtySpawn>;
@@ -80,18 +80,31 @@ const SYNC_TIMEOUT_MS = 500;
 export function resolveCommand(command: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   if (isAbsolute(command) || /[\\/]/.test(command)) return command;
   const windows = platform === "win32";
+  // Windows names environment variables in any case (Path, PATH).
   const variable = (name: string) => env[Object.keys(env).find((key) => (windows ? key.toUpperCase() : key) === name) ?? name] ?? "";
-  const extensions = windows ? variable("PATHEXT").split(";").filter(Boolean) : [];
-  const own = extname(command).toUpperCase();
-  const candidates = windows ? [...(own && extensions.some((extension) => extension.toUpperCase() === own) ? [""] : []), ...extensions] : [""];
+  /** What to add to the name: on Windows nothing when its extension is one of PATHEXT, then each of PATHEXT. */
+  const suffixes = (): string[] => {
+    if (!windows) return [""];
+    const extensions = variable("PATHEXT").split(";").filter(Boolean);
+    const own = extname(command).toUpperCase();
+    const runnable = own !== "" && extensions.some((extension) => extension.toUpperCase() === own);
+    return runnable ? ["", ...extensions] : extensions;
+  };
+  /** Whether `file` is a file this platform starts: any file on Windows (its extension decides), an executable one elsewhere. */
+  const startable = (file: string): boolean => {
+    try {
+      if (!statSync(file).isFile()) return false;
+      if (!windows) accessSync(file, constants.X_OK);
+      return true;
+    } catch {
+      // Not there, or not to be executed. A directory that cannot be read is skipped too.
+      return false;
+    }
+  };
   for (const dir of variable("PATH").split(windows ? ";" : ":").filter(Boolean)) {
-    for (const extension of candidates) {
-      const file = join(dir, command + extension);
-      try {
-        if (statSync(file).isFile() && (windows || (accessSync(file, constants.X_OK), true))) return file;
-      } catch {
-        // Not there, not a file, or not to be executed: the next one. A directory that cannot be read is skipped too.
-      }
+    for (const suffix of suffixes()) {
+      const file = join(dir, command + suffix);
+      if (startable(file)) return file;
     }
   }
   throw new Error(`command not found: ${command}`);
@@ -281,7 +294,11 @@ export class TerminalSession {
       return;
     }
     if (generation !== this.generation) {
-      pty.kill();
+      try {
+        pty.kill();
+      } catch {
+        // It may have exited already.
+      }
       return;
     }
     run.pty = pty;

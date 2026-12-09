@@ -184,8 +184,10 @@ replaces that inner tab. Otherwise, it is added after the tab's last inner tab.
 `layout` uses the same format as [layout.ts](layout.ts), so it can combine
 terminals with built-in panels such as `transcript`. In each `row` and `column`,
 exactly one part has no `size`; it takes the rest. A panel appears at most once
-in a layout. An entry that replaces an inner tab may leave `layout` out to keep
-that inner tab's layout.
+in a layout (`wide` and `narrow` may both have it). The panels of a feature that
+is turned off (QUEST, RADIO, THINKING, the tool log) are not there to place. An
+entry that replaces an inner tab may leave `layout` out to keep that inner tab's
+layout.
 
 `focus` says who has the keys when you switch to the inner tab: `"editor"` (the
 chat input) or `"panels"`. Without it, the chat input has them on an inner tab that
@@ -207,7 +209,8 @@ exits, its last screen stays; press Enter in the panel to start it again.
 
 With the default keybindings: when the panels have the keys (see `focus` above, or
 press Alt+O), a selected terminal receives every key, including Esc, Ctrl+C, Tab
-and Pi's shortcuts, except Pie-Boy's tab keys (Alt+1–6, Alt+J/K/H/L) and Alt+O,
+and Pi's shortcuts, except Pie-Boy's keys that switch tabs and inner tabs (Alt+1–6,
+Alt+J/K/H/L) and Alt+O,
 which returns to the chat input. Press Alt+O before pressing Esc to stop the
 agent. Tab, which otherwise selects the next panel of an inner tab, also goes to
 the terminal, so you cannot select another panel of the same inner tab while a
@@ -223,7 +226,7 @@ colors map like their normal counterparts. Red and green backgrounds use
 `toolErrorBg` and `toolSuccessBg`; black backgrounds are left unpainted, and other
 colored backgrounds use `selectedBg`. 256-color and RGB colors map like the nearest
 of the 16 basic colors. `"native"` keeps the program's own colors. With either
-theme, text without a color uses the theme's text color.
+setting, text without a color uses the Pi theme's text color.
 
 #### node-pty
 

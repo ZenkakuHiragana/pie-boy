@@ -147,8 +147,10 @@ export function encodeKey(data: string, modes: KeyModes): string | undefined {
   if (data.startsWith(PASTE_START)) {
     const wrapped = data.endsWith(PASTE_END) ? data.slice(PASTE_START.length, -PASTE_END.length) : data.slice(PASTE_START.length);
     // Pasted text holding the end marker would end the paste early, and the program
-    // would take the rest as keys; the markers go, as terminals drop them from a paste.
-    const body = wrapped.replaceAll(PASTE_START, "").replaceAll(PASTE_END, "");
+    // would take the rest as keys; the markers go, as terminals drop them from a paste,
+    // until none is left (taking one out may join the text around it into another).
+    let body = wrapped;
+    while (body.includes(PASTE_START) || body.includes(PASTE_END)) body = body.replaceAll(PASTE_START, "").replaceAll(PASTE_END, "");
     return modes.bracketedPaste ? PASTE_START + body + PASTE_END : body;
   }
   const all = (modes.kittyFlags & 8) !== 0;
