@@ -83,8 +83,8 @@ finds node-pty's fields, and that programs start, exit, restart, get killed (rig
 after starting, and while a command runs) and take keys (Ctrl+C, keys right after an
 exit, keys while node-pty is paused) without leaving processes, pseudo consoles or
 handles behind. Like `run.mjs`, it reads Pi's packages from Pi's managed install,
-or from `PI_TEST_MODULES` (this checkout's `node_modules` works, on Linux for
-one). `pi-e2e.mjs` runs Pi in a pseudo-terminal with this checkout loaded
+or from `PI_TEST_MODULES` where Pi is not installed that way (on Linux or WSL,
+for example, this checkout's `node_modules` works). `pi-e2e.mjs` runs Pi in a pseudo-terminal with this checkout loaded
 and drives a pager (`less`) and a shell (`bash`; Git's on Windows) in terminal
 panels: keys, exit and restart, a missing command, `focus`, Ctrl+C and `/new`.
 `PI_CLI` defaults to the Pi in this checkout's devDependencies.
