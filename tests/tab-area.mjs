@@ -43,12 +43,14 @@ export default async function () {
     registerShortcut() {},
   };
   let editor;
+  const notes = [];
   const ctx = { hasUI: true, mode: 'tui', ui: {
     theme: { fg: theme.fg.bind(theme), bg: theme.bg.bind(theme), bold: theme.bold.bind(theme),
       getFgAnsi: () => '\x1b[39m' },
     onTerminalInput: (fn) => screen.addInputListener(fn),
     getEditorText: () => editor.getText(),
     setWorkingVisible() {},
+    notify: (message, type) => notes.push([message, type]),
     setEditorComponent(factory) {
       if (!factory) { editorContainer.clear(); return; }
       editor = factory(screen, themes.getEditorTheme(), tui.getKeybindings());
@@ -210,11 +212,10 @@ export default async function () {
     // The real /tree, /resume, /model and /settings entry points all swap the
     // editor out, receive text themselves, then restore it on Esc.
     list.cancel();
-    terminal.columns = 50;
+    terminal.columns = 80;
     open();
     assert.match(plain(frame()[0]), /RADIO.*Close Pi dialog/);
     send('\x1b');
-    terminal.columns = 80;
     for (const method of ['showTreeSelector', 'showSessionSelector', 'showModelSelector', 'showSettingsSelector']) {
       InteractiveMode.prototype[method].call(mode);
       const focused = screen.getFocusedComponent();
@@ -236,6 +237,46 @@ export default async function () {
       assert.equal(screen.getFocusedComponent(), editor, method);
       assert.doesNotMatch(plain(frame()[0]), /Close Pi dialog/, method);
     }
+    // A terminal smaller than 80 x 14: Pi's own screen, the chat readable; told once.
+    const tick = async () => { frame(); await Promise.resolve(); return frame(); };
+    notes.length = 0;
+    terminal.columns = 79;
+    lines = await tick();
+    assert.equal(shell.tabsShown(), false);
+    assert.ok(lines.some((line) => plain(line).includes('Pi transcript')));
+    assert.ok(!lines.some((line) => plain(line).includes('RADIO')));
+    await tick();
+    terminal.rows = 13;
+    await tick();
+    assert.deepEqual(notes.map(([message, type]) => [message.replace(/terminal is \d+ x \d+/, 'terminal is N'), type]), [['pie-boy: the terminal is N, smaller than 80 x 14; the tabs come back when it is larger', 'info']]);
+    terminal.columns = 80;
+    terminal.rows = 14;
+    lines = await tick();
+    assert.equal(shell.tabsShown(), true);
+    assert.ok(lines.some((line) => plain(line).includes('RADIO')));
+    terminal.rows = 26;
+    // While a Pi dialog takes the editor's place, a resize steps aside and comes back.
+    open();
+    terminal.columns = 60;
+    process.stdout.emit('resize');
+    lines = await tick();
+    assert.equal(shell.tabsShown(), false, 'a resize under a dialog steps aside');
+    terminal.columns = 160;
+    process.stdout.emit('resize');
+    lines = await tick();
+    assert.equal(shell.tabsShown(), true, 'and comes back');
+    send('\x1b');
+    // Another extension's root is left alone, in a small terminal too.
+    const foreign = new tui.Text('FOREIGN ROOT');
+    screen.setLayoutRoot(foreign);
+    terminal.columns = 60;
+    process.stdout.emit('resize');
+    lines = await tick();
+    assert.ok(lines.some((line) => plain(line).includes('FOREIGN ROOT')));
+    terminal.columns = 160;
+    process.stdout.emit('resize');
+    lines = await tick();
+    assert.ok(lines.some((line) => plain(line).includes('FOREIGN ROOT')));
   } finally {
     emit('session_shutdown', { reason: 'quit' });
     screen.stop({ preserveScreen: true });

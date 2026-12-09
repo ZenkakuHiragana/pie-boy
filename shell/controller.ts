@@ -100,6 +100,14 @@ const HIDDEN: ToolRenderers = {
 
 type RootWithBase = Component & { [BASE]?: Component };
 
+/**
+ * The smallest terminal the tabs are shown in: below it some panels have no row of their
+ * own (80 x 14 shows every panel of STAT › DETAIL with a line). In a smaller one, Pi's own
+ * screen is shown, so that the chat can still be read, until the terminal is larger.
+ */
+const MIN_COLUMNS = 80;
+const MIN_ROWS = 14;
+
 /** The root the fullscreen TUI shows now: its private `layoutRoot` field, the one place pie-boy reads it. */
 function piRoot(tui: ViewportTUI): RootWithBase | undefined {
   return (tui as unknown as { layoutRoot?: RootWithBase }).layoutRoot;
@@ -540,8 +548,34 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
     mount();
   };
 
+  /** Whether the tabs stepped aside for a small terminal, so that it is told once each time. */
+  let small = false;
+  const tooSmall = () => !!tui && (tui.terminal.columns < MIN_COLUMNS || tui.terminal.rows < MIN_ROWS);
+  /** Whether a root is Pi's own or one of the tabs': another extension's is left alone. */
+  const ours = (root: Component | undefined) => !!root && (root === baseRoot || [...roots.values()].includes(root));
+  /**
+   * The terminal was resized: step aside, or come back. The editor's frames do it too
+   * (watchRoot), but a Pi dialog in its place draws no editor.
+   */
+  const onResize = () => {
+    if (tui && isViewportTUI(tui) && baseRoot && ours(piRoot(tui))) queueMicrotask(mount);
+  };
+
   const mount = () => {
     if (!tui || !isViewportTUI(tui) || !baseRoot) return;
+    if (tooSmall()) {
+      setTabsShown(false);
+      if (!small) {
+        small = true;
+        ctxRef?.ui.notify("pie-boy: the terminal is " + tui.terminal.columns + " x " + tui.terminal.rows + ", smaller than " + MIN_COLUMNS + " x " + MIN_ROWS + "; the tabs come back when it is larger", "info");
+      }
+      if (piRoot(tui) !== baseRoot) {
+        tui.setLayoutRoot(baseRoot);
+        tui.requestRender();
+      }
+      return;
+    }
+    small = false;
     setTabsShown(true);
     const root = rootFor();
     // Pi invalidates only the components it shows (on a theme change, for one), so
@@ -567,7 +601,9 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
     if (tui && isViewportTUI(tui)) {
       const live = piRoot(tui);
       if (!baseRoot) queueMicrotask(attach);
-      else if (live === baseRoot) queueMicrotask(mount);
+      // Pi's own root: put the tabs back (mount keeps it in a small terminal). The tabs in
+      // a terminal made small: step aside.
+      else if (live === baseRoot || (tooSmall() && ours(live))) queueMicrotask(mount);
     } else {
       // Regular mode has no execution log; leave new tool calls in the transcript.
       setTabsShown(false);
@@ -673,6 +709,8 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
     }
     takeCarry();
     ctx.ui.setWorkingVisible(false);
+    process.stdout.off("resize", onResize);
+    process.stdout.on("resize", onResize);
     ctx.ui.setEditorComponent((tuiArg, editorTheme, keybindings) => {
       tui = tuiArg;
       editor = pieBoyEditor(shell, watchRoot, tuiArg, editorTheme, keybindings);
@@ -685,6 +723,7 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
     if (event.reason !== "quit" && tabsShown) carried[CARRY_TABS_SHOWN] = true;
     screenHost.preview(undefined);
     stopTimer();
+    process.stdout.off("resize", onResize);
     // On quit, Pi exits next.
     foreground.release(event.reason === "quit");
     if (ctxRef?.mode === "tui" && ctxRef.hasUI && editor) {

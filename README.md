@@ -8,6 +8,10 @@ A Pip-Boy-style terminal UI for Pi Coding Agent.
 pi install git:github.com/ZenkakuHiragana/pie-boy
 ```
 
+The tabs need Pi's full-screen mode and a terminal of at least 80 columns and
+14 rows. In a smaller terminal Pi's own screen is shown, and the tabs come back when
+the terminal is larger.
+
 ## Controls (defaults)
 
 - Alt+O: Switch focus between the panels and chat input.
