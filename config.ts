@@ -2,7 +2,8 @@ import { lstatSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { parseKeybindings, type KeybindingsConfig } from "./keybindings.ts";
-import type { Arrangement, LayoutNode, Share } from "./screen/layout.ts";
+import type { Arrangement, LayoutNode } from "./screen/layout.ts";
+import { type Share, shareFraction } from "./screen/share.ts";
 
 /**
  * A program to run in a terminal panel (panels/terminal.ts). Its panel's id is
@@ -17,8 +18,9 @@ export interface TerminalConfig {
 }
 
 /**
- * An inner tab of a tab layout.ts has: it replaces the tab's inner tab of the same
- * label, or comes after its last one. The layout is written as in layout.ts.
+ * An inner tab to put in one of the tabs layout.ts defines: it replaces the tab's
+ * inner tab of the same label, or comes after its last one. The layout is written
+ * as in layout.ts.
  */
 export interface PageConfig {
   tab: string;
@@ -76,6 +78,17 @@ function text(value: unknown, path: string): string {
 
 /** A terminal's name, as it appears in its panel id (term:name). */
 const TERMINAL_NAME = /^[a-z0-9][a-z0-9_-]*$/i;
+const TERMINAL_PREFIX = "term:";
+
+/** The panel id of the terminal named `name` in the config. */
+export function terminalPanelId(name: string): string {
+  return TERMINAL_PREFIX + name;
+}
+
+/** The terminal name in a panel id, or undefined when the id is not a terminal's. */
+export function terminalName(id: string): string | undefined {
+  return id.startsWith(TERMINAL_PREFIX) ? id.slice(TERMINAL_PREFIX.length) : undefined;
+}
 
 function parseTerminals(value: unknown): Record<string, TerminalConfig> {
   const names = object(value, "terminals");
@@ -101,8 +114,8 @@ function parseTerminals(value: unknown): Record<string, TerminalConfig> {
 }
 
 /**
- * A layout node's JSON shape. What the layout means (a share between 0% and 100%, one
- * part that takes the rest, a panel once) is checked where it is built (screen/layout.ts).
+ * A layout node's JSON shape and its sizes. How its parts fit together (one part
+ * that takes the rest, a panel once) is checked where it is built (screen/layout.ts).
  */
 function layoutNode(value: unknown, path: string): LayoutNode {
   if (typeof value === "string") return text(value, path);
@@ -113,6 +126,11 @@ function layoutNode(value: unknown, path: string): LayoutNode {
   let size: Share | undefined;
   if (Object.hasOwn(node, "size")) {
     if (typeof node.size !== "string") throw new Error(`${path}.size must be a share such as "30%"`);
+    try {
+      shareFraction(node.size);
+    } catch (error) {
+      throw new Error(`${path}.size: ${(error as Error).message}`);
+    }
     size = node.size as Share;
   }
   const withSize = <T extends object>(base: T) => (size === undefined ? base : { ...base, size });

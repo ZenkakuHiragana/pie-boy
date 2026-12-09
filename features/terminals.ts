@@ -12,16 +12,12 @@
  * node-pty is an optional native dependency, loaded the first time a program starts;
  * when it cannot be loaded, each panel says why, and pie-boy goes on without it.
  */
+import childProcess from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { TerminalConfig } from "../config.ts";
+import { type TerminalConfig, terminalPanelId } from "../config.ts";
 import type { PieBoyState } from "../state/core.ts";
 import { type PtyLoader, type PtySpawn, resolveCommand, TerminalSession } from "../state/terminal.ts";
 import type { FeatureEnv } from "./env.ts";
-
-/** The panel id of the terminal named `name` in the config. */
-export function terminalPanelId(name: string): string {
-  return "term:" + name;
-}
 
 /** Each pie-boy instance's sessions by terminal name, by its PieBoyState (see FeatureEnv). */
 const sessions = new WeakMap<PieBoyState, ReadonlyMap<string, TerminalSession>>();
@@ -37,13 +33,34 @@ export function terminalSession(state: PieBoyState, name: string): TerminalSessi
 const FRAME_MS = 1000 / 60;
 
 /**
- * node-pty's spawn as the sessions use it. A bare command is found on PATH as
- * resolveCommand finds it. On Windows the program gets node-pty's own ConPTY
- * (conpty.dll): with the system's, killing a running program forks a helper with
- * Pi's stdio, which fails and writes an error over Pi's screen.
+ * Call node-pty's kill with the helper it forks on Windows kept off Pi's terminal.
+ * To kill the program's whole console, node-pty 1.1.0 forks a helper
+ * (conpty_console_list_agent) with child_process.fork and Pi's stdio, then closes the
+ * console at once; the helper then fails to attach to it and writes an error and a
+ * stack trace over Pi's screen. fork is looked up on the module when kill calls it,
+ * so for the length of the call it forks with its own pipes (silent). node-pty's
+ * own ConPTY (useConptyDll) has no helper, but a write after the program exits
+ * fails there with an error nothing listens to, which ends Pi.
  */
+function quietKill(kill: () => void): void {
+  const fork = childProcess.fork;
+  childProcess.fork = ((modulePath: string, args?: readonly string[], options?: childProcess.ForkOptions) =>
+    fork(modulePath, args ?? [], { ...options, silent: true })) as typeof childProcess.fork;
+  try {
+    kill();
+  } finally {
+    childProcess.fork = fork;
+  }
+}
+
+/** node-pty's spawn as the sessions use it: a bare command found on PATH as resolveCommand finds it, and on Windows quietKill for kill. */
 export function sessionSpawn(spawn: PtySpawn, platform: NodeJS.Platform = process.platform): PtySpawn {
-  return (file, args, options) => spawn(resolveCommand(file, process.env, platform), args, platform === "win32" ? { ...options, useConptyDll: true } : options);
+  return (file, args, options) => {
+    const pty = spawn(resolveCommand(file, process.env, platform), args, options);
+    if (platform !== "win32") return pty;
+    const kill = pty.kill.bind(pty);
+    return Object.assign(pty, { kill: () => quietKill(kill) });
+  };
 }
 
 let spawnPromise: Promise<PtySpawn> | undefined;

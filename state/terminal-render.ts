@@ -11,7 +11,7 @@
  * translucent.
  */
 import type { Theme, ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { CURSOR_MARKER } from "@earendil-works/pi-tui";
+import { CURSOR_MARKER, visibleWidth } from "@earendil-works/pi-tui";
 
 export type TerminalTheme = "pie-boy" | "native";
 
@@ -135,6 +135,19 @@ function cellStyle(cell: Cell, mode: TerminalTheme, theme: Theme, cursor: boolea
 }
 
 /**
+ * A cell's text, taking the cells the emulator gave it as Pi measures it. The two
+ * can differ (the emulator gives most emoji one cell, Pi two), and the row would
+ * then be wider or narrower than the panel, cut at its edge and its columns shifted;
+ * such a character is drawn as U+FFFD, or padded.
+ */
+function fit(chars: string, cells: number): string {
+  if (chars.length === 1 && chars.charCodeAt(0) < 0x7f) return chars;
+  const shown = visibleWidth(chars);
+  if (shown === cells) return chars;
+  return shown < cells ? chars + " ".repeat(cells - shown) : "\ufffd" + " ".repeat(cells - 1);
+}
+
+/**
  * One row of the screen, `cols` cells wide. `cursor` is the column of the cursor
  * to draw (inverted, with pi-tui's cursor marker before it so that the terminal's
  * cursor, and an IME's candidates, go there), or undefined.
@@ -158,9 +171,10 @@ export function renderRow(row: Row | undefined, cols: number, mode: TerminalThem
       style = next;
     }
     if (atCursor) out += CURSOR_MARKER;
+    const cells = Math.max(1, width);
     const chars = cell?.getChars() ?? "";
-    out += chars === "" || (cell && cell.isInvisible()) ? " ".repeat(Math.max(1, width)) : chars;
-    x += Math.max(1, width);
+    out += chars === "" || (cell && cell.isInvisible()) ? " ".repeat(cells) : fit(chars, cells);
+    x += cells;
   }
   return style ? out + "\x1b[0m" : out;
 }

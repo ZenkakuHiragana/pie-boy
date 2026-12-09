@@ -11,9 +11,9 @@ import {
   VStack,
 } from "@earendil-works/pi-tui";
 import { Lines, type ThemeRef } from "./lines.ts";
+import { type Share, shareFraction } from "./share.ts";
 
-/** A share of the terminal's width (for a node in a row) or height (in a column), such as "30%". */
-export type Share = `${number}%`;
+export type { Share };
 
 /** Layout description. A string is a panel id. */
 export type LayoutNode =
@@ -247,10 +247,7 @@ class SplitColumn extends VStack {
 /** The share a `size` asks for, as a fraction; undefined without `size`. */
 function shareOf(node: LayoutNode): number | undefined {
   if (typeof node === "string" || node.size === undefined) return undefined;
-  const match = /^(\d+(?:\.\d+)?)%$/.exec(node.size);
-  const percent = match ? Number(match[1]) : Number.NaN;
-  if (!(percent > 0 && percent < 100)) throw new Error(`size "${node.size}" is not a share between 0% and 100%`);
-  return percent / 100;
+  return shareFraction(node.size);
 }
 
 /**

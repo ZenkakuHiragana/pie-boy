@@ -15,7 +15,7 @@
  * apart (ctrl with most digits, super) sends nothing rather than another key's bytes.
  */
 import { parseKey } from "@earendil-works/pi-tui";
-import { typedText } from "../keybindings.ts";
+import { typedText } from "./typed-text.ts";
 
 /** What the program asked its terminal for, as the panel's emulator tracks it. */
 export interface KeyModes {
@@ -145,7 +145,10 @@ function kitty({ key, modifiers }: Parsed, modes: KeyModes, all: boolean): strin
  */
 export function encodeKey(data: string, modes: KeyModes): string | undefined {
   if (data.startsWith(PASTE_START)) {
-    const body = data.endsWith(PASTE_END) ? data.slice(PASTE_START.length, -PASTE_END.length) : data.slice(PASTE_START.length);
+    const wrapped = data.endsWith(PASTE_END) ? data.slice(PASTE_START.length, -PASTE_END.length) : data.slice(PASTE_START.length);
+    // Pasted text holding the end marker would end the paste early, and the program
+    // would take the rest as keys; the markers go, as terminals drop them from a paste.
+    const body = wrapped.replaceAll(PASTE_START, "").replaceAll(PASTE_END, "");
     return modes.bracketedPaste ? PASTE_START + body + PASTE_END : body;
   }
   const all = (modes.kittyFlags & 8) !== 0;

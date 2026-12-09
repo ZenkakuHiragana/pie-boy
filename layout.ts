@@ -45,7 +45,7 @@
  * terminal, Pi does not draw an image whose top row has scrolled out of view,
  * and Mermaid diagrams wider than the transcript fall back to source code.
  */
-import { DEFAULT_CONFIG, type PageConfig, type PieBoyConfig } from "./config.ts";
+import { DEFAULT_CONFIG, type PageConfig, type PieBoyConfig, terminalName } from "./config.ts";
 import { PANELS } from "./panels/registry.ts";
 import type { Arrangement, LayoutNode, PageDef, TabDef } from "./screen/layout.ts";
 
@@ -216,7 +216,8 @@ function applyPages(tabs: TabDef[], pages: readonly PageConfig[], terminals: Rea
     if (at < 0) throw new Error(`pages[${index}].tab: no tab "${page.tab}" (tabs: ${current.map((tab) => tab.label).join(", ")})`);
     for (const id of arrangementIds(page.layout)) {
       // A term: panel registered by an earlier instance in this process may be one the config no longer has.
-      const known = id.startsWith("term:") ? Object.hasOwn(terminals, id.slice("term:".length)) : id === "transcript" || PANELS.has(id);
+      const terminal = terminalName(id);
+      const known = terminal !== undefined ? Object.hasOwn(terminals, terminal) : id === "transcript" || PANELS.has(id);
       if (!known) throw new Error(`pages[${index}].layout: unknown panel "${id}"`);
     }
     const tab = current[at]!;

@@ -25,15 +25,6 @@ Panel tests render the registered panels using Pi's layout engine, including
 split layouts, narrow widths and visible scrollbars. They do not exercise a
 live terminal, provider tokenization or an actual extension loadout.
 
-Terminal tests (`terminal.mjs`) cover the `terminals` and `pages` settings,
-key encoding, colour mapping, Windows command lookup, the program's life (start on
-first draw, exit, restart, failure, flow control, synchronized output, shutdown) and
-the terminal panels in a real shell with Pi's input routing. A fake pty stands for
-node-pty, so no program runs; the emulator is the real `@xterm/headless`, read from
-this repository's `node_modules`. The startup scenarios (`config-startup.mjs`)
-check that terminal modules load only when `terminals` is set, and that a page
-naming an unknown terminal stops Pie-Boy from loading.
-
 Capture observes pie-boy's `context_with_system` handler, as pi-context-view's
 Usage capture does. Later context handlers and provider payload serialization
 can still differ; this is not a final-provider-payload inspector.
@@ -59,6 +50,18 @@ rejection, watching, confirmation and model instructions. `config-startup.mjs`
 checks configuration-dependent startup and optional imports; `input.mjs` covers
 input routing and bindings. These use a fake Pi harness where applicable, not a
 live terminal or provider; they do not verify live terminal or provider behavior.
+
+## Terminal panel checks
+
+`terminal.mjs` covers the `terminals` and `pages` settings, key encoding, color
+mapping, Windows command lookup, and a program's life: start on first draw, exit,
+restart, failure, flow control, synchronized output and shutdown. It also drives the
+terminal panels through Pie-Boy's real shell (`createShell`) and input routing. A
+fake pty stands for node-pty, so no program runs; the emulator is the real
+`@xterm/headless`, read from this repository's `node_modules`. The startup
+scenarios in `config-startup.mjs` check that terminal modules load only when
+`terminals` is set, and that a page naming an unknown terminal stops Pie-Boy from
+loading.
 
 ## Behavioral and representation checks
 

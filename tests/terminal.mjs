@@ -84,6 +84,8 @@ export default async function () {
     [{ pages: [{ tab: 'DATA', label: 'X', layout: 'git', extra: 1 }] }, /pages\[0\]\.extra/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: [] } }] }, /pages\[0\]\.layout\.row/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { panel: 'git', size: 30 } }] }, /size/],
+    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'gitlog', size: '30' }] } }] }, /pages\[0\]\.layout\.row\[1\]\.size: size "30"/],
+    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'gitlog', size: '150%' }] } }] }, /between 0% and 100%/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { minWidth: 0, wide: 'git', narrow: 'git' } }] }, /minWidth/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git'], column: ['git'] } }] }, /column/],
   ]) assert.throws(() => parseConfig(bad), pattern, JSON.stringify(bad));
@@ -129,6 +131,7 @@ export default async function () {
   assert.equal(encodeKey('\x1b[1;5A', app), '\x1b[1;5A');
   assert.equal(encodeKey('\x1b[200~hi\x1b[201~', legacy), 'hi');
   assert.equal(encodeKey('\x1b[200~hi\x1b[201~', { ...legacy, bracketedPaste: true }), '\x1b[200~hi\x1b[201~');
+  assert.equal(encodeKey('\x1b[200~a\x1b[201~rm\r\x1b[201~', { ...legacy, bracketedPaste: true }), '\x1b[200~arm\r\x1b[201~', 'pasted end markers cannot end the paste early');
   const kitty = { ...legacy, kittyFlags: 1 };
   for (const [input, expected] of [
     ['a', 'a'], ['\x1b[27u', '\x1b[27u'], ['\x1b[99;5u', '\x1b[99;5u'], ['\x1b[97;4u', '\x1b[97;4u'], ['\r', '\r'], ['\x1b[13;5u', '\x1b[13;5u'],
@@ -170,6 +173,12 @@ export default async function () {
   const cursor = renderRow(line, 12, 'native', theme, 1);
   assert.ok(cursor.includes(tui.CURSOR_MARKER + 'B'));
   assert.equal(plain(renderRow(undefined, 4, 'pie-boy', theme)), '    ');
+  // A character the emulator and Pi measure differently keeps the row as wide as the panel.
+  const wide = new xterm.Terminal({ cols: 10, rows: 1, allowProposedApi: true });
+  await write(wide, 'a🙂b中c👨‍👩‍👧d');
+  const wideRow = renderRow(wide.buffer.active.getLine(0), 10, 'native', theme);
+  assert.equal(tui.visibleWidth(wideRow), 10, JSON.stringify(plain(wideRow)));
+  assert.ok(plain(wideRow).startsWith('a\ufffdb中c'), JSON.stringify(plain(wideRow)));
 
   // --- Windows: a bare name is looked up on PATH with PATHEXT; elsewhere it goes to node-pty as it is
   {
@@ -179,12 +188,14 @@ export default async function () {
     try {
       mkdirSync(join(dir, 'a')); mkdirSync(join(dir, 'b')); mkdirSync(join(dir, 'b', 'tool.exe'), { recursive: true });
       writeFileSync(join(dir, 'b', 'tool.cmd'), ''); writeFileSync(join(dir, 'a', 'other.exe'), ''); writeFileSync(join(dir, 'a', 'tool.v2.cmd'), '');
+      writeFileSync(join(dir, 'a', 'shim'), '#!/bin/sh'); writeFileSync(join(dir, 'a', 'shim.cmd'), '');
       const env = { Path: [join(dir, 'a'), join(dir, 'b')].join(delimiter), PATHEXT: '.COM;.EXE;.CMD' };
       const same = (actual, expected, what) => assert.equal(actual.toLowerCase(), expected.toLowerCase(), what);
       same(resolveCommand('tool', env, 'win32'), join(dir, 'b', 'tool.cmd'), 'a directory named tool.exe is not the program');
       same(resolveCommand('other', env, 'win32'), join(dir, 'a', 'other.exe'));
       same(resolveCommand('other.exe', env, 'win32'), join(dir, 'a', 'other.exe'));
       same(resolveCommand('tool.v2', env, 'win32'), join(dir, 'a', 'tool.v2.cmd'), 'a name with a dot still gets PATHEXT');
+      same(resolveCommand('shim', env, 'win32'), join(dir, 'a', 'shim.cmd'), 'a file without an extension of PATHEXT is not a program (npm shell scripts)');
       assert.throws(() => resolveCommand('none', env, 'win32'), /command not found: none/);
       assert.equal(resolveCommand('C:/x/y.exe', env, 'win32'), 'C:/x/y.exe');
       assert.equal(resolveCommand('.\\y', env, 'win32'), '.\\y');
@@ -195,13 +206,23 @@ export default async function () {
     const record = (file, args, options) => { calls.push({ file, args, options }); return fakePty(); };
     sessionSpawn(record, 'linux')('prog', ['-x'], { cols: 2 });
     assert.deepEqual(calls.pop(), { file: 'prog', args: ['-x'], options: { cols: 2 } });
+    // Windows: node-pty's kill forks a helper; it is forked with its own pipes, not Pi's terminal.
+    const childProcess = createRequire(import.meta.url)('node:child_process');
+    const fork = childProcess.fork;
+    let forked;
+    const killing = (file, args, options) => ({ ...fakePty(), kill() { forked = childProcess.fork !== fork; } });
+    const quiet = sessionSpawn(killing, 'win32');
     if (process.platform === 'win32') {
+      const pty = quiet('cmd', [], { cols: 2 });
+      pty.kill();
+      assert.equal(forked, true, 'fork is wrapped during kill');
+      assert.equal(childProcess.fork, fork, 'and put back');
       sessionSpawn(record, 'win32')('cmd', [], { cols: 2 });
-      const call = calls.pop();
-      assert.match(call.file, /cmd\.exe$/i);
-      assert.equal(call.options.useConptyDll, true);
+      assert.match(calls.pop().file, /cmd\.exe$/i);
       assert.throws(() => sessionSpawn(record, 'win32')('surely-no-such-command-xyz', [], {}), /command not found/);
     }
+    sessionSpawn(killing, 'linux')('prog', [], {}).kill();
+    assert.equal(forked, false, 'not wrapped elsewhere');
   }
 
   // --- the session's life, with a fake pty
@@ -250,6 +271,7 @@ export default async function () {
     assert.equal(loader.spawned.length, 2);
     assert.equal(session.status.kind, 'running');
     assert.equal(session.title, '', 'the title of the last run goes');
+    assert.ok(!session.term.buffer.active.getLine(0).translateToString(true).includes('screen'), 'a restart draws on a fresh screen');
     loader.fail = 'File not found: ';
     loader.spawned[1].pty.exit({ exitCode: 0, signal: 9 });
     assert.deepEqual(session.status, { kind: 'exited', code: 0, signal: 9 });

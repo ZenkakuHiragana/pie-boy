@@ -1,7 +1,8 @@
 /** The tab shortcuts and the keys routed to the selected panel. */
 import { getKeybindings, isKeyRelease, type KeyId, matchesKey } from "@earendil-works/pi-tui";
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { bindingHint, createKeybindings, type PieBoyAction, type PieBoyKeys, typedText } from "../keybindings.ts";
+import { bindingHint, createKeybindings, type PieBoyAction, type PieBoyKeys } from "../keybindings.ts";
+import { typedText } from "../state/typed-text.ts";
 import { type ListControl, type TerminalControl, VIEWPORT_KEYS } from "../panels/registry.ts";
 import type { ThemeRef } from "../screen/lines.ts";
 import type { Shell } from "./controller.ts";

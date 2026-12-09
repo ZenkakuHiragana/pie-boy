@@ -14,8 +14,8 @@
  */
 import type { Component } from "@earendil-works/pi-tui";
 import { truncateToWidth } from "@earendil-works/pi-tui";
-import type { TerminalConfig } from "../config.ts";
-import { terminalPanelId, terminalSession } from "../features/terminals.ts";
+import { type TerminalConfig, terminalPanelId } from "../config.ts";
+import { terminalSession } from "../features/terminals.ts";
 import { framed, type SizedView } from "../screen/frame.ts";
 import { sanitize } from "../state/core.ts";
 import type { TerminalSession } from "../state/terminal.ts";
@@ -62,11 +62,12 @@ class TerminalView implements Component {
     const t = this.env.theme();
     const buffer = term.buffer.active;
     const focused = this.env.focused(this.id);
-    const cursorShown = focused && session.status.kind === "running" && term.modes.showCursor && buffer.viewportY === buffer.baseY;
+    // The emulator keeps no lines above the screen, so the screen is rows 0 to height - 1.
+    const cursorShown = focused && session.status.kind === "running" && term.modes.showCursor;
     const scratch = buffer.getNullCell();
     const lines: string[] = [];
     for (let y = 0; y < height; y++) {
-      const row = buffer.getLine(buffer.viewportY + y);
+      const row = buffer.getLine(y);
       lines.push(renderRow(row, width, session.config.theme, t, cursorShown && y === buffer.cursorY ? buffer.cursorX : undefined, scratch));
     }
     const status = session.status;

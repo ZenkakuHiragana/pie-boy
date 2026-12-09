@@ -7,13 +7,13 @@
  * session that is never shown, a subagent's for one, starts nothing. It keeps running
  * while the panel is off screen, and is killed with the pie-boy instance
  * (features/terminals.ts). When it exits, its last screen stays, and Enter in the
- * panel starts it again; Enter also tries again a program that could not start
- * (node-pty missing, no such command).
+ * panel starts it again on a fresh screen; Enter also tries again a program that
+ * could not start (node-pty missing, no such command).
  *
  * The emulator keeps no lines above the screen: nothing scrolls the panel back.
  */
 import { existsSync, statSync } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
+import { delimiter, extname, isAbsolute, join } from "node:path";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { Terminal } from "@xterm/headless";
 import type { TerminalConfig } from "../config.ts";
@@ -36,8 +36,6 @@ export interface PtyOptions {
   rows: number;
   cwd: string;
   env: NodeJS.ProcessEnv;
-  /** Windows: ConPTY from node-pty's own conpty.dll rather than the system's (features/terminals.ts). */
-  useConptyDll?: boolean;
 }
 
 /** node-pty's spawn. */
@@ -66,16 +64,20 @@ const SYNC_TIMEOUT_MS = 500;
 /**
  * The file to start for a command. On Windows, node-pty looks a bare name up on
  * PATH without PATHEXT, so "lazygit" would not be found where "lazygit.exe" is; a
- * name without a directory is looked up here as cmd.exe looks it up: as it is, then
- * with each extension of PATHEXT. A name with a directory, and every name on other
- * platforms, goes to node-pty as it is.
+ * name without a directory is looked up here as cmd.exe looks it up: in each
+ * directory of PATH, the name as it is when its extension is one of PATHEXT, then
+ * the name with each extension of PATHEXT added. A file without such an extension
+ * (an npm shell script next to its .cmd, for one) is not a program to start. A name
+ * with a directory, and every name on other platforms, goes to node-pty as it is.
  */
 export function resolveCommand(command: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   if (platform !== "win32" || isAbsolute(command) || /[\\/]/.test(command)) return command;
   const variable = (name: string) => env[Object.keys(env).find((key) => key.toUpperCase() === name) ?? name] ?? "";
-  const extensions = ["", ...variable("PATHEXT").split(";").filter(Boolean)];
+  const extensions = variable("PATHEXT").split(";").filter(Boolean);
+  const own = extname(command).toUpperCase();
+  const candidates = [...(own && extensions.some((extension) => extension.toUpperCase() === own) ? [""] : []), ...extensions];
   for (const dir of variable("PATH").split(delimiter).filter(Boolean)) {
-    for (const extension of extensions) {
+    for (const extension of candidates) {
       const file = join(dir, command + extension);
       try {
         if (existsSync(file) && statSync(file).isFile()) return file;
@@ -98,23 +100,28 @@ function kittyFlags(term: Terminal): number {
   return typeof flags === "number" ? flags : 0;
 }
 
+/** One run of the program: what it draws on, and what follows its output. */
+interface Run {
+  term: Terminal;
+  pty?: Pty;
+  /** Output written to the emulator and not parsed yet (see PAUSE_AT), and whether the program is paused for it. */
+  unparsed: number;
+  paused: boolean;
+  /** When the program started holding its screen (synchronized output), while it holds it. */
+  holdingSince?: number;
+  holdTimer?: ReturnType<typeof setTimeout>;
+  listeners: Array<{ dispose(): void }>;
+}
+
 export class TerminalSession {
-  readonly term: Terminal;
   status: TerminalStatus = { kind: "idle" };
   /** The window title the running program set (OSC 0 / 2), "" for none. */
   title = "";
-  /** The running program; undefined in every other status. */
-  private pty?: Pty;
-  /** The running program's listeners. */
-  private listeners: Array<{ dispose(): void }> = [];
-  /** Output written to the emulator and not parsed yet (see PAUSE_AT), and whether the program is paused for it. */
-  private unparsed = 0;
-  private paused = false;
-  /** When the program started holding its screen (synchronized output), while it holds it. */
-  private holdingSince?: number;
-  private holdTimer?: ReturnType<typeof setTimeout>;
-  private cols = 0;
-  private rows = 0;
+  /** The current run; a restart makes a new one, so that nothing of the last run reaches it. */
+  private run: Run;
+  private cols = 80;
+  private rows = 24;
+  private sized = false;
   private disposed = false;
   /** Starts of this session, so that a spawn finishing after a newer start or dispose is dropped. */
   private generation = 0;
@@ -126,38 +133,24 @@ export class TerminalSession {
     /** The screen, the title or the status changed. */
     private readonly changed: () => void,
   ) {
-    this.term = new Terminal({ cols: 80, rows: 24, scrollback: 0, allowProposedApi: true, vtExtensions: { kittyKeyboard: true } });
-    // Answers the program asks its terminal for (cursor position, device attributes).
-    this.term.onData((data) => this.pty?.write(data));
-    this.term.onWriteParsed(() => {
-      if (this.term.modes.synchronizedOutputMode) {
-        // A program updating its screen in one piece is drawn when it is done, or
-        // after SYNC_TIMEOUT_MS if it never says so.
-        this.holdingSince ??= Date.now();
-        this.holdTimer ??= setTimeout(() => {
-          this.holdTimer = undefined;
-          this.changed();
-        }, SYNC_TIMEOUT_MS);
-        return;
-      }
-      this.release();
-      this.changed();
-    });
-    this.term.onTitleChange((title) => {
-      this.title = title;
-      this.changed();
-    });
+    this.run = this.newRun();
+  }
+
+  /** The screen of the current run. */
+  get term(): Terminal {
+    return this.run.term;
   }
 
   /** The panel's size in cells. The first size starts the program. */
   resize(cols: number, rows: number): void {
     if (cols < 2 || rows < 1 || this.disposed) return;
-    if (cols !== this.cols || rows !== this.rows) {
+    if (!this.sized || cols !== this.cols || rows !== this.rows) {
+      this.sized = true;
       this.cols = cols;
       this.rows = rows;
-      this.term.resize(cols, rows);
+      this.run.term.resize(cols, rows);
       try {
-        this.pty?.resize(cols, rows);
+        this.run.pty?.resize(cols, rows);
       } catch {
         // The program exited and its exit is not reported yet (node-pty throws then,
         // for about a second on Windows); the exit comes next.
@@ -171,24 +164,27 @@ export class TerminalSession {
    * its screen while it updates it (synchronized output), for at most SYNC_TIMEOUT_MS.
    */
   holding(): boolean {
-    return this.status.kind === "running" && this.holdingSince !== undefined && Date.now() - this.holdingSince < SYNC_TIMEOUT_MS;
+    const since = this.run.holdingSince;
+    return this.status.kind === "running" && since !== undefined && Date.now() - since < SYNC_TIMEOUT_MS;
   }
 
   /** What the program asked its terminal for, which decides the bytes of a key. */
   keyModes(): KeyModes {
-    const modes = this.term.modes;
-    return { applicationCursorKeys: modes.applicationCursorKeysMode, bracketedPaste: modes.bracketedPasteMode, kittyFlags: kittyFlags(this.term) };
+    const term = this.run.term;
+    const modes = term.modes;
+    return { applicationCursorKeys: modes.applicationCursorKeysMode, bracketedPaste: modes.bracketedPasteMode, kittyFlags: kittyFlags(term) };
   }
 
   /** A key or a paste, as Pi's terminal reported it. Enter starts a program that exited or failed; other keys do nothing then. */
   input(data: string): void {
     if (this.status.kind === "running") {
       const bytes = encodeKey(data, this.keyModes());
-      if (bytes) this.pty?.write(bytes);
+      if (bytes) this.run.pty?.write(bytes);
       return;
     }
     if ((this.status.kind === "exited" || this.status.kind === "failed") && matchesKey(data, "enter")) {
-      this.term.reset();
+      this.endRun();
+      this.run = this.newRun();
       this.title = "";
       void this.start();
     }
@@ -199,14 +195,64 @@ export class TerminalSession {
     if (this.disposed) return;
     this.disposed = true;
     this.generation++;
-    this.stop();
-    this.release();
-    this.term.dispose();
+    this.endRun();
+  }
+
+  /** A fresh emulator at the panel's size, listened to for this run only. */
+  private newRun(): Run {
+    const term = new Terminal({ cols: this.cols, rows: this.rows, scrollback: 0, allowProposedApi: true, vtExtensions: { kittyKeyboard: true } });
+    const run: Run = { term, unparsed: 0, paused: false, listeners: [] };
+    run.listeners.push(
+      // Answers the program asks its terminal for (cursor position, device attributes).
+      term.onData((data) => run.pty?.write(data)),
+      term.onWriteParsed(() => {
+        if (term.modes.synchronizedOutputMode) {
+          // A program updating its screen in one piece is drawn when it is done, or
+          // after SYNC_TIMEOUT_MS if it never says so.
+          run.holdingSince ??= Date.now();
+          run.holdTimer ??= setTimeout(() => {
+            run.holdTimer = undefined;
+            if (this.run === run) this.changed();
+          }, SYNC_TIMEOUT_MS);
+          return;
+        }
+        run.holdingSince = undefined;
+        if (run.holdTimer) clearTimeout(run.holdTimer);
+        run.holdTimer = undefined;
+        if (this.run === run) this.changed();
+      }),
+      term.onTitleChange((title) => {
+        if (this.run !== run) return;
+        this.title = title;
+        this.changed();
+      }),
+    );
+    return run;
+  }
+
+  /** Kill the run's program if it runs (its exit is not reported), and let its screen go. */
+  private endRun(): void {
+    const run = this.run;
+    const pty = run.pty;
+    run.pty = undefined;
+    for (const listener of run.listeners) listener.dispose();
+    run.listeners = [];
+    if (run.holdTimer) clearTimeout(run.holdTimer);
+    run.holdTimer = undefined;
+    if (pty) {
+      try {
+        pty.kill();
+      } catch {
+        // It may have exited in between.
+      }
+    }
+    run.term.dispose();
   }
 
   private async start(): Promise<void> {
-    if (this.disposed || this.cols < 2) return;
+    if (this.disposed || !this.sized) return;
     const generation = ++this.generation;
+    const run = this.run;
     this.status = { kind: "starting" };
     this.changed();
     let pty: Pty;
@@ -230,58 +276,30 @@ export class TerminalSession {
       pty.kill();
       return;
     }
-    this.pty = pty;
-    this.unparsed = 0;
-    this.paused = false;
+    run.pty = pty;
     this.status = { kind: "running" };
-    this.listeners = [
+    run.listeners.push(
       pty.onData((chunk) => {
-        this.unparsed += chunk.length;
-        this.term.write(chunk, () => {
-          this.unparsed -= chunk.length;
-          if (this.paused && this.unparsed < RESUME_AT && this.pty === pty) {
-            this.paused = false;
+        run.unparsed += chunk.length;
+        run.term.write(chunk, () => {
+          run.unparsed -= chunk.length;
+          if (run.paused && run.unparsed < RESUME_AT && run.pty === pty) {
+            run.paused = false;
             pty.resume();
           }
         });
-        if (!this.paused && this.unparsed > PAUSE_AT) {
-          this.paused = true;
+        if (!run.paused && run.unparsed > PAUSE_AT) {
+          run.paused = true;
           pty.pause();
         }
       }),
       pty.onExit(({ exitCode, signal }) => {
-        if (this.pty !== pty) return;
-        this.pty = undefined;
-        this.unlisten();
+        if (run.pty !== pty) return;
+        run.pty = undefined;
         this.status = signal ? { kind: "exited", code: exitCode, signal } : { kind: "exited", code: exitCode };
         this.changed();
       }),
-    ];
+    );
     this.changed();
-  }
-
-  /** Kill the running program; its exit is not reported. */
-  private stop(): void {
-    const pty = this.pty;
-    this.pty = undefined;
-    this.unlisten();
-    if (!pty) return;
-    try {
-      pty.kill();
-    } catch {
-      // It may have exited in between.
-    }
-  }
-
-  /** The program no longer holds its screen. */
-  private release(): void {
-    this.holdingSince = undefined;
-    if (this.holdTimer) clearTimeout(this.holdTimer);
-    this.holdTimer = undefined;
-  }
-
-  private unlisten(): void {
-    for (const listener of this.listeners) listener.dispose();
-    this.listeners = [];
   }
 }

@@ -159,8 +159,10 @@ Run any terminal program, such as lazygit, lazydocker or a shell, in an inner ta
 ```
 
 A terminal takes `command`, optional `args`, and an optional `theme` (see
-Colors below). A terminal's name starts with a letter or digit and contains only
-letters, digits, `-` and `_`. Programs start in Pi's working directory.
+Colors below). A terminal's name starts with an ASCII letter or digit and contains
+only ASCII letters, digits, `-` and `_`. Programs start in Pi's working directory.
+The example expects lazygit, lazydocker and bash to be installed; a panel whose
+program cannot start says why.
 
 An entry in `pages` with the same `tab` and `label` as an existing inner tab
 replaces that inner tab. Otherwise, it is added after the tab's last inner tab.
@@ -179,9 +181,10 @@ terminal the keys as soon as it is shown; on an inner tab with the transcript, p
 Alt+O to move from the chat input into the terminal. The terminal then receives
 every key, including Esc, Ctrl+C, Tab and Pi's shortcuts, except Pie-Boy's tab
 keys (Alt+1–6, Alt+J/K/H/L) and Alt+O, which returns to the chat input. Press
-Alt+O before pressing Esc to stop the agent. Because Tab goes to the terminal, the
-keys cannot move from a terminal to another panel of the same inner tab; put each
-terminal on an inner tab of its own, or with panels you do not need to select.
+Alt+O before pressing Esc to stop the agent. Tab, which otherwise selects the next
+panel of an inner tab, also goes to the terminal, so you cannot select another panel
+of the same inner tab while a terminal is selected. Put each terminal on an inner
+tab of its own, or with panels you do not need to select.
 Mouse input is not passed to terminals.
 
 Colors: `"theme": "pie-boy"` (the default) maps the program's colors to Pi theme
