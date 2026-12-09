@@ -234,7 +234,8 @@ arm64); elsewhere, npm compiles it during installation, which needs a C++
 toolchain. Windows versions without ConPTY are not supported (this node-pty has
 no winpty). Without node-pty, terminal panels show why they cannot start.
 
-On Windows, a bare `command` is looked up on `PATH` using `PATHEXT`, so `"bash"`
+A bare `command` is looked up on `PATH` before it starts; one that is not there
+fails with "command not found". On Windows the lookup uses `PATHEXT`, so `"bash"`
 may find WSL's `bash.exe` before Git Bash; use a full path to choose one.
 
 ### STAT images

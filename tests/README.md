@@ -66,6 +66,28 @@ the same settings, keybinding actions and panels as Pie-Boy, and agrees with it 
 terminal names, keys and sizes. `terminal.mjs` needs `@xterm/headless` in this
 repository's `node_modules`; `PIE_BOY_TEST_MODULES` does not apply to it.
 
+## Checks on the real node-pty and Pi
+
+`tests/live/` holds checks that need what `run.mjs` does without: the native
+node-pty, real programs and a real Pi. Run them on Windows and on Linux (WSL works)
+after changing the terminal panels, node-pty or its version:
+
+```sh
+PI_SCRATCHPAD=<dir> node --expose-gc tests/live/terminal-live.mjs
+PI_SCRATCHPAD=<dir> PI_CLI=<Pi's dist/cli.js> node tests/live/pi-e2e.mjs
+```
+
+`terminal-live.mjs` checks that what pie-boy adds to node-pty on Windows still
+finds node-pty's fields, and that programs start, exit, restart, get killed (right
+after starting, and while a command runs) and take keys (Ctrl+C, keys right after an
+exit, keys while node-pty is paused) without leaving processes, pseudo consoles or
+handles behind. `pi-e2e.mjs` runs Pi in a pseudo-terminal with this checkout loaded
+and drives a pager (`less`) and a shell (`bash`; Git's on Windows) in terminal
+panels: keys, exit and restart, a missing command, `focus`, Ctrl+C and `/new`.
+`PI_CLI` defaults to the Pi in this checkout's devDependencies. Outside the Windows
+installs of Pi, `PI_TEST_MODULES` points the test support at a `node_modules` with
+Pi's packages (this checkout's works).
+
 ## Behavioral and representation checks
 
 `behavior.mjs` fixes exact category values from an independent text-only
