@@ -36,8 +36,8 @@ writeFileSync(join(agent, 'pie-boy', 'config.json'), JSON.stringify({
 
 const COLS = 170, ROWS = 46;
 const term = new Terminal({ cols: COLS, rows: ROWS, allowProposedApi: true, vtExtensions: { kittyKeyboard: true } });
-const pi = pty.spawn(process.execPath, [cli, '--no-extensions', '-e', join(root, 'index.ts'), '--agent-dir', agent, '--no-session'],
-  { name: 'xterm-256color', cols: COLS, rows: ROWS, cwd: root, env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' } });
+const pi = pty.spawn(process.execPath, [cli, '--no-extensions', '-e', join(root, 'index.ts'), '--no-session'],
+  { name: 'xterm-256color', cols: COLS, rows: ROWS, cwd: root, env: { ...process.env, PI_CODING_AGENT_DIR: agent, TERM: 'xterm-256color', COLORTERM: 'truecolor' } });
 pi.onData((data) => term.write(data));
 term.onData((data) => pi.write(data));
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -81,7 +81,7 @@ try {
   await key('\x1b[99;5u', 300);
   check('Ctrl+C stops the command', await until(() => sleeps() === idle, 5000));
   await key('sleep 100', 300); await key('\r', 300);
-  await until(() => sleeps() > idle, 5000);
+  check('a command runs again', await until(() => sleeps() > idle, 5000));
   await key(alt('o'), 500);
   check('Alt+O gives the keys back to the editor', !has('◆ SH'));
   await key(alt('5'), 800);
