@@ -82,7 +82,9 @@ Play music from YouTube, powered by [distubejs/ytdl-core](https://github.com/dis
 ### Configuration
 
 Create `pie-boy/config.json` in Pi's agent directory (`~/.pi/agent` by default),
-then run `/reload`. For example, this enables QUEST and renders STAT images as text:
+then run `/reload`. `config.jsonc` (with comments and trailing commas),
+`config.yaml` and `config.yml` are read as well; with more than one, the first in that order
+is used. For example, this enables QUEST and renders STAT images as text:
 
 ```json
 {
@@ -103,7 +105,13 @@ Omitted settings keep their defaults.
 | `quest.enabled` | `false` | Enable DATA > QUEST and the agent's TODO instructions. |
 
 Disabled features skip loading and initializing their dedicated modules.
-Invalid settings prevent Pie-Boy from loading.
+
+A setting that is not right keeps its default, and the others are used. Pi starts
+anyway, and Pie-Boy shows a warning naming the file and what was not used: an
+unknown setting, a wrong value, a key written twice in one object (the later one is
+used), a file that cannot be parsed (then all defaults are used; the warning gives the
+line and column), or keys that cannot work as written (below). Without a UI (print mode), the
+warning goes to stderr. `$schema` may name a schema for your editor.
 
 ### QUEST
 
@@ -128,6 +136,11 @@ The format follows Pi's `keybindings.json`: a key string or array replaces an
 action's default keys, and `[]` removes its keyboard shortcuts. Omitted actions
 keep their defaults. See [keybindings.ts](keybindings.ts) for all action IDs and
 default keys.
+
+The warning also tells keys that cannot work as written: two actions on one key where
+both are read (only one of them runs), a tab or focus key that types a character (the
+editor could not type it), a tab or focus key that is also one of Pi's, and a panel
+key that Pi takes before the panels (such as `escape` or Pi's scrolling keys).
 
 Pi's own bindings, such as scrolling and text editing, still use Pi's
 `keybindings.json`.

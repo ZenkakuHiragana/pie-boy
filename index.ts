@@ -7,7 +7,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readConfig } from "./config.ts";
 
 export default async function (pi: ExtensionAPI): Promise<void> {
-  const config = readConfig();
+  // A config that is not right does not stop Pi: its problems are told as the UI starts.
+  const { config, warnings, file } = await readConfig();
   const [layout, input, controller, panels, bindings, context, extensions, git, images,
     inventory, models, sessions, tools, tree, usage, vitals] = await Promise.all([
     import("./layout.ts"), import("./shell/input.ts"), import("./shell/controller.ts"),
@@ -28,6 +29,20 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   const keys = bindings.createKeybindings(config.keybindings);
   const shell = controller.createShell(pi, layout.createTabs(config), art, keys);
   input.setupInput(pi, shell);
+  let told = false;
+  pi.on("session_start", (_event, ctx) => {
+    if (told) return;
+    told = true;
+    // Keys Pi takes first depend on Pi's keybindings, which Pi sets up for its full screen
+    // only, where pie-boy's keys are used; the config's file is named when there is one.
+    const piKeys = ctx.mode === "tui" && ctx.hasUI ? input.piKeyProblems(keys, { radio: config.radio.enabled, quest: config.quest.enabled }) : [];
+    const problems = [...warnings, ...piKeys.map((problem) => (file ? file + ": " : "") + problem)];
+    if (!problems.length) return;
+    const message = ["pie-boy: some settings are not used as written", ...problems.map((problem) => "- " + problem)].join("\n");
+    // Without a UI (print mode), notify does nothing: stderr leaves stdout to Pi.
+    if (ctx.hasUI) ctx.ui.notify(message, "warning");
+    else process.stderr.write(message + "\n");
+  });
   const env = shell.features;
   tools.setupTools(pi, env, config.chat.thinking);
   git.setupGit(pi, env);

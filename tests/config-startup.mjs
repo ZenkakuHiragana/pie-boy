@@ -11,7 +11,7 @@ export default async function () {
   const worker = fileURLToPath(new URL('./config-startup-worker.mjs', import.meta.url));
   const off = { stat: { art: 'off' }, radio: { enabled: false }, chat: { thinking: false, toolLog: false } };
   try {
-    for (const [name, config] of Object.entries({ off, pixel: { ...off, stat: { art: 'pixel-art' } }, autoNoKitty: { ...off, stat: { art: 'auto', kitty: false } }, default: null, quest: { ...off, quest: { enabled: true } }, invalid: { radio: { enabled: 'no' } } })) {
+    for (const [name, config] of Object.entries({ off, pixel: { ...off, stat: { art: 'pixel-art' } }, autoNoKitty: { ...off, stat: { art: 'auto', kitty: false } }, default: null, quest: { ...off, quest: { enabled: true } }, invalid: { radio: { enabled: 'no' } }, invalidPrint: { radio: { enabled: 'no' } } })) {
       const agent = join(scratch, name); mkdirSync(join(agent, 'pie-boy'), { recursive: true });
       if (config) writeFileSync(join(agent, 'pie-boy', 'config.json'), JSON.stringify(config));
       const child = spawnSync(process.execPath, [worker, name], { env: { ...process.env, PI_CODING_AGENT_DIR: agent }, encoding: 'utf8', timeout: 45000 });
@@ -23,7 +23,7 @@ export default async function () {
   const { parseConfig } = await load('config.ts');
   const leaves = node => typeof node === 'string' ? [node] : node.panel ? [node.panel] : [...(node.row ?? node.column ?? [])].flatMap(leaves);
   for (const thinking of [false, true]) for (const toolLog of [false, true]) {
-    const tabs = createTabs(parseConfig({ chat: { thinking, toolLog }, radio: { enabled: false }, quest: { enabled: true } }));
+    const tabs = createTabs(parseConfig({ chat: { thinking, toolLog }, radio: { enabled: false }, quest: { enabled: true } }).config);
     assert.deepEqual(tabs.map(t => t.label), ['TERM', 'STAT', 'INV', 'DATA', 'MAP']);
     const term = tabs.find(t => t.label === 'TERM');
     assert.equal(term.pages.find(p => p.label === 'LOG').layout, 'toollog');
