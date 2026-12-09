@@ -1,15 +1,16 @@
 /** The tab shortcuts and the keys routed to the selected panel. */
-import { decodeKittyPrintable, getKeybindings, isKeyRelease, type KeyId, matchesKey } from "@earendil-works/pi-tui";
+import { getKeybindings, isKeyRelease, type KeyId, matchesKey } from "@earendil-works/pi-tui";
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { bindingHint, createKeybindings, type PieBoyAction, type PieBoyKeys } from "../keybindings.ts";
+import { bindingHint, createKeybindings, type PieBoyAction, type PieBoyKeys, typedText } from "../keybindings.ts";
 import { type ListControl, type TerminalControl, VIEWPORT_KEYS } from "../panels/registry.ts";
 import type { ThemeRef } from "../screen/lines.ts";
 import type { Shell } from "./controller.ts";
 
 /**
- * Pi's keys that a panel never takes, even one whose `key` would use them: Esc
+ * Pi's keys that a list panel never takes, even one whose `key` would use them: Esc
  * interrupts the agent, and ctrl+c clears or quits. Other keys a panel has no use
- * for, pie-boy's shortcuts among them, reach Pi anyway (onInput).
+ * for, pie-boy's shortcuts among them, reach Pi anyway (onInput). A terminal panel
+ * takes these too (see TerminalControl).
  */
 const PASS_THROUGH: KeyId[] = ["escape", "ctrl+c"];
 
@@ -23,32 +24,6 @@ export function panelHints(theme: ThemeRef, keys: PieBoyKeys = createKeybindings
     bindingHint(keys, "pieBoy.panel.maximize", "max"),
     bindingHint(keys, "pieBoy.focus.toggle", "editor"),
   ].filter(Boolean).join(theme().fg("dim", " · "));
-}
-
-/**
- * The text a key types, when it types any: a character, IME-committed text, or a
- * paste. Keys with Ctrl or Alt type nothing; they are Pi's shortcuts. A character
- * comes as itself, or in the form of the keyboard protocol Pi turned on: Kitty's
- * (CSI u), or xterm's modifyOtherKeys (`CSI 27 ; modifier ; code ~`), which Pi uses
- * when the terminal has no Kitty protocol.
- */
-function typedText(data: string): string | undefined {
-  const kitty = decodeKittyPrintable(data);
-  if (kitty !== undefined) return kitty;
-  const other = /^\x1b\[27;(\d+);(\d+)~$/.exec(data);
-  if (other) {
-    // The modifier is 1 + a bit mask: shift 1, alt 2, ctrl 4, …, caps lock 64, num lock 128.
-    const modifiers = (Number(other[1]) - 1) & ~(64 | 128);
-    const code = Number(other[2]);
-    return (modifiers & ~1) === 0 && code >= 32 && code <= 0x10ffff ? String.fromCodePoint(code) : undefined;
-  }
-  if (data.startsWith("\x1b[200~")) return data;
-  return [...data].every((ch) => {
-    const code = ch.charCodeAt(0);
-    return code >= 32 && code !== 0x7f && (code < 0x80 || code > 0x9f);
-  })
-    ? data
-    : undefined;
 }
 
 /** The focused panel's list while one of its text fields is typed into (see ListControl.typing). */
@@ -139,7 +114,9 @@ export function setupInput(pi: ExtensionAPI, shell: Shell): void {
   };
 
   /**
-   * Raw input ahead of Pi. Takes Pi's viewport keys for the panel they scroll
+   * Raw input ahead of Pi. Takes every key for a selected terminal panel but
+   * pie-boy's keys that switch tabs and the focus-toggle key, which run as Pi's
+   * shortcuts; Pi's viewport keys for the panel they scroll
    * (scrollPanel); every key but ctrl+c while a panel's text field is typed into;
    * and, while the panels have the keys, the keys the selected panel uses and the
    * text it has no use for (but `/` and `!` in an empty editor, and Pi's exit key on an
@@ -230,4 +207,3 @@ export function setupInput(pi: ExtensionAPI, shell: Shell): void {
     shell.requestRender();
   });
 }
-

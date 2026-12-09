@@ -61,4 +61,3 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     setupQuests(pi, env, createMarkdownQuestStore());
   }
 }
-

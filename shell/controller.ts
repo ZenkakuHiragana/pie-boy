@@ -722,4 +722,3 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
 
   return shell;
 }
-

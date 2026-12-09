@@ -102,7 +102,7 @@ Omitted settings keep their defaults.
 | `chat.toolLog` | `true` | Show the tool log in TERM > CHAT. TERM > LOG remains available. |
 | `quest.enabled` | `false` | Enable DATA > QUEST and the agent's TODO instructions. |
 | `terminals` | `{}` | Programs to run in [terminal panels](#terminal-panels). |
-| `pages` | `[]` | Inner tabs to add or replace; see [terminal panels](#terminal-panels). |
+| `pages` | `[]` | Inner tabs to add or replace. See [terminal panels](#terminal-panels). |
 
 Disabled features skip loading and initializing their dedicated modules.
 Invalid settings prevent Pie-Boy from loading.
@@ -158,40 +158,48 @@ Run any terminal program, such as lazygit, lazydocker or a shell, in an inner ta
 }
 ```
 
-A terminal takes `command`, optional `args`, and optional `theme`. Names use
+A terminal takes `command`, optional `args`, and an optional `theme` (see
+Colors below). A terminal's name starts with a letter or digit and contains only
 letters, digits, `-` and `_`. Programs start in Pi's working directory.
 
-A page with the same `tab` and `label` as an existing inner tab replaces it.
-Otherwise, it is added after the tab's last inner tab. `tab` must name an existing
-tab: TERM, STAT, INV, DATA, MAP or RADIO. `layout` uses the same format as
+An entry in `pages` with the same `tab` and `label` as an existing inner tab
+replaces that inner tab. Otherwise, it is added after the tab's last inner tab.
+`tab` must name a tab that is shown: TERM, STAT, INV, DATA or MAP, or RADIO
+while `radio.enabled` is `true`. `layout` uses the same format as
 [layout.ts](layout.ts), so it can combine terminals with built-in panels such as
 `transcript`.
 
 A program starts the first time its panel is shown. It keeps running while you
-are on other tabs. It stops when Pi exits, or when the session changes or Pie-Boy
-reloads; it starts again the next time its panel is shown. When a program exits,
-its last screen stays; press Enter in the panel to start it again.
+are on other tabs. It stops when Pi exits, when the session changes, or when
+Pie-Boy reloads; it starts again the next time its panel is shown. When a program
+exits, its last screen stays; press Enter in the panel to start it again.
 
-Keys: press Alt+O to move from the editor into the selected terminal. It then
-receives every key, including Esc, Ctrl+C, Tab and Pi's shortcuts, except
-Pie-Boy's tab keys (Alt+1–6, Alt+J/K/H/L) and Alt+O, which returns to the editor.
-Press Alt+O before pressing Esc to stop the agent. Mouse input is not passed to
-terminals.
+Keys (with the default keybindings): an inner tab without the transcript gives its
+terminal the keys as soon as it is shown; on an inner tab with the transcript, press
+Alt+O to move from the chat input into the terminal. The terminal then receives
+every key, including Esc, Ctrl+C, Tab and Pi's shortcuts, except Pie-Boy's tab
+keys (Alt+1–6, Alt+J/K/H/L) and Alt+O, which returns to the chat input. Press
+Alt+O before pressing Esc to stop the agent. Because Tab goes to the terminal, the
+keys cannot move from a terminal to another panel of the same inner tab; put each
+terminal on an inner tab of its own, or with panels you do not need to select.
+Mouse input is not passed to terminals.
 
-Colors: `"theme": "pie-boy"` (the default) maps the program's colors to the Pi
-theme. Red, green and yellow text use the theme's error, success and warning colors.
-Blue, magenta and cyan use its accent color, and white uses its text color.
-Colored backgrounds use the theme's selection background, or its error and success
-backgrounds for red and green. 256-color and RGB colors use the nearest of these
-16 colors. `"native"` keeps the program's own colors. With either theme, text
-without a color uses the theme's text color.
+Colors: `"theme": "pie-boy"` (the default) maps the program's colors to Pi theme
+tokens. Red, green and yellow text use `error`, `success` and `warning`; blue,
+magenta and cyan text use `accent`; white text uses `text`, and black text uses
+`dim`. Bright colors map like their normal counterparts. Red and green
+backgrounds use `toolErrorBg` and `toolSuccessBg`; black backgrounds are left
+unpainted, and other colored backgrounds use `selectedBg`. 256-color and RGB
+colors map like the nearest of the 16 basic colors. `"native"` keeps the
+program's own colors. With either theme, text without a color uses the theme's
+text color.
 
 Terminals use [node-pty](https://github.com/microsoft/node-pty), an optional
-dependency. It includes prebuilt binaries for Windows and macOS; on Linux, it is
-built on install and needs a C++ toolchain. Without node-pty, terminal panels show
-why they cannot start. On Windows, a bare `command` is looked up on `PATH`
-using `PATHEXT`. `"bash"` may therefore find WSL's `bash.exe` before Git
-Bash; use a full path to choose one.
+dependency. It includes prebuilt binaries for Windows and macOS; on Linux, npm
+compiles it during installation, which needs a C++ toolchain. Without node-pty,
+terminal panels show why they cannot start. On Windows, a bare `command` is
+looked up on `PATH` using `PATHEXT`, so `"bash"` may find WSL's `bash.exe`
+before Git Bash; use a full path to choose one.
 
 ### STAT images
 
@@ -204,4 +212,3 @@ customize the STAT logo. These files are used when `stat.art` is `"auto"`.
 - `logo-done.*`: Work finished while the conversation was out of view.
 - `logo-error.*`: Briefly shown after a tool fails while the agent is working.
 - `logo-thinking.*`: Thinking.
-

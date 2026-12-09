@@ -203,17 +203,21 @@ function arrangementIds(layout: Arrangement): string[] {
 
 /**
  * The config's pages, each in its tab: in place of the inner tab of the same label,
- * else after the last one. A tab that is not there (RADIO turned off, for one) or a
- * panel that is not registered is an error, thrown while pie-boy loads. A layout's
- * shape (which part takes the rest, a panel twice) is checked when it is built,
- * as for layout.ts's own (screen/layout.ts).
+ * else after the last one. A tab that is not there (RADIO turned off, for one), a
+ * term:<name> whose name is not among the config's terminals, or another panel that
+ * is not registered is an error, thrown while pie-boy loads; the built-in panels
+ * are registered by then (index.ts loads them first). A layout's shape (which part
+ * takes the rest, a panel twice) is checked when it is built, as for layout.ts's own
+ * (screen/layout.ts).
  */
-function applyPages(tabs: TabDef[], pages: readonly PageConfig[]): TabDef[] {
+function applyPages(tabs: TabDef[], pages: readonly PageConfig[], terminals: Readonly<Record<string, unknown>>): TabDef[] {
   return pages.reduce((current, page, index) => {
     const at = current.findIndex((tab) => tab.label === page.tab);
     if (at < 0) throw new Error(`pages[${index}].tab: no tab "${page.tab}" (tabs: ${current.map((tab) => tab.label).join(", ")})`);
     for (const id of arrangementIds(page.layout)) {
-      if (id !== "transcript" && !PANELS.has(id)) throw new Error(`pages[${index}].layout: unknown panel "${id}"`);
+      // A term: panel registered by an earlier instance in this process may be one the config no longer has.
+      const known = id.startsWith("term:") ? Object.hasOwn(terminals, id.slice("term:".length)) : id === "transcript" || PANELS.has(id);
+      if (!known) throw new Error(`pages[${index}].layout: unknown panel "${id}"`);
     }
     const tab = current[at]!;
     const own: PageDef[] = "pages" in tab ? tab.pages : [{ label: tab.label, layout: tab.layout, primary: tab.primary }];
@@ -249,8 +253,7 @@ export function createTabs(config: PieBoyConfig = DEFAULT_CONFIG): TabDef[] {
       primary: "questdetail",
     }, ...tab.pages] };
     return tab;
-  }), config.pages);
+  }), config.pages, config.terminals);
 }
 
 export default tabs;
-

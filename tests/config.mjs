@@ -85,4 +85,3 @@ export default async function () {
     rmSync(dir, { recursive: true, force: true });
   }
 }
-

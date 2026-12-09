@@ -6,13 +6,13 @@ import type { Arrangement, LayoutNode, Share } from "./screen/layout.ts";
 
 /**
  * A program to run in a terminal panel (panels/terminal.ts). Its panel's id is
- * "term:" and the name it has in `terminals`; `pages` places it.
+ * "term:" followed by its name in `terminals` (term:lazygit); `pages` places it.
  */
 export interface TerminalConfig {
   /** The program, found on PATH as the platform finds it. */
   command: string;
   args: string[];
-  /** "pie-boy" draws its colours in the theme's (state/terminal-render.ts); "native" as the program asks. */
+  /** "pie-boy" draws its colours with the theme's colours that mean the same (state/terminal-render.ts); "native" as the program asks. */
   theme: "pie-boy" | "native";
 }
 
@@ -50,13 +50,14 @@ export function configFile(agentDir = getAgentDir()): string {
   return join(agentDir, "pie-boy", "config.json");
 }
 
-function object(value: unknown, path: string, allowed: readonly string[]): Record<string, unknown> {
+/** A plain JSON object whose keys are all in `allowed`; any keys when `allowed` is undefined. */
+function object(value: unknown, path: string, allowed?: readonly string[]): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value) ||
       (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) {
     throw new Error(`${path} must be an object`);
   }
   for (const key of Reflect.ownKeys(value)) {
-    if (typeof key !== "string" || !Object.prototype.propertyIsEnumerable.call(value, key) || !allowed.includes(key)) {
+    if (typeof key !== "string" || !Object.prototype.propertyIsEnumerable.call(value, key) || (allowed && !allowed.includes(key))) {
       throw new Error(`Unknown config key: ${path}.${String(key)}`);
     }
   }
@@ -77,7 +78,7 @@ function text(value: unknown, path: string): string {
 const TERMINAL_NAME = /^[a-z0-9][a-z0-9_-]*$/i;
 
 function parseTerminals(value: unknown): Record<string, TerminalConfig> {
-  const names = object(value, "terminals", Object.keys(value ?? {}));
+  const names = object(value, "terminals");
   const result: Record<string, TerminalConfig> = {};
   for (const name of Object.keys(names)) {
     const path = `terminals.${name}`;
@@ -99,7 +100,10 @@ function parseTerminals(value: unknown): Record<string, TerminalConfig> {
   return result;
 }
 
-/** A layout node's JSON shape; what the layout means (one part takes the rest, a panel once) is checked where it is built (screen/layout.ts). */
+/**
+ * A layout node's JSON shape. What the layout means (a share between 0% and 100%, one
+ * part that takes the rest, a panel once) is checked where it is built (screen/layout.ts).
+ */
 function layoutNode(value: unknown, path: string): LayoutNode {
   if (typeof value === "string") return text(value, path);
   const keys = typeof value === "object" && value !== null ? Object.keys(value) : [];
@@ -108,7 +112,7 @@ function layoutNode(value: unknown, path: string): LayoutNode {
   const node = object(value, path, [kind, "size"]);
   let size: Share | undefined;
   if (Object.hasOwn(node, "size")) {
-    if (typeof node.size !== "string" || !/^\d+(?:\.\d+)?%$/.test(node.size)) throw new Error(`${path}.size must be a share such as "30%"`);
+    if (typeof node.size !== "string") throw new Error(`${path}.size must be a share such as "30%"`);
     size = node.size as Share;
   }
   const withSize = <T extends object>(base: T) => (size === undefined ? base : { ...base, size });
@@ -202,4 +206,3 @@ export function readConfig(agentDir?: string): PieBoyConfig {
   }
   return parseConfig(JSON.parse(text));
 }
-

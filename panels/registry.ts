@@ -99,4 +99,3 @@ export function registerPanel(id: string, factory: PanelFactory): void {
   if (factories.has(id)) throw new Error(`panel "${id}" is registered twice`);
   factories.set(id, factory);
 }
-

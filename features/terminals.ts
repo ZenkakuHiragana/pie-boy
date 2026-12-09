@@ -15,7 +15,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { TerminalConfig } from "../config.ts";
 import type { PieBoyState } from "../state/core.ts";
-import { type PtySpawn, resolveCommand, TerminalSession } from "../state/terminal.ts";
+import { type PtyLoader, type PtySpawn, resolveCommand, TerminalSession } from "../state/terminal.ts";
 import type { FeatureEnv } from "./env.ts";
 
 /** The panel id of the terminal named `name` in the config. */
@@ -30,19 +30,32 @@ export function terminalSession(state: PieBoyState, name: string): TerminalSessi
   return sessions.get(state)?.get(name);
 }
 
-/** Time between two draws a program asks for: a frame at 60 Hz. */
+/**
+ * Time between two draws the programs ask for: a frame at 60 Hz, the rate the
+ * shell's redrawAt keeps, which features do not get (FeatureEnv has requestRender only).
+ */
 const FRAME_MS = 1000 / 60;
+
+/**
+ * node-pty's spawn as the sessions use it. A bare command is found on PATH as
+ * resolveCommand finds it. On Windows the program gets node-pty's own ConPTY
+ * (conpty.dll): with the system's, killing a running program forks a helper with
+ * Pi's stdio, which fails and writes an error over Pi's screen.
+ */
+export function sessionSpawn(spawn: PtySpawn, platform: NodeJS.Platform = process.platform): PtySpawn {
+  return (file, args, options) => spawn(resolveCommand(file, process.env, platform), args, platform === "win32" ? { ...options, useConptyDll: true } : options);
+}
 
 let spawnPromise: Promise<PtySpawn> | undefined;
 
-/** node-pty's spawn, finding a bare command on PATH as resolveCommand does. A failed load is tried again by the next start. */
+/** node-pty's spawn (see sessionSpawn). A failed load is tried again by the next start. */
 function loadPty(): Promise<PtySpawn> {
   spawnPromise ??= import("node-pty").then(
     (module) => {
-      const pty = (module as { spawn?: PtySpawn; default?: { spawn?: PtySpawn } });
+      const pty = module as { spawn?: PtySpawn; default?: { spawn?: PtySpawn } };
       const spawn = pty.spawn ?? pty.default?.spawn;
       if (!spawn) throw new Error("node-pty has no spawn");
-      return (file, args, options) => spawn(resolveCommand(file), args, options);
+      return sessionSpawn(spawn);
     },
     (error: unknown) => {
       spawnPromise = undefined;
@@ -53,7 +66,8 @@ function loadPty(): Promise<PtySpawn> {
   return spawnPromise;
 }
 
-export function setupTerminals(pi: ExtensionAPI, env: FeatureEnv, terminals: Readonly<Record<string, TerminalConfig>>): void {
+/** `load`: node-pty's spawn; tests give another. */
+export function setupTerminals(pi: ExtensionAPI, env: FeatureEnv, terminals: Readonly<Record<string, TerminalConfig>>, load: PtyLoader = loadPty): void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const drawSoon = () => {
     if (timer) return;
@@ -67,7 +81,7 @@ export function setupTerminals(pi: ExtensionAPI, env: FeatureEnv, terminals: Rea
   const own = new Map<string, TerminalSession>();
   for (const [name, config] of Object.entries(terminals)) {
     const id = terminalPanelId(name);
-    own.set(name, new TerminalSession(config, loadPty, cwd, () => {
+    own.set(name, new TerminalSession(config, load, cwd, () => {
       if (env.shows(id)) drawSoon();
     }));
   }
@@ -82,6 +96,3 @@ export function setupTerminals(pi: ExtensionAPI, env: FeatureEnv, terminals: Rea
   process.on("exit", stop);
   pi.on("session_shutdown", stop);
 }
-
-
-

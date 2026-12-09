@@ -64,12 +64,15 @@ function paletteRgb(index: number): readonly [number, number, number] {
   return [gray, gray, gray];
 }
 
+/** Nearest colours worked out, by RGB; emptied when it holds NEAREST_CACHE_SIZE, since a program can use any of 2^24. */
 const nearestCache = new Map<number, number>();
+const NEAREST_CACHE_SIZE = 4096;
 
 /** The nearest of the 16 ANSI colours to an RGB colour (0xRRGGBB), by distance in RGB. */
 export function nearestAnsi(rgb: number): number {
   const cached = nearestCache.get(rgb);
   if (cached !== undefined) return cached;
+  if (nearestCache.size >= NEAREST_CACHE_SIZE) nearestCache.clear();
   const r = (rgb >> 16) & 0xff;
   const g = (rgb >> 8) & 0xff;
   const b = rgb & 0xff;
@@ -161,4 +164,3 @@ export function renderRow(row: Row | undefined, cols: number, mode: TerminalThem
   }
   return style ? out + "\x1b[0m" : out;
 }
-

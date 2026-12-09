@@ -61,7 +61,8 @@ function borderLabel(shell: Shell, width: number): string {
     label += name;
   }
   const left = width - visibleWidth(label);
-  // A terminal panel takes the panel-mode keys; only the key back to the editor is pie-boy's.
+  // A terminal panel takes the panel-mode keys; of pie-boy's keys, only the key back to
+  // the editor is worth showing (the tab keys work as everywhere).
   const hints = capturingTerminal(shell) ? bindingHint(shell.keys, "pieBoy.focus.toggle", "editor") : panelHints(shell.theme, shell.keys);
   return left > 8 ? label + truncateToWidth(`  ${hints}`, left) : label;
 }
@@ -210,4 +211,3 @@ export function pieBoyEditor(shell: Shell, onRender: () => void, ...args: Editor
   }
   return new PieBoyEditor(...args);
 }
-

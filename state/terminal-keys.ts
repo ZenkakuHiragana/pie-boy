@@ -14,7 +14,8 @@
  * alternate keys gets presses without them. A key the legacy bytes cannot tell
  * apart (ctrl with most digits, super) sends nothing rather than another key's bytes.
  */
-import { decodeKittyPrintable, parseKey } from "@earendil-works/pi-tui";
+import { parseKey } from "@earendil-works/pi-tui";
+import { typedText } from "../keybindings.ts";
 
 /** What the program asked its terminal for, as the panel's emulator tracks it. */
 export interface KeyModes {
@@ -80,28 +81,6 @@ function split(id: string): Parsed | undefined {
     rest = rest.slice(at + 1);
   }
   return rest ? { modifiers, key: rest } : undefined;
-}
-
-/**
- * Text the key types: a character (with Shift at most), IME-committed text. The
- * same test as shell/input.ts's typedText, minus the paste, which encodeKey takes first.
- */
-function typed(data: string): string | undefined {
-  const kitty = decodeKittyPrintable(data);
-  if (kitty !== undefined) return kitty;
-  const other = /^\x1b\[27;(\d+);(\d+)~$/.exec(data);
-  if (other) {
-    // The modifier is 1 + a bit mask: shift 1, alt 2, ctrl 4, …, caps lock 64, num lock 128.
-    const modifiers = (Number(other[1]) - 1) & ~(64 | 128);
-    const code = Number(other[2]);
-    return (modifiers & ~SHIFT) === 0 && code >= 32 && code <= 0x10ffff ? String.fromCodePoint(code) : undefined;
-  }
-  return [...data].every((ch) => {
-    const code = ch.codePointAt(0)!;
-    return code >= 32 && code !== 0x7f && (code < 0x80 || code > 0x9f);
-  })
-    ? data
-    : undefined;
 }
 
 /** The character a shifted letter types; pi-tui names a letter by its lower case. */
@@ -170,7 +149,7 @@ export function encodeKey(data: string, modes: KeyModes): string | undefined {
     return modes.bracketedPaste ? PASTE_START + body + PASTE_END : body;
   }
   const all = (modes.kittyFlags & 8) !== 0;
-  const text = typed(data);
+  const text = typedText(data);
   if (text !== undefined) {
     const chars = [...text];
     return all && chars.length === 1 ? CSI + chars[0]!.codePointAt(0) + "u" : text;
@@ -180,4 +159,3 @@ export function encodeKey(data: string, modes: KeyModes): string | undefined {
   if (!parsed) return undefined;
   return modes.kittyFlags & 1 || all ? kitty(parsed, modes, all) : legacy(parsed, modes);
 }
-

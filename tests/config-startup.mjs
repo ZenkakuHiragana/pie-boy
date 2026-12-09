@@ -35,4 +35,3 @@ export default async function () {
     assert.deepEqual(leaves(quest.layout.narrow), ['questlist', 'questdetail']);
   }
 }
-

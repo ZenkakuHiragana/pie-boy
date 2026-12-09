@@ -4,9 +4,10 @@
  *
  * The title rule says the terminal's name, then the window title the program set,
  * or what became of it (STARTING, EXITED, FAILED). The panel draws the screen of
- * its emulator, row for row, with the cursor while it has the keys. A program that
- * exited leaves its last screen with a line under it saying so; Enter starts it
- * again, as it tries again a program that could not start.
+ * its emulator, row for row, with the cursor while it has the keys. When the program
+ * exits, the panel keeps its last screen, and its last row says so instead; Enter
+ * in the panel starts the program again. A program that could not start gets the
+ * same row with why, and Enter tries again.
  *
  * In panel mode the selected terminal panel takes every key but pie-boy's keys that
  * switch tabs and the focus-toggle key (shell/input.ts), Esc and ctrl+c among them.
@@ -23,7 +24,7 @@ import { PANELS, type PanelEnv, registerPanel } from "./registry.ts";
 
 class TerminalView implements Component {
   sized?: SizedView;
-  /** The lines last drawn, kept while the program updates its screen in one piece (synchronized output). */
+  /** The lines last drawn, kept while the program holds its screen (TerminalSession.holding). */
   private last?: { width: number; height: number; lines: string[] };
   /** A frame was asked for after one drawn before the layout gave the panel its height. */
   private askedForHeight = false;
@@ -57,7 +58,7 @@ class TerminalView implements Component {
     session.resize(width, height);
     const term = session.term;
     const last = this.last;
-    if (term.modes.synchronizedOutputMode && last && last.width === width && last.height === height) return last.lines;
+    if (session.holding() && last && last.width === width && last.height === height) return last.lines;
     const t = this.env.theme();
     const buffer = term.buffer.active;
     const focused = this.env.focused(this.id);
@@ -71,7 +72,7 @@ class TerminalView implements Component {
     const status = session.status;
     if (status.kind === "exited" || status.kind === "failed") {
       const line = status.kind === "exited"
-        ? t.fg("warning", t.bold(` EXITED (code ${status.code})`)) + t.fg("dim", " · ENTER TO RESTART")
+        ? t.fg("warning", t.bold(status.signal ? ` EXITED (signal ${status.signal})` : ` EXITED (code ${status.code})`)) + t.fg("dim", " · ENTER TO RESTART")
         : t.fg("error", t.bold(" FAILED: ")) + t.fg("error", sanitize(status.message)) + t.fg("dim", " · ENTER TO RETRY");
       lines[height - 1] = truncateToWidth(line, width);
     }
@@ -116,5 +117,3 @@ export function registerTerminalPanels(terminals: Readonly<Record<string, Termin
     });
   }
 }
-
-
