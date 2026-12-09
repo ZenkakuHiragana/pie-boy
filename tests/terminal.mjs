@@ -202,15 +202,14 @@ export default async function () {
 
   // --- Windows: a bare name is looked up on PATH with PATHEXT; elsewhere it goes to node-pty as it is
   {
-    const { mkdtempSync, writeFileSync, mkdirSync, rmSync } = await import('node:fs');
-    const { delimiter } = await import('node:path');
+    const { mkdtempSync, writeFileSync, mkdirSync, rmSync, chmodSync } = await import('node:fs');
     const dir = mkdtempSync(join(process.env.PI_SCRATCHPAD, 'term-path-'));
     try {
       mkdirSync(join(dir, 'a')); mkdirSync(join(dir, 'b')); mkdirSync(join(dir, 'b', 'tool.exe'), { recursive: true });
       writeFileSync(join(dir, 'b', 'tool.cmd'), ''); writeFileSync(join(dir, 'a', 'other.exe'), ''); writeFileSync(join(dir, 'a', 'tool.v2.cmd'), '');
       writeFileSync(join(dir, 'a', 'shim'), '#!/bin/sh'); writeFileSync(join(dir, 'a', 'shim.cmd'), '');
       // Lower case, so that the files are found on a case-sensitive file system too (Windows ignores case).
-      const env = { Path: [join(dir, 'a'), join(dir, 'b')].join(delimiter), PATHEXT: '.com;.exe;.cmd' };
+      const env = { Path: [join(dir, 'a'), join(dir, 'b')].join(';'), PATHEXT: '.com;.exe;.cmd' };
       const same = (actual, expected, what) => assert.equal(actual.toLowerCase(), expected.toLowerCase(), what);
       same(resolveCommand('tool', env, 'win32'), join(dir, 'b', 'tool.cmd'), 'a directory named tool.exe is not the program');
       same(resolveCommand('other', env, 'win32'), join(dir, 'a', 'other.exe'));
@@ -220,14 +219,22 @@ export default async function () {
       assert.throws(() => resolveCommand('none', env, 'win32'), /command not found: none/);
       assert.equal(resolveCommand('C:/x/y.exe', env, 'win32'), 'C:/x/y.exe');
       assert.equal(resolveCommand('.\\y', env, 'win32'), '.\\y');
-      assert.equal(resolveCommand('none', env, 'linux'), 'none');
+      // Elsewhere (on a POSIX file system, where PATH is split at ":"): the first file on PATH that may be executed.
+      assert.equal(resolveCommand('./none', {}, 'linux'), './none', 'a name with a directory as it is');
+      if (process.platform !== 'win32') {
+        const posixEnv = { PATH: [join(dir, 'a'), join(dir, 'b')].join(':') };
+        writeFileSync(join(dir, 'b', 'runme'), '#!/bin/sh'); chmodSync(join(dir, 'b', 'runme'), 0o755);
+        writeFileSync(join(dir, 'a', 'runme'), ''); chmodSync(join(dir, 'a', 'runme'), 0o644);
+        assert.equal(resolveCommand('runme', posixEnv, 'linux'), join(dir, 'b', 'runme'), 'a file that may not be executed is passed over');
+        assert.throws(() => resolveCommand('none', posixEnv, 'linux'), /command not found: none/);
+      }
     } finally { rmSync(dir, { recursive: true, force: true }); }
     // The spawn the sessions get: resolved commands, and node-pty's own ConPTY on Windows.
     const calls = [];
     const record = (file, args, options) => { calls.push({ file, args, options }); return fakePty(); };
-    sessionSpawn(record, 'linux')('prog', ['-x'], { cols: 2 });
-    assert.deepEqual(calls.pop(), { file: 'prog', args: ['-x'], options: { cols: 2 } });
-    sessionSpawn(record, 'linux')('prog', [], {});
+    sessionSpawn(record, 'linux')('/bin/prog', ['-x'], { cols: 2 });
+    assert.deepEqual(calls.pop(), { file: '/bin/prog', args: ['-x'], options: { cols: 2 } });
+    sessionSpawn(record, 'linux')('/bin/prog', [], {});
     assert.equal(calls.pop().options.useConptyDll, undefined);
     if (process.platform === 'win32') {
       sessionSpawn(record, 'win32')('cmd', [], { cols: 2 });
@@ -271,7 +278,7 @@ export default async function () {
       plain.kill();
       assert.equal(events.at(-1), 'moved kill');
     }
-    assert.equal(sessionSpawn(record, 'linux')('prog', [], {}).release, undefined);
+    assert.equal(sessionSpawn(record, 'linux')('/bin/prog', [], {}).release, undefined);
   }
 
   // --- the session's life, with a fake pty

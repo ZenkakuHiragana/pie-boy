@@ -12,8 +12,8 @@
  *
  * The emulator keeps no lines above the screen: nothing scrolls the panel back.
  */
-import { existsSync, statSync } from "node:fs";
-import { delimiter, extname, isAbsolute, join } from "node:path";
+import { accessSync, constants, statSync } from "node:fs";
+import { extname, isAbsolute, join } from "node:path";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { Terminal } from "@xterm/headless";
 import type { TerminalConfig } from "../config.ts";
@@ -66,27 +66,31 @@ const RESUME_AT = 100_000;
 const SYNC_TIMEOUT_MS = 500;
 
 /**
- * The file to start for a command. On Windows, node-pty looks a bare name up on
- * PATH without PATHEXT, so "lazygit" would not be found where "lazygit.exe" is; a
- * name without a directory is looked up here as cmd.exe looks it up: in each
- * directory of PATH, the name as it is when its extension is one of PATHEXT, then
- * the name with each extension of PATHEXT added. A file without such an extension
- * (an npm shell script next to its .cmd, for one) is not a program to start. A name
- * with a directory, and every name on other platforms, goes to node-pty as it is.
+ * The file to start for a command: a name with a directory as it is, a bare name
+ * looked up on PATH, so that a program that is not there fails to start with
+ * "command not found" on every platform (node-pty on Linux and macOS would start a
+ * child that fails and exits). On Windows a name is looked up as cmd.exe looks it
+ * up: in each directory of PATH, the name as it is when its extension is one of
+ * PATHEXT, then the name with each extension of PATHEXT added; node-pty itself
+ * looks a bare name up without PATHEXT, so "lazygit" would not be found where
+ * "lazygit.exe" is, and a file without such an extension (an npm shell script next
+ * to its .cmd, for one) is not a program to start. Elsewhere, the first file on PATH
+ * that may be executed.
  */
 export function resolveCommand(command: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
-  if (platform !== "win32" || isAbsolute(command) || /[\\/]/.test(command)) return command;
-  const variable = (name: string) => env[Object.keys(env).find((key) => key.toUpperCase() === name) ?? name] ?? "";
-  const extensions = variable("PATHEXT").split(";").filter(Boolean);
+  if (isAbsolute(command) || /[\\/]/.test(command)) return command;
+  const windows = platform === "win32";
+  const variable = (name: string) => env[Object.keys(env).find((key) => (windows ? key.toUpperCase() : key) === name) ?? name] ?? "";
+  const extensions = windows ? variable("PATHEXT").split(";").filter(Boolean) : [];
   const own = extname(command).toUpperCase();
-  const candidates = [...(own && extensions.some((extension) => extension.toUpperCase() === own) ? [""] : []), ...extensions];
-  for (const dir of variable("PATH").split(delimiter).filter(Boolean)) {
+  const candidates = windows ? [...(own && extensions.some((extension) => extension.toUpperCase() === own) ? [""] : []), ...extensions] : [""];
+  for (const dir of variable("PATH").split(windows ? ";" : ":").filter(Boolean)) {
     for (const extension of candidates) {
       const file = join(dir, command + extension);
       try {
-        if (existsSync(file) && statSync(file).isFile()) return file;
+        if (statSync(file).isFile() && (windows || (accessSync(file, constants.X_OK), true))) return file;
       } catch {
-        // A directory on PATH that cannot be read is skipped, as cmd.exe skips it.
+        // Not there, not a file, or not to be executed: the next one. A directory that cannot be read is skipped too.
       }
     }
   }
