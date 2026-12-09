@@ -209,7 +209,8 @@ export default async function () {
       mkdirSync(join(dir, 'a')); mkdirSync(join(dir, 'b')); mkdirSync(join(dir, 'b', 'tool.exe'), { recursive: true });
       writeFileSync(join(dir, 'b', 'tool.cmd'), ''); writeFileSync(join(dir, 'a', 'other.exe'), ''); writeFileSync(join(dir, 'a', 'tool.v2.cmd'), '');
       writeFileSync(join(dir, 'a', 'shim'), '#!/bin/sh'); writeFileSync(join(dir, 'a', 'shim.cmd'), '');
-      const env = { Path: [join(dir, 'a'), join(dir, 'b')].join(delimiter), PATHEXT: '.COM;.EXE;.CMD' };
+      // Lower case, so that the files are found on a case-sensitive file system too (Windows ignores case).
+      const env = { Path: [join(dir, 'a'), join(dir, 'b')].join(delimiter), PATHEXT: '.com;.exe;.cmd' };
       const same = (actual, expected, what) => assert.equal(actual.toLowerCase(), expected.toLowerCase(), what);
       same(resolveCommand('tool', env, 'win32'), join(dir, 'b', 'tool.cmd'), 'a directory named tool.exe is not the program');
       same(resolveCommand('other', env, 'win32'), join(dir, 'a', 'other.exe'));
