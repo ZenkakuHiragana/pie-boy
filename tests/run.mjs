@@ -32,4 +32,5 @@ await (await import('./config-startup.mjs')).default();
 await (await import('./input.mjs')).default();
 await (await import('./tab-area.mjs')).default();
 await (await import('./shell-pages.mjs')).default();
+await (await import('./shell-parts.mjs')).default();
 console.log('configuration, optional imports, input and QUEST assertions passed');

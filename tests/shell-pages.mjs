@@ -4,6 +4,8 @@
 import assert from 'node:assert/strict';
 import { load, plain, theme, themes, tui } from './support.mjs';
 
+const CARRY = Symbol.for('pie-boy.carry-tabs-shown');
+
 export default async function () {
   const { createShell } = await load('shell/controller.ts');
   const { Selection, ListLines } = await load('panels/common.ts');
@@ -31,10 +33,11 @@ export default async function () {
   const editorContainer = new tui.Container();
   screen.setLayoutRoot(new tui.VStack([new tui.ScrollView(new tui.Text('Pi transcript'), { primary: true }), editorContainer]));
   const handlers = new Map();
+  let resolveRenderers;
   const pi = {
     on(event, fn) { handlers.set(event, [...(handlers.get(event) ?? []), fn]); },
     getSettings: () => ({}),
-    registerToolRenderer() {},
+    registerToolRenderer(resolver) { resolveRenderers = resolver; },
     registerShortcut() {},
   };
   const ctx = { hasUI: true, mode: 'tui', ui: {
@@ -57,6 +60,13 @@ export default async function () {
     { label: 'TWO', layout: { column: [{ panel: 'pagesplain', size: '50%' }, 'pagesscroll'] } },
     { label: 'THREE', layout: 'pagesplain' },
   ]);
+  // After /reload the previous instance carried the tabs over, and Pi draws tool calls
+  // before session_start: they are hidden from the transcript already.
+  const own = { renderCall: () => new tui.Text('call', 0, 0) };
+  globalThis[CARRY] = true;
+  assert.equal(resolveRenderers('bash', () => own).renderShell, 'self');
+  assert.equal(shell.tabsShown(), true);
+  assert.equal(CARRY in globalThis, false);
   emit('session_start');
   const told = [];
   const drawn = () => { screen.renderNow(); return screen.getScreenLines().map(plain).join('\n'); };
@@ -148,16 +158,46 @@ export default async function () {
     assert.match(drawn(), /TRANSCRIPT/);
     assert.deepEqual(told, ['pageslist', 'pagesplain,pagesscroll,pageslist', 'pageslist', 'transcript,pageslist']);
 
-    // The agent finishing while the conversation is not shown asks for attention, until
-    // a page with the conversation is shown.
-    shell.selectTab(1);
+    // The agent finishing while the conversation is not shown asks for attention: the
+    // tabs and pages that would show it blink, until one of them is shown.
+    shell.stepPage(1);
     emit('agent_start');
     emit('agent_end');
     assert.equal(shell.state.termAttention, true);
+    const realNow = Date.now;
+    // The bars drawn at a time in the 480 ms period of blinking (even: on, odd: off).
+    const bars = async (phase) => {
+      Date.now = () => 480 * phase;
+      try {
+        await new Promise((resolve) => setImmediate(resolve));
+        screen.renderNow();
+        return screen.getScreenLines().slice(0, 2);
+      } finally {
+        Date.now = realNow;
+      }
+    };
+    const on = (label) => theme.fg('warning', theme.bold(' ' + label + ' '));
+    const off = (label) => theme.fg('muted', ' ' + label + ' ');
+    const has = (row, part, why) => assert.ok(row.includes(part), why + ': ' + plain(row));
+    const lacks = (row, part, why) => assert.ok(!row.includes(part), why + ': ' + plain(row));
+    let [tabRow, pageRow] = await bars(1000);
+    has(pageRow, on('CHAT'), 'the page with the conversation blinks');
+    lacks(tabRow, on('ONE'), 'the tab shown keeps its look');
+    shell.selectTab(1);
+    [tabRow] = await bars(1000);
+    has(tabRow, on('ONE'), 'the tab with the conversation blinks');
+    has(tabRow, off('THREE'), 'a tab without the conversation does not');
+    [tabRow] = await bars(1001);
+    has(tabRow, off('ONE'), 'every other 480 ms');
     shell.selectTab(2);
     assert.equal(shell.state.termAttention, true);
     shell.selectTab(0);
+    assert.equal(shell.state.termAttention, true, 'WORK does not show it');
+    shell.stepPage(1);
     assert.equal(shell.state.termAttention, false);
+    shell.selectTab(1);
+    [tabRow] = await bars(1000);
+    has(tabRow, off('ONE'), 'the blinking stops once the conversation was shown');
   } finally {
     emit('session_shutdown', { reason: 'quit' });
     screen.stop({ preserveScreen: true });
