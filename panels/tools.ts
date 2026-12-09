@@ -49,7 +49,7 @@ registerPanel("toollog", (env) => {
  * ToolExecutionComponent with the renderers the transcript would have used, so
  * the log looks like Pi's transcript. The calls hold clipped arguments and
  * results (state/tools.ts) and draw no images; while the tabs are shown,
- * shell/controller.ts turns them off in the transcript too, unless it cannot find
+ * shell/tool-images.ts turns them off in the transcript too, unless it cannot find
  * the transcript's tool blocks. Enter, or a click, expands a call.
  */
 class ToolLogView implements Component {

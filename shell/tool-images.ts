@@ -47,9 +47,9 @@ export function toolImageGuard(
   let imagesChecked = new WeakSet<Component>();
   let lastSetting: boolean | undefined;
   const hideToolImages = () => {
-    const root = transcript();
-    if (!shown() || !root) return;
-    const chat = piChat(root);
+    const view = transcript();
+    if (!shown() || !view) return;
+    const chat = piChat(view);
     if (!chat) return;
     const setting = showImagesSetting();
     if (setting !== lastSetting) {
