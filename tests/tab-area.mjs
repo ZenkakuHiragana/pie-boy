@@ -127,7 +127,10 @@ export default async function () {
     const otherPage = find(lines, 'STATIONS');
     const [divider] = find(lines, '│');
     const row = find(lines, 'ITEM 0');
-    click(...row);
+    // A row acts on a click, when the button is released, not on the press.
+    mouse(0, ...row);
+    assert.equal(activations, 0, 'a press alone does not act');
+    mouse(0, ...row, 'm');
     assert.equal(activations, 1);
     frame();
     assert.ok(divider > 0);

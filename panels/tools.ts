@@ -77,7 +77,7 @@ class ToolLogView implements Component {
 
   /** A click on a call expands or collapses it, as Enter does. */
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (event.type !== "press" || event.button !== "left") return undefined;
+    if (event.type !== "click" || event.button !== "left") return undefined;
     const { selection, env } = this;
     const index = selection.itemAtLine(event.y);
     const item = index < 0 ? undefined : toolData(env.state).log[index];

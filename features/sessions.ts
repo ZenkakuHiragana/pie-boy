@@ -81,6 +81,8 @@ const NEWLINE = 0x0a;
 
 interface SessionList {
   sessions: SessionItem[];
+  /** The list is full, and sessions were left out or files were left unread that may hold some. */
+  cut: boolean;
   /**
    * Changes whenever `sessions`, `loading` or `error` changes, except when a read
    * starts: the panel starts it while it draws, and draws that state itself.
@@ -135,7 +137,7 @@ interface SessionFeature {
 const features = new WeakMap<PieBoyState, SessionFeature>();
 
 /** Before setupSessions: nothing read. Never changed. */
-const NONE: Readonly<SessionList> = Object.freeze({ sessions: [], version: 0, loading: false, stale: false });
+const NONE: Readonly<SessionList> = Object.freeze({ sessions: [], cut: false, version: 0, loading: false, stale: false });
 
 /** The sessions read so far. */
 export function sessions(state: PieBoyState): Readonly<SessionList> {
@@ -236,6 +238,7 @@ async function readSessions(feature: SessionFeature, manager: ExtensionContext["
       if (items.length === MAX_SESSIONS) break;
     }
     data.sessions = items;
+    data.cut = items.length === MAX_SESSIONS && (listed > MAX_SESSIONS || next < files.length);
   };
 
   let next = 0;
@@ -412,7 +415,7 @@ export function openSession(state: PieBoyState, session: SessionItem): void {
 }
 
 export function setupSessions(pi: ExtensionAPI, env: FeatureEnv): void {
-  const data: SessionList = { sessions: [], version: 0, loading: false, stale: true };
+  const data: SessionList = { sessions: [], cut: false, version: 0, loading: false, stale: true };
   features.set(env.state, { pi, env, data, files: new Map() });
 
   const markStale = (): void => {

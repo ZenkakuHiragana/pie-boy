@@ -25,9 +25,10 @@
  * --no-credential-refresh keeps quota-axi from renewing a sign-in through a vendor CLI.
  */
 import { execFile } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import { sanitize } from "./core.ts";
 
 /** How quota-axi is asked about one of Pi's providers. */
@@ -86,7 +87,24 @@ export interface QuotaReading {
   notSetUp: boolean;
 }
 
-const QUOTA_BIN = fileURLToPath(new URL("../node_modules/quota-axi/dist/bin/quota-axi.js", import.meta.url));
+/**
+ * quota-axi's bin script, where Node finds the package: in pie-boy's own node_modules
+ * for a git install, in the one above it for an npm install. quota-axi exports only its
+ * main module, so its folder is the one above that with quota-axi's package.json.
+ * Found for each reading, so that without quota-axi only the reading fails.
+ */
+function quotaBin(): string {
+  let folder = dirname(createRequire(import.meta.url).resolve("quota-axi"));
+  while (!isQuotaAxi(join(folder, "package.json"))) {
+    if (dirname(folder) === folder) throw new Error("quota-axi's package.json not found");
+    folder = dirname(folder);
+  }
+  const { bin } = JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { bin: Record<string, string> };
+  return join(folder, bin["quota-axi"]!);
+}
+function isQuotaAxi(file: string): boolean {
+  return existsSync(file) && (JSON.parse(readFileSync(file, "utf8")) as { name?: unknown }).name === "quota-axi";
+}
 /**
  * quota-axi's home: no sign-in is kept there, only quota-axi's own cache. The
  * temporary folder is the user's own on Windows and macOS; on Linux it is the shared
@@ -129,10 +147,16 @@ export function readQuota(
     QUOTA_AXI_OPENCODE_GO_PI_AUTH: "1",
     ...(provider.keyEnv && key ? { [provider.keyEnv]: key } : {}),
   };
+  let bin: string;
+  try {
+    bin = quotaBin();
+  } catch (error) {
+    return Promise.resolve({ error: `quota-axi: ${firstLine(error instanceof Error ? error.message : String(error))}` });
+  }
   return new Promise((resolve) => {
     execFile(
       process.execPath,
-      [QUOTA_BIN, "--provider", provider.id, "--json", "--full", "--no-credential-refresh"],
+      [bin, "--provider", provider.id, "--json", "--full", "--no-credential-refresh"],
       { env, signal, timeout: QUOTA_TIMEOUT_MS, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
       (error, stdout, stderr) => {
         // quota-axi exits with 1 when the provider failed, and still prints its report.

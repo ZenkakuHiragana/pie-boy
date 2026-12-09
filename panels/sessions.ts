@@ -36,8 +36,9 @@ registerPanel("sessions", (env) => {
 });
 
 function sessionTitle(env: PanelEnv): string {
-  const list = sessions(env.state).sessions;
-  return list.length ? `SESSIONS  ${list.length}` : "SESSIONS";
+  const { sessions: list, cut } = sessions(env.state);
+  if (!list.length) return "SESSIONS";
+  return cut ? `SESSIONS  newest ${list.length}` : `SESSIONS  ${list.length}`;
 }
 
 /**

@@ -260,7 +260,7 @@ export class ListLines extends Lines {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (event.type !== "press" || event.button !== "left") return undefined;
+    if (event.type !== "click" || event.button !== "left") return undefined;
     const index = this.selection.itemAtLine(event.y);
     if (index < 0) return undefined;
     this.selection.pick(index);

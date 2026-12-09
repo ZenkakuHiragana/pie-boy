@@ -56,6 +56,8 @@ export interface GitSnapshot {
   head?: string;
   /** `git log --graph` of the last LOG_COMMITS commits. */
   log?: string[];
+  /** There are older commits than those in `log`. */
+  logCut?: boolean;
   logError?: string;
   /** Why line counts or the diff could not be read, when `git status` itself worked. */
   diffError?: string;
@@ -75,10 +77,10 @@ const MAX_FILE_DIFF_LINES = 2000;
  */
 const MAX_DIFF_LINE_BYTES = 64 * 1024;
 /** Untracked files read at most, and bytes read of each. */
-const MAX_UNTRACKED = 100;
+export const MAX_UNTRACKED = 100;
 const UNTRACKED_BYTES = 64 * 1024;
 /** Commits read for the history. */
-const LOG_COMMITS = 40;
+export const LOG_COMMITS = 40;
 const GIT_TIMEOUT_MS = 5000;
 
 /** Lines added and removed. */
@@ -257,14 +259,21 @@ async function readLog(snapshot: GitSnapshot, git: Git, previous: GitSnapshot | 
   if (!snapshot.head) return;
   if (!fresh && previous?.log && previous.head === snapshot.head && previous.branch === snapshot.branch) {
     snapshot.log = previous.log;
+    snapshot.logCut = previous.logCut;
     return;
   }
-  const log = await git(["log", "--graph", "--oneline", "--decorate", "--no-color", "-n", String(LOG_COMMITS)]);
+  // One commit more, to tell whether there are older ones.
+  const log = await git(["log", "--graph", "--oneline", "--decorate", "--no-color", "-n", String(LOG_COMMITS + 1)]);
   if (failed(log)) {
     snapshot.logError = failure(log, "git log");
     return;
   }
-  snapshot.log = sanitize(log.stdout).split("\n").filter(Boolean);
+  const lines = sanitize(log.stdout).split("\n").filter(Boolean);
+  // A commit's line has its * in the graph, before any word character. The lines from
+  // the extra commit's on are dropped.
+  const commits = lines.flatMap((line, index) => (/^[^*\w]*\*/.test(line) ? [index] : []));
+  snapshot.logCut = commits.length > LOG_COMMITS;
+  snapshot.log = snapshot.logCut ? lines.slice(0, commits[LOG_COMMITS]) : lines;
 }
 
 /**

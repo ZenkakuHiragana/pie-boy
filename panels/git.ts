@@ -6,7 +6,7 @@ import { framed } from "../screen/frame.ts";
 import { Lines } from "../screen/lines.ts";
 import { renderDiffSection } from "../split-diff.ts";
 import { GIT_DIFF_PANEL, GIT_FILES_PANEL, GIT_LOG_PANEL, GIT_PANEL, gitData, pickGitFile } from "../features/git.ts";
-import { type GitDiffFile, type GitFile, listedFiles } from "../state/git.ts";
+import { type GitDiffFile, type GitFile, listedFiles, LOG_COMMITS, MAX_UNTRACKED } from "../state/git.ts";
 import { ListLines, Selection, withCursor } from "./common.ts";
 import { type PanelEnv, registerPanel } from "./registry.ts";
 
@@ -94,7 +94,7 @@ registerPanel(GIT_DIFF_PANEL, (env) =>
 registerPanel(GIT_LOG_PANEL, (env) =>
   framed(
     env.theme,
-    () => "HISTORY",
+    () => (gitData(env.state).git.logCut ? `HISTORY  last ${LOG_COMMITS} commits` : "HISTORY"),
     new Lines(
       () => gitLogLines(env),
       () => [gitData(env.state).version],
@@ -199,10 +199,15 @@ function gitDiffLines(env: PanelEnv, width: number): string[] {
   const { git, gitPick: pick } = gitData(env.state);
   if (pick !== undefined) {
     const file = git.diff.find((section) => section.gitPath === pick);
-    return file ? fileDiffLines(env, file, width) : [truncateToWidth(t.fg("dim", " -- no diff for this file --"), width)];
+    if (file) return fileDiffLines(env, file, width);
+    // An untracked file without a diff is one beyond those read.
+    const untracked = git.files.some((each) => each.gitPath === pick && each.status === "??");
+    return [truncateToWidth(t.fg("dim", untracked ? ` -- not read: only the first ${MAX_UNTRACKED} untracked paths are --` : " -- no diff for this file --"), width)];
   }
   if (!git.diff.length) return [truncateToWidth(t.fg("dim", " -- no diff --"), width)];
   const lines: string[] = [];
+  const unread = git.files.filter((each) => each.status === "??").length - MAX_UNTRACKED;
+  if (unread > 0) lines.push(truncateToWidth(t.fg("warning", ` -- ${unread} untracked ${unread === 1 ? "path" : "paths"} not read: only the first ${MAX_UNTRACKED} are --`), width), "");
   for (let index = 0; index < git.diff.length; index++) {
     if (lines.length >= MAX_ALL_LINES) {
       lines.push(truncateToWidth(t.fg("warning", ` -- ${git.diff.length - index} more files; pick one in the file list to see its diff --`), width));

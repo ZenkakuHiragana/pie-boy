@@ -104,9 +104,9 @@ const PUMP_MS = 40;
 /** Frames of one level of the waveform: 20 ms, whatever the length of the Opus packets. */
 const LEVEL_FRAMES = SAMPLE_RATE / 50;
 /** Songs a search shows. */
-const SEARCH_LIMIT = 20;
+export const SEARCH_LIMIT = 20;
 /** Playlists a search shows. */
-const PLAYLIST_LIMIT = 10;
+export const PLAYLIST_LIMIT = 10;
 /** How long an error shows before the radio tries again. */
 export const RETRY_MS = 5000;
 /** Opus audio in WebM, the format the demuxer reads. */
