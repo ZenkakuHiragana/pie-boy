@@ -2,7 +2,9 @@ import { lstatSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { parseKeybindings, type KeybindingsConfig } from "./keybindings.ts";
-import { type Arrangement, arrangementPanels, type LayoutNode, type Share } from "./screen/layout-rules.ts";
+import { type Arrangement, arrangementPanels, type LayoutNode, type PageFocus, type Share } from "./screen/layout-rules.ts";
+
+export type { PageFocus };
 
 /**
  * A program to run in a terminal panel (panels/terminal.ts). Its panel's id is
@@ -15,13 +17,6 @@ export interface TerminalConfig {
   /** "pie-boy" draws its colours with the theme's colours that mean the same (state/terminal-render.ts); "native" as the program asks. */
   theme: "pie-boy" | "native";
 }
-
-/**
- * Who has the keys when an inner tab comes on screen: the editor, or the panels
- * (panel mode). Without it, the editor when the inner tab shows the transcript, else
- * the panels.
- */
-export type PageFocus = "editor" | "panels";
 
 /**
  * An inner tab to put in one of the tabs layout.ts defines: it replaces the tab's
@@ -149,11 +144,7 @@ function arrangement(value: unknown, path: string): Arrangement {
     if (typeof split.minWidth !== "number" || !Number.isInteger(split.minWidth) || split.minWidth < 1) throw new Error(`${path}.minWidth must be a positive integer`);
     result = { minWidth: split.minWidth, wide: layoutNode(split.wide, `${path}.wide`), narrow: layoutNode(split.narrow, `${path}.narrow`) };
   } else result = layoutNode(value, path);
-  try {
-    arrangementPanels(result);
-  } catch (error) {
-    throw new Error(`${path}: ${(error as Error).message}`);
-  }
+  arrangementPanels(result, path);
   return result;
 }
 

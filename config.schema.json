@@ -170,7 +170,7 @@
               "editor",
               "panels"
             ],
-            "description": "Who has the keys when the inner tab comes on screen."
+            "description": "Who has the keys when you switch to the inner tab."
           }
         }
       }
@@ -179,7 +179,7 @@
   "$defs": {
     "key": {
       "type": "string",
-      "pattern": "^(?:(?:ctrl|shift|alt|super)\\+)*(?:[a-z0-9]|`|-|=|\\[|\\]|\\\\|;|'|,|\\.|\\/|!|@|#|\\$|%|\\^|&|\\*|\\(|\\)|_|\\+|\\||~|\\{|\\}|:|<|>|\\?|escape|esc|enter|return|tab|space|backspace|delete|insert|clear|home|end|pageUp|pageDown|up|down|left|right|f1|f2|f3|f4|f5|f6|f7|f8|f9|f10|f11|f12)$"
+      "pattern": "^(?!(?:(?:ctrl|shift|alt|super)\\+)*(ctrl|shift|alt|super)\\+(?:(?:ctrl|shift|alt|super)\\+)*\\1\\+)(?:(?:ctrl|shift|alt|super)\\+)*(?:[a-z0-9]|`|-|=|\\[|\\]|\\\\|;|'|,|\\.|\\/|!|@|#|\\$|%|\\^|&|\\*|\\(|\\)|_|\\+|\\||~|\\{|\\}|:|<|>|\\?|escape|esc|enter|return|tab|space|backspace|delete|insert|clear|home|end|pageUp|pageDown|up|down|left|right|f1|f2|f3|f4|f5|f6|f7|f8|f9|f10|f11|f12)$"
     },
     "panel": {
       "anyOf": [

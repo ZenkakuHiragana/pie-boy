@@ -19,7 +19,7 @@ import { Terminal } from "@xterm/headless";
 import type { TerminalConfig } from "../config.ts";
 import { encodeKey, type KeyModes } from "./terminal-keys.ts";
 
-/** The part of node-pty's IPty a session uses. */
+/** The part of node-pty's IPty a session uses, and release, which features/node-pty.ts adds. */
 export interface Pty {
   onData(listener: (data: string) => void): { dispose(): void };
   onExit(listener: (event: { exitCode: number; signal?: number }) => void): { dispose(): void };

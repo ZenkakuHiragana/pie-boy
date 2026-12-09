@@ -33,7 +33,18 @@ export default async function () {
   assert.deepEqual(schema.properties.keybindings.propertyNames.enum, Object.keys(PIE_BOY_BINDINGS));
   assert.deepEqual(schema.$defs.panel.anyOf[0].enum.slice().sort(), ['transcript', ...builtIn].sort());
   assert.deepEqual(Object.keys(schema.properties.pages.items.properties).sort(), ['focus', 'label', 'layout', 'tab']);
-  assert.deepEqual(schema.properties.pages.items.properties.tab.enum, ['TERM', 'STAT', 'INV', 'DATA', 'MAP', 'RADIO']);
+  const { createTabs } = await load('layout.ts');
+  assert.deepEqual(schema.properties.pages.items.properties.tab.enum, createTabs(DEFAULT_CONFIG).map((tab) => tab.label));
+  // Each enumerated value, and a value next to them, gets the same verdict from pie-boy.
+  const enums = [
+    [schema.properties.pages.items.properties.focus.enum, (focus) => ({ pages: [{ tab: 'DATA', label: 'GIT', focus }] })],
+    [schema.properties.terminals.additionalProperties.properties.theme.enum, (theme) => ({ terminals: { x: { command: 'x', theme } } })],
+    [schema.properties.stat.properties.art.enum, (art) => ({ stat: { art } })],
+  ];
+  for (const [values, config] of enums) {
+    for (const value of values) assert.ok(accepts(config(value)), value);
+    for (const value of ['other', 'Panels', '']) assert.ok(!accepts(config(value)), value);
+  }
   assert.deepEqual(Object.keys(schema.properties.terminals.additionalProperties.properties).sort(), ['args', 'command', 'theme']);
 
   const namePattern = schema.properties.terminals.propertyNames.pattern;
@@ -47,7 +58,7 @@ export default async function () {
     assert.equal(matches(sizePattern, size), accepts(config), 'size ' + size);
   }
   const keyPattern = schema.$defs.key.pattern;
-  for (const key of ['x', 'alt+o', 'ctrl++', 'ctrl+shift+alt+super+pageUp', 'f12', '\\', '+', 'shift+tab', 'hyper+x', 'ctrl+', 'X', 'f13', 'alt+ctrl+x', 'escape', 'esc']) {
+  for (const key of ['x', 'alt+o', 'ctrl++', 'ctrl+shift+alt+super+pageUp', 'f12', '\\', '+', 'shift+tab', 'hyper+x', 'ctrl+', 'X', 'f13', 'alt+ctrl+x', 'escape', 'esc', 'ctrl+ctrl+x', 'shift+ctrl+shift+x', 'alt+alt++', 'super+shift+alt+ctrl+x']) {
     assert.equal(matches(keyPattern, key), accepts({ keybindings: { 'pieBoy.panel.up': key } }), 'key ' + key);
   }
 }

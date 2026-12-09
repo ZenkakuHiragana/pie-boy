@@ -63,7 +63,7 @@ scenarios in `config-startup.mjs` check that terminal modules load only when
 `terminals` is set, and that a page naming an unknown terminal stops Pie-Boy from
 loading. `config-schema.mjs` checks that `config.schema.json` (for editors) names
 the same settings, keybinding actions and panels as Pie-Boy, and agrees with it on
-terminal names, keys and sizes. These tests need `@xterm/headless` in this
+terminal names, keys and sizes. `terminal.mjs` needs `@xterm/headless` in this
 repository's `node_modules`; `PIE_BOY_TEST_MODULES` does not apply to it.
 
 ## Behavioral and representation checks

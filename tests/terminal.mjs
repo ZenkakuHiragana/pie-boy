@@ -81,14 +81,14 @@ export default async function () {
     [{ terminals: [] }, /terminals/],
     [{ pages: {} }, /pages must be an array/],
     [{ pages: [{ tab: 'DATA', label: 'X', focus: 'terminal' }] }, /pages\[0\]\.focus/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: [{ panel: 'git', size: '50%' }, { panel: 'gitlog', size: '50%' }] } }] }, /pages\[0\]\.layout: a row needs exactly one part without "size".*\(it has 0\)/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { minWidth: 100, wide: 'git', narrow: { column: ['git', 'gitlog'] } } }] }, /pages\[0\]\.layout: a column needs exactly one part.*\(it has 2\)/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'git', size: '30%' }] } }] }, /pages\[0\]\.layout: panel "git" appears twice/],
+    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: [{ panel: 'git', size: '50%' }, { panel: 'gitlog', size: '50%' }] } }] }, /pages\[0\]\.layout\.row: a row needs exactly one part without "size".*\(it has 0\)/],
+    [{ pages: [{ tab: 'DATA', label: 'X', layout: { minWidth: 100, wide: 'git', narrow: { column: ['git', 'gitlog'] } } }] }, /pages\[0\]\.layout\.narrow\.column: a column needs exactly one part.*\(it has 2\)/],
+    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'git', size: '30%' }] } }] }, /pages\[0\]\.layout\.row\[1\]: panel "git" appears twice/],
     [{ pages: [{ tab: 'DATA', label: '', layout: 'git' }] }, /pages\[0\]\.label/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: 'git', extra: 1 }] }, /pages\[0\]\.extra/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: [] } }] }, /pages\[0\]\.layout\.row/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { panel: 'git', size: 30 } }] }, /size/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'gitlog', size: '30' }] } }] }, /pages\[0\]\.layout: size "30"/],
+    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'gitlog', size: '30' }] } }] }, /pages\[0\]\.layout\.row\[1\]\.size: size "30"/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'gitlog', size: '150%' }] } }] }, /between 0% and 100%/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { minWidth: 0, wide: 'git', narrow: 'git' } }] }, /minWidth/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git'], column: ['git'] } }] }, /column/],
@@ -250,13 +250,25 @@ export default async function () {
       const agentOf = () => ({
         _inSocket: { destroy: () => closed.push('in') }, _outSocket: { destroy: () => closed.push('out') },
         _conoutSocketWorker: { dispose: () => closed.push('worker') }, _ptyNative: { kill: (id, dll) => closed.push(['console', id, dll]) },
-        _pty: 7, _useConptyDll: false,
+        _pty: 7, _useConpty: true, _useConptyDll: false,
       });
       const withAgent = sessionSpawn((file, args, options) => ({ ...fakePty(), _agent: agentOf(), kill() { closed.push('kill'); } }), 'win32')('cmd', [], {});
       withAgent.release();
       assert.deepEqual(closed, ['in', 'out', 'worker', ['console', 7, false]]);
       const moved = sessionSpawn((file, args, options) => ({ ...fakePty(), _agent: {} }), 'win32')('cmd', [], {});
       assert.doesNotThrow(() => moved.release(), 'a node-pty whose fields moved is left as it is');
+      closed.length = 0;
+      sessionSpawn((file, args, options) => ({ ...fakePty(), _agent: { ...agentOf(), _useConpty: false } }), 'win32')('cmd', [], {}).release();
+      assert.deepEqual(closed, [], 'winpty is left as it is');
+      // A kill before the program's first output waits for it, so that it runs while fork is wrapped.
+      let killedWrapped;
+      const early = { ...fakePty(), _isReady: false, kill() { killedWrapped = childProcess.fork !== fork; } };
+      const earlyPty = sessionSpawn(() => early, 'win32')('cmd', [], {});
+      earlyPty.kill();
+      assert.equal(killedWrapped, undefined, 'not yet');
+      early._isReady = true;
+      early.data('first output');
+      assert.equal(killedWrapped, true, 'killed on the first output, with fork wrapped');
     }
   }
 

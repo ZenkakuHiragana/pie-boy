@@ -11,10 +11,7 @@ import {
   VStack,
 } from "@earendil-works/pi-tui";
 import { Lines, type ThemeRef } from "./lines.ts";
-import type { PageFocus } from "../config.ts";
-import { type Arrangement, type LayoutNode, layoutPanels, type Share, shareFraction } from "./layout-rules.ts";
-
-export type { Arrangement, LayoutNode, Share };
+import { type Arrangement, type LayoutNode, layoutPanels, type PageFocus, shareFraction } from "./layout-rules.ts";
 
 /** The terminal's size in cells. */
 export interface TerminalSize {
@@ -32,7 +29,7 @@ export interface PageDef {
    * the first panel that scrolls, then to the first panel.
    */
   primary?: string | string[];
-  /** Who has the keys when the page comes on screen; without it, the editor when the page shows the transcript, else the panels. */
+  /** Who has the keys when the user switches to the page (PageFocus). */
   focus?: PageFocus;
 }
 

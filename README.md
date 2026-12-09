@@ -187,7 +187,7 @@ exactly one part has no `size`; it takes the rest. A panel appears at most once
 in a layout. An entry that replaces an inner tab may leave `layout` out to keep
 that inner tab's layout.
 
-`focus` says who has the keys when the inner tab comes on screen: `"editor"` (the
+`focus` says who has the keys when you switch to the inner tab: `"editor"` (the
 chat input) or `"panels"`. Without it, the chat input has them on an inner tab that
 shows the transcript, and the panels on any other inner tab. For example, this
 opens TERM > CHAT with the panels selected:

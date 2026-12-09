@@ -32,9 +32,9 @@
  * while that panel is still on screen, else on the first panel that lists things
  * (the arrow keys move in it), else on `primary`.
  *
- * `focus` ("editor" or "panels") says who has the keys when the page comes on
- * screen. Without it, the editor has them on a page that shows the transcript, and
- * the panels (panel mode) on any other page.
+ * `focus` ("editor" or "panels") says who has the keys when the user switches to
+ * the page. Without it, the editor has them on a page that shows the transcript,
+ * and the panels (panel mode) on any other page.
  *
  * Panels: transcript, thinking, tools, toollog, vitals, context, usage, history, git,
  * gitfiles, gitdiff, gitlog, promptparts, prompttext, toollist, tooldetail,
