@@ -246,7 +246,8 @@ export default async function () {
         pty.inputError = () => listeners.error?.(Object.assign(new Error('write EAGAIN'), { code: 'EAGAIN' }));
         return pty;
       };
-      const win = (fake) => sessionSpawn(() => fake, 'win32')('cmd', [], {});
+      // A command with a directory is not looked up on PATH, so this runs on any platform.
+      const win = (fake) => sessionSpawn(() => fake, 'win32')('C:/Windows/System32/cmd.exe', [], {});
       const exited = win(windowsFake());
       assert.doesNotThrow(() => exited.inputError(), 'a write that fails after the exit has a listener');
       exited.release(); exited.release();
