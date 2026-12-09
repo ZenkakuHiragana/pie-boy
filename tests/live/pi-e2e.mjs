@@ -1,0 +1,99 @@
+// The terminal panels in a real Pi: Pi runs in a pseudo-terminal with this checkout
+// loaded (-e), and the test types keys and reads Pi's screen through @xterm/headless.
+// Needs node-pty, bash and less (on Windows, Git's), and no model or network. Run:
+//   PI_SCRATCHPAD=<dir> [PI_CLI=<Pi's dist/cli.js>] node tests/live/pi-e2e.mjs
+// PI_CLI defaults to the Pi of this checkout's devDependencies.
+import assert from 'node:assert/strict';
+import { execSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const windows = process.platform === 'win32';
+const require = createRequire(join(root, 'package.json'));
+const pty = require('node-pty');
+const { Terminal } = require('@xterm/headless');
+const cli = process.env.PI_CLI ?? require.resolve('@earendil-works/pi-coding-agent').replace(/index\.js$/, 'cli.js');
+const bash = windows ? 'C:/Program Files/Git/usr/bin/bash.exe' : 'bash';
+const less = windows ? 'C:/Program Files/Git/usr/bin/less.exe' : 'less';
+assert.ok(process.env.PI_SCRATCHPAD, 'PI_SCRATCHPAD is required');
+
+const agent = mkdtempSync(join(process.env.PI_SCRATCHPAD, 'pi-e2e-'));
+mkdirSync(join(agent, 'pie-boy'), { recursive: true });
+writeFileSync(join(agent, 'settings.json'), JSON.stringify({ tuiMode: 'fullscreen', theme: 'dark', lastChangelogVersion: '99.0.0' }));
+writeFileSync(join(agent, 'pie-boy', 'config.json'), JSON.stringify({
+  radio: { enabled: false },
+  terminals: { pager: { command: less, args: ['README.md'] }, sh: { command: bash, args: ['--norc'], theme: 'native' }, nope: { command: 'nope-xyz' } },
+  pages: [
+    { tab: 'DATA', label: 'PAGER', layout: 'term:pager' },
+    { tab: 'DATA', label: 'NOPE', layout: 'term:nope' },
+    { tab: 'TERM', label: 'BASH', layout: { row: ['transcript', { panel: 'term:sh', size: '50%' }] } },
+    { tab: 'MAP', label: 'TREE', focus: 'editor' },
+  ],
+}));
+
+const COLS = 170, ROWS = 46;
+const term = new Terminal({ cols: COLS, rows: ROWS, allowProposedApi: true, vtExtensions: { kittyKeyboard: true } });
+const pi = pty.spawn(process.execPath, [cli, '--no-extensions', '-e', join(root, 'index.ts'), '--agent-dir', agent, '--no-session'],
+  { name: 'xterm-256color', cols: COLS, rows: ROWS, cwd: root, env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' } });
+pi.onData((data) => term.write(data));
+term.onData((data) => pi.write(data));
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const screen = () => { const b = term.buffer.active; const out = []; for (let y = 0; y < ROWS; y++) out.push(b.getLine(b.viewportY + y)?.translateToString(true) ?? ''); return out; };
+const has = (text) => screen().some((line) => line.includes(text));
+const until = async (condition, ms = 10000) => { const end = Date.now() + ms; while (!condition() && Date.now() < end) await wait(100); return condition(); };
+const sleeps = () => windows
+  ? Number(execSync('powershell -NoProfile -Command "(Get-Process sleep -ErrorAction SilentlyContinue | Measure-Object).Count"').toString().trim())
+  : Number(execSync('ps -e -o comm= | grep -cx sleep || true').toString().trim());
+const key = async (data, ms = 500) => { pi.write(data); await wait(ms); };
+const alt = (c) => '\x1b[' + c.charCodeAt(0) + ';3u';
+const failures = [];
+const check = (name, ok) => {
+  console.log((ok ? 'ok   ' : 'FAIL ') + name);
+  if (ok) return;
+  failures.push(name);
+  console.log(screen().filter((line) => line.trim()).join('\n'));
+};
+
+try {
+  await until(() => has('STANDBY'), 30000);
+  // DATA: GIT, MODELS, EXTENSIONS, PAGER, NOPE; Alt+H goes back from GIT to the last one.
+  await key(alt('4'), 300); await key(alt('h'), 300);
+  check('a missing command says why', await until(() => has('FAILED: command not found: nope-xyz')));
+  await key(alt('h'), 300);
+  check('DATA > PAGER shows the program', await until(() => has('Pie-Boy') && has('PAGER')));
+  check('the program has the keys on a page without the transcript', has('◆ PAGER'));
+  await key('q', 300);
+  check('q exits the program', await until(() => has('EXITED (code 0)')));
+  await key('\r', 300);
+  check('Enter starts it again', await until(() => has('Pie-Boy') && !has('EXITED')));
+  await key(alt('1'), 500); await key(alt('l'), 500); await key(alt('l'), 2500);
+  check('the editor has the keys on a page with the transcript', !has('◆ SH'));
+  await key(alt('o'), 800);
+  check('Alt+O gives the keys to the terminal', has('◆ SH'));
+  await key('echo e2e-$((6*7))', 300); await key('\r', 300);
+  check('bash runs', await until(() => has('e2e-42')));
+  const idle = sleeps();
+  await key('sleep 100', 300); await key('\r', 300);
+  await until(() => sleeps() > idle, 5000);
+  await key('\x1b[99;5u', 300);
+  check('Ctrl+C stops the command', await until(() => sleeps() === idle, 5000));
+  await key('sleep 100', 300); await key('\r', 300);
+  await until(() => sleeps() > idle, 5000);
+  await key(alt('o'), 500);
+  check('Alt+O gives the keys back to the editor', !has('◆ SH'));
+  await key(alt('5'), 800);
+  check('focus: editor keeps the keys in the editor on MAP > TREE', !has('◆ TREE'));
+  await key(alt('1'), 500);
+  await key('/new', 400); await key('\r', 300);
+  check('/new kills the running program', await until(() => sleeps() === idle, 8000));
+  check("nothing from node-pty on Pi's screen", !screen().some((line) => /AttachConsole|EAGAIN|EPIPE|Unhandled/.test(line)));
+} finally {
+  try { pi.kill(); } catch {}
+  await wait(500);
+}
+assert.deepEqual(failures, [], screen().join('\n'));
+console.log('Pi end-to-end assertions passed (' + process.platform + ')');
+process.exit(0);
