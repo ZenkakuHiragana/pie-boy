@@ -57,11 +57,14 @@ live terminal or provider; they do not verify live terminal or provider behavior
 mapping, Windows command lookup, and a program's life: start on first draw, exit,
 restart, failure, flow control, synchronized output and shutdown. It also drives the
 terminal panels through Pie-Boy's real shell (`createShell`) and input routing. A
-fake pty stands for node-pty, so no program runs; the emulator is the real
+fake pty stands in for node-pty, so no program runs; the emulator is the real
 `@xterm/headless`, read from this repository's `node_modules`. The startup
 scenarios in `config-startup.mjs` check that terminal modules load only when
 `terminals` is set, and that a page naming an unknown terminal stops Pie-Boy from
-loading.
+loading. `config-schema.mjs` checks that `config.schema.json` (for editors) names
+the same settings, keybinding actions and panels as Pie-Boy, and agrees with it on
+terminal names, keys and sizes. These tests need `@xterm/headless` in this
+repository's `node_modules`; `PIE_BOY_TEST_MODULES` does not apply to it.
 
 ## Behavioral and representation checks
 

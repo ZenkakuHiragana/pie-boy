@@ -28,6 +28,8 @@ export interface Pty {
   pause(): void;
   resume(): void;
   kill(): void;
+  /** Free what node-pty keeps of a program that exited on its own; called once, after its exit (features/node-pty.ts). */
+  release?(): void;
 }
 
 export interface PtyOptions {
@@ -296,6 +298,11 @@ export class TerminalSession {
       pty.onExit(({ exitCode, signal }) => {
         if (run.pty !== pty) return;
         run.pty = undefined;
+        try {
+          pty.release?.();
+        } catch {
+          // What is left is node-pty's; the session goes on without it.
+        }
         this.status = signal ? { kind: "exited", code: exitCode, signal } : { kind: "exited", code: exitCode };
         this.changed();
       }),

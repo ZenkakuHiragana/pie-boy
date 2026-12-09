@@ -2,8 +2,7 @@ import { lstatSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { parseKeybindings, type KeybindingsConfig } from "./keybindings.ts";
-import type { Arrangement, LayoutNode } from "./screen/layout.ts";
-import { type Share, shareFraction } from "./screen/share.ts";
+import { type Arrangement, arrangementPanels, type LayoutNode, type Share } from "./screen/layout-rules.ts";
 
 /**
  * A program to run in a terminal panel (panels/terminal.ts). Its panel's id is
@@ -18,14 +17,23 @@ export interface TerminalConfig {
 }
 
 /**
+ * Who has the keys when an inner tab comes on screen: the editor, or the panels
+ * (panel mode). Without it, the editor when the inner tab shows the transcript, else
+ * the panels.
+ */
+export type PageFocus = "editor" | "panels";
+
+/**
  * An inner tab to put in one of the tabs layout.ts defines: it replaces the tab's
  * inner tab of the same label, or comes after its last one. The layout is written
- * as in layout.ts.
+ * as in layout.ts; an entry that replaces an inner tab may leave it out to keep that
+ * inner tab's layout, and set only `focus`.
  */
 export interface PageConfig {
   tab: string;
   label: string;
-  layout: Arrangement;
+  layout?: Arrangement;
+  focus?: PageFocus;
 }
 
 export interface PieBoyConfig {
@@ -113,10 +121,7 @@ function parseTerminals(value: unknown): Record<string, TerminalConfig> {
   return result;
 }
 
-/**
- * A layout node's JSON shape and its sizes. How its parts fit together (one part
- * that takes the rest, a panel once) is checked where it is built (screen/layout.ts).
- */
+/** A layout node's JSON shape; arrangement checks its rules. */
 function layoutNode(value: unknown, path: string): LayoutNode {
   if (typeof value === "string") return text(value, path);
   const keys = typeof value === "object" && value !== null ? Object.keys(value) : [];
@@ -126,11 +131,6 @@ function layoutNode(value: unknown, path: string): LayoutNode {
   let size: Share | undefined;
   if (Object.hasOwn(node, "size")) {
     if (typeof node.size !== "string") throw new Error(`${path}.size must be a share such as "30%"`);
-    try {
-      shareFraction(node.size);
-    } catch (error) {
-      throw new Error(`${path}.size: ${(error as Error).message}`);
-    }
     size = node.size as Share;
   }
   const withSize = <T extends object>(base: T) => (size === undefined ? base : { ...base, size });
@@ -141,26 +141,40 @@ function layoutNode(value: unknown, path: string): LayoutNode {
   return kind === "row" ? withSize({ row: children }) : withSize({ column: children });
 }
 
+/** A layout as the JSON has it, checked against the rules of layouts (layoutPanels) while pie-boy loads. */
 function arrangement(value: unknown, path: string): Arrangement {
+  let result: Arrangement;
   if (typeof value === "object" && value !== null && Object.hasOwn(value, "minWidth")) {
     const split = object(value, path, ["minWidth", "wide", "narrow"]);
     if (typeof split.minWidth !== "number" || !Number.isInteger(split.minWidth) || split.minWidth < 1) throw new Error(`${path}.minWidth must be a positive integer`);
-    return { minWidth: split.minWidth, wide: layoutNode(split.wide, `${path}.wide`), narrow: layoutNode(split.narrow, `${path}.narrow`) };
+    result = { minWidth: split.minWidth, wide: layoutNode(split.wide, `${path}.wide`), narrow: layoutNode(split.narrow, `${path}.narrow`) };
+  } else result = layoutNode(value, path);
+  try {
+    arrangementPanels(result);
+  } catch (error) {
+    throw new Error(`${path}: ${(error as Error).message}`);
   }
-  return layoutNode(value, path);
+  return result;
 }
 
 function parsePages(value: unknown): PageConfig[] {
   if (!Array.isArray(value)) throw new Error("pages must be an array");
   return value.map((item, index) => {
     const path = `pages[${index}]`;
-    const page = object(item, path, ["tab", "label", "layout"]);
-    return { tab: text(page.tab, `${path}.tab`), label: text(page.label, `${path}.label`), layout: arrangement(page.layout, `${path}.layout`) };
+    const page = object(item, path, ["tab", "label", "layout", "focus"]);
+    const result: PageConfig = { tab: text(page.tab, `${path}.tab`), label: text(page.label, `${path}.label`) };
+    if (Object.hasOwn(page, "layout")) result.layout = arrangement(page.layout, `${path}.layout`);
+    if (Object.hasOwn(page, "focus")) {
+      if (page.focus !== "editor" && page.focus !== "panels") throw new Error(`${path}.focus must be editor or panels`);
+      result.focus = page.focus;
+    }
+    return result;
   });
 }
 
 export function parseConfig(value: unknown): PieBoyConfig {
-  const root = object(value, "config", ["stat", "radio", "chat", "quest", "keybindings", "terminals", "pages"]);
+  // "$schema" names config.schema.json for editors; it changes nothing here.
+  const root = object(value, "config", ["$schema", "stat", "radio", "chat", "quest", "keybindings", "terminals", "pages"]);
   const result: PieBoyConfig = {
     stat: { ...DEFAULT_CONFIG.stat }, radio: { ...DEFAULT_CONFIG.radio },
     chat: { ...DEFAULT_CONFIG.chat }, quest: { ...DEFAULT_CONFIG.quest }, keybindings: {},

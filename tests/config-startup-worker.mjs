@@ -80,7 +80,7 @@ if (scenario === 'invalid') {
   } else if (scenario === 'terminal') {
     expectLoaded(['features/terminals.ts', 'panels/terminal.ts', 'state/terminal.ts', 'state/terminal-keys.ts', 'state/terminal-render.ts'], true);
     // node-pty loads when a terminal panel first starts its program, not with pie-boy.
-    assert.ok(!files.some(p => /node-pty/i.test(p)));
+    assert.ok(!files.some(p => /node_modules\/node-pty\//i.test(p)));
     assert.ok((handlers.get('session_shutdown') ?? []).length > 0); // what shutdown does is tested in terminal.mjs
   } else if (scenario === 'pixel') {
     expectLoaded(['panels/status-art.ts', 'pixel-art.ts'], true);

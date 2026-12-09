@@ -47,7 +47,8 @@ export default async function () {
   const { encodeKey } = await load('state/terminal-keys.ts');
   const { renderRow, nearestAnsi } = await load('state/terminal-render.ts');
   const { TerminalSession, resolveCommand } = await load('state/terminal.ts');
-  const { setupTerminals, sessionSpawn, terminalSession } = await load('features/terminals.ts');
+  const { setupTerminals, terminalSession } = await load('features/terminals.ts');
+  const { sessionSpawn } = await load('features/node-pty.ts');
   const { registerTerminalPanels } = await load('panels/terminal.ts');
   const { createTabs } = await load('layout.ts');
   const { PANELS } = await load('panels/registry.ts');
@@ -79,12 +80,15 @@ export default async function () {
     [{ terminals: { x: { command: 'x', cwd: '.' } } }, /terminals\.x\.cwd/],
     [{ terminals: [] }, /terminals/],
     [{ pages: {} }, /pages must be an array/],
-    [{ pages: [{ tab: 'DATA', label: 'X' }] }, /pages\[0\]\.layout/],
+    [{ pages: [{ tab: 'DATA', label: 'X', focus: 'terminal' }] }, /pages\[0\]\.focus/],
+    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: [{ panel: 'git', size: '50%' }, { panel: 'gitlog', size: '50%' }] } }] }, /pages\[0\]\.layout: a row needs exactly one part without "size".*\(it has 0\)/],
+    [{ pages: [{ tab: 'DATA', label: 'X', layout: { minWidth: 100, wide: 'git', narrow: { column: ['git', 'gitlog'] } } }] }, /pages\[0\]\.layout: a column needs exactly one part.*\(it has 2\)/],
+    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'git', size: '30%' }] } }] }, /pages\[0\]\.layout: panel "git" appears twice/],
     [{ pages: [{ tab: 'DATA', label: '', layout: 'git' }] }, /pages\[0\]\.label/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: 'git', extra: 1 }] }, /pages\[0\]\.extra/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: [] } }] }, /pages\[0\]\.layout\.row/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { panel: 'git', size: 30 } }] }, /size/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'gitlog', size: '30' }] } }] }, /pages\[0\]\.layout\.row\[1\]\.size: size "30"/],
+    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'gitlog', size: '30' }] } }] }, /pages\[0\]\.layout: size "30"/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'gitlog', size: '150%' }] } }] }, /between 0% and 100%/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { minWidth: 0, wide: 'git', narrow: 'git' } }] }, /minWidth/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git'], column: ['git'] } }] }, /column/],
@@ -113,6 +117,14 @@ export default async function () {
   assert.throws(() => createTabs(parseConfig({ pages: [{ tab: 'DATA', label: 'X', layout: { minWidth: 100, wide: 'git', narrow: 'gitt' } }] })), /unknown panel "gitt"/);
   // term:lazygit is registered (above), but this config has no such terminal.
   assert.throws(() => createTabs(parseConfig({ pages: [{ tab: 'DATA', label: 'X', layout: 'term:lazygit' }] })), /unknown panel "term:lazygit"/);
+  // An entry without a layout keeps the layout of the inner tab it replaces; a new inner tab needs one.
+  {
+    const chat = createTabs(parseConfig({ pages: [{ tab: 'TERM', label: 'CHAT', focus: 'panels' }] })).find((tab) => tab.label === 'TERM').pages[0];
+    const plainChat = createTabs(DEFAULT_CONFIG).find((tab) => tab.label === 'TERM').pages[0];
+    assert.deepEqual(chat, { ...plainChat, focus: 'panels' });
+    assert.throws(() => createTabs(parseConfig({ pages: [{ tab: 'DATA', label: 'NEW', focus: 'panels' }] })), /pages\[0\]\.layout: a new inner tab "NEW" needs a layout/);
+    assert.equal(parseConfig({ $schema: 'https://example/config.schema.json' }).pages.length, 0, '$schema is allowed and ignored');
+  }
   // Built-in panels can be rearranged with the same grammar.
   assert.equal(createTabs(parseConfig({ pages: [{ tab: 'MAP', label: 'TREE', layout: 'tree' }] })).find((tab) => tab.label === 'MAP').pages[0].layout, 'tree');
 
@@ -231,6 +243,21 @@ export default async function () {
     }
     sessionSpawn(killing, 'linux')('prog', [], {}).kill();
     assert.equal(forked, false, 'not wrapped elsewhere');
+    assert.equal(sessionSpawn(killing, 'linux')('prog', [], {}).release, undefined);
+    // Windows: after a program exits on its own, what node-pty keeps is closed, and nothing is killed.
+    if (process.platform === 'win32') {
+      const closed = [];
+      const agentOf = () => ({
+        _inSocket: { destroy: () => closed.push('in') }, _outSocket: { destroy: () => closed.push('out') },
+        _conoutSocketWorker: { dispose: () => closed.push('worker') }, _ptyNative: { kill: (id, dll) => closed.push(['console', id, dll]) },
+        _pty: 7, _useConptyDll: false,
+      });
+      const withAgent = sessionSpawn((file, args, options) => ({ ...fakePty(), _agent: agentOf(), kill() { closed.push('kill'); } }), 'win32')('cmd', [], {});
+      withAgent.release();
+      assert.deepEqual(closed, ['in', 'out', 'worker', ['console', 7, false]]);
+      const moved = sessionSpawn((file, args, options) => ({ ...fakePty(), _agent: {} }), 'win32')('cmd', [], {});
+      assert.doesNotThrow(() => moved.release(), 'a node-pty whose fields moved is left as it is');
+    }
   }
 
   // --- the session's life, with a fake pty
@@ -271,8 +298,11 @@ export default async function () {
     pty.data('x'.repeat(1_200_000));
     assert.equal(pty.paused, 1);
     await until(() => pty.resumed === 1, 'the program goes on once the emulator caught up');
+    let released = 0;
+    pty.release = () => { released++; };
     pty.exit({ exitCode: 3 });
     assert.deepEqual(session.status, { kind: 'exited', code: 3 });
+    assert.equal(released, 1, 'what node-pty keeps of the exited program is freed');
     session.input('q'); session.input('\x1b[97;5u'); await tick(); await tick();
     assert.equal(loader.spawned.length, 1, 'only Enter restarts');
     assert.equal(session.status.kind, 'exited');
@@ -419,7 +449,8 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   registerTerminalPanels(terminals);
   const shell = createShell(pi, [
     { label: 'TERM', pages: [{ label: 'CHAT', layout: 'transcript' }, { label: 'BASH', layout: { row: ['transcript', { panel: 'term:sh', size: '50%' }] } }] },
-    { label: 'DATA', pages: [{ label: 'GIT', layout: 'term:git' }] },
+    { label: 'DATA', pages: [{ label: 'GIT', layout: 'term:git' }, { label: 'EDITOR FIRST', layout: 'term:git', focus: 'editor' }] },
+    { label: 'MAP', pages: [{ label: 'PANELS FIRST', layout: { row: ['transcript', { panel: 'term:sh', size: '50%' }] }, focus: 'panels' }] },
   ]);
   const loader = fakeLoader();
   setupTerminals(pi, shell.features, terminals, loader.load);
@@ -508,6 +539,12 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   send('\x1bl');
   assert.deepEqual(sh.pty.writes, ['b'], 'the page key is pie-boy\'s');
   assert.equal(shell.visiblePanels().join(), 'transcript', 'Alt+L went to the next page (CHAT)');
+  // A page's focus decides who has the keys when it comes on screen.
+  shell.selectTab(1); shell.stepPage(1); frame();
+  assert.equal(shell.panelMode(), false, 'focus: editor, on a page without the transcript');
+  shell.selectTab(2); frame();
+  assert.equal(shell.panelMode(), true, 'focus: panels, on a page with the transcript');
+  assert.equal(shell.focusedId(), 'term:sh');
   emit('session_shutdown', { reason: 'new' });
   assert.equal(sh.pty.killed, 1, 'shutdown kills the running program');
 }

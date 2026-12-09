@@ -32,6 +32,10 @@
  * while that panel is still on screen, else on the first panel that lists things
  * (the arrow keys move in it), else on `primary`.
  *
+ * `focus` ("editor" or "panels") says who has the keys when the page comes on
+ * screen. Without it, the editor has them on a page that shows the transcript, and
+ * the panels (panel mode) on any other page.
+ *
  * Panels: transcript, thinking, tools, toollog, vitals, context, usage, history, git,
  * gitfiles, gitdiff, gitlog, promptparts, prompttext, toollist, tooldetail,
  * skilllist, skilltext, modellist, modeldetail, extensions, tree, location, sessions,
@@ -47,7 +51,8 @@
  */
 import { DEFAULT_CONFIG, type PageConfig, type PieBoyConfig, terminalName } from "./config.ts";
 import { PANELS } from "./panels/registry.ts";
-import type { Arrangement, LayoutNode, PageDef, TabDef } from "./screen/layout.ts";
+import { arrangementPanels } from "./screen/layout-rules.ts";
+import type { PageDef, TabDef } from "./screen/layout.ts";
 
 const tabs: TabDef[] = [
   {
@@ -190,31 +195,20 @@ const tabs: TabDef[] = [
   },
 ];
 
-/** Panel ids a layout names. */
-function panelIds(node: LayoutNode): string[] {
-  if (typeof node === "string") return [node];
-  if ("panel" in node) return [node.panel];
-  return ("row" in node ? node.row : node.column).flatMap(panelIds);
-}
-
-function arrangementIds(layout: Arrangement): string[] {
-  return typeof layout === "object" && "minWidth" in layout ? [...panelIds(layout.wide), ...panelIds(layout.narrow)] : panelIds(layout);
-}
-
 /**
  * The config's pages, each in its tab: in place of the inner tab of the same label,
- * else after the last one. A tab that is not there (RADIO turned off, for one), a
- * term:<name> whose name is not among the config's terminals, or another panel that
- * is not registered is an error, thrown while pie-boy loads; the built-in panels
- * are registered by then (index.ts loads them first). A layout's shape (which part
- * takes the rest, a panel twice) is checked when it is built, as for layout.ts's own
- * (screen/layout.ts).
+ * else after the last one. An entry without a layout keeps the layout of the inner
+ * tab it replaces. A tab that is not there (RADIO turned off, for one), a new inner
+ * tab without a layout, a term:<name> whose name is not among the config's terminals,
+ * or another panel that is not registered is an error, thrown while pie-boy loads;
+ * the built-in panels are registered by then (index.ts loads them first). The rules
+ * of each layout were checked when the config was read (config.ts).
  */
 function applyPages(tabs: TabDef[], pages: readonly PageConfig[], terminals: Readonly<Record<string, unknown>>): TabDef[] {
   return pages.reduce((current, page, index) => {
     const at = current.findIndex((tab) => tab.label === page.tab);
     if (at < 0) throw new Error(`pages[${index}].tab: no tab "${page.tab}" (tabs: ${current.map((tab) => tab.label).join(", ")})`);
-    for (const id of arrangementIds(page.layout)) {
+    for (const id of page.layout ? arrangementPanels(page.layout) : []) {
       // A term: panel registered by an earlier instance in this process may be one the config no longer has.
       const terminal = terminalName(id);
       const known = terminal !== undefined ? Object.hasOwn(terminals, terminal) : id === "transcript" || PANELS.has(id);
@@ -222,9 +216,13 @@ function applyPages(tabs: TabDef[], pages: readonly PageConfig[], terminals: Rea
     }
     const tab = current[at]!;
     const own: PageDef[] = "pages" in tab ? tab.pages : [{ label: tab.label, layout: tab.layout, primary: tab.primary }];
-    const added: PageDef = { label: page.label, layout: page.layout };
-    const replaced = own.some((existing) => existing.label === page.label);
-    const pagesOfTab = replaced ? own.map((existing) => (existing.label === page.label ? added : existing)) : [...own, added];
+    const existing = own.find((other) => other.label === page.label);
+    const focus = page.focus ? { focus: page.focus } : {};
+    let added: PageDef;
+    if (page.layout) added = { label: page.label, layout: page.layout, ...focus };
+    else if (existing) added = { ...existing, ...focus };
+    else throw new Error(`pages[${index}].layout: a new inner tab "${page.label}" needs a layout`);
+    const pagesOfTab = existing ? own.map((other) => (other === existing ? added : other)) : [...own, added];
     return current.map((other, i) => (i === at ? { label: tab.label, pages: pagesOfTab } : other));
   }, tabs);
 }

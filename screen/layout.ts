@@ -11,25 +11,16 @@ import {
   VStack,
 } from "@earendil-works/pi-tui";
 import { Lines, type ThemeRef } from "./lines.ts";
-import { type Share, shareFraction } from "./share.ts";
+import type { PageFocus } from "../config.ts";
+import { type Arrangement, type LayoutNode, layoutPanels, type Share, shareFraction } from "./layout-rules.ts";
 
-export type { Share };
-
-/** Layout description. A string is a panel id. */
-export type LayoutNode =
-  | string
-  | { panel: string; size?: Share }
-  | { row: LayoutNode[]; size?: Share }
-  | { column: LayoutNode[]; size?: Share };
+export type { Arrangement, LayoutNode, Share };
 
 /** The terminal's size in cells. */
 export interface TerminalSize {
   width: number;
   height: number;
 }
-
-/** A layout, or two layouts chosen by the terminal width. */
-export type Arrangement = LayoutNode | { minWidth: number; wide: LayoutNode; narrow: LayoutNode };
 
 export interface PageDef {
   label: string;
@@ -41,6 +32,8 @@ export interface PageDef {
    * the first panel that scrolls, then to the first panel.
    */
   primary?: string | string[];
+  /** Who has the keys when the page comes on screen; without it, the editor when the page shows the transcript, else the panels. */
+  focus?: PageFocus;
 }
 
 /** A tab shows one layout, or inner tabs (`pages`) that each show one. */
@@ -252,10 +245,8 @@ function shareOf(node: LayoutNode): number | undefined {
 
 /**
  * Build the component tree for one layout and list its panels in order.
- * `resolve` returns the component of a panel id. Throws when the layout names a
- * panel twice or names an unknown one, because one component can only be laid
- * out once per frame, and when a row or column does not have exactly one part
- * without `size`.
+ * `resolve` returns the component of a panel id. Throws when the layout breaks a
+ * rule (layoutPanels) or names an unknown panel.
  */
 function buildLayout(
   node: LayoutNode,
@@ -263,22 +254,15 @@ function buildLayout(
   theme: ThemeRef,
   host: ScreenHost,
 ): { component: Component; ids: string[] } {
-  const ids: string[] = [];
+  const ids = layoutPanels(node);
   const build = (n: LayoutNode): Component => {
-    if (typeof n === "string" || "panel" in n) {
-      const id = typeof n === "string" ? n : n.panel;
-      if (ids.includes(id)) throw new Error(`panel "${id}" appears twice in one layout`);
-      ids.push(id);
-      return resolve(id);
-    }
+    if (typeof n === "string" || "panel" in n) return resolve(typeof n === "string" ? n : n.panel);
     if ("row" in n) return split("row", n.row);
     if ("column" in n) return split("column", n.column);
     throw new Error(`unknown layout node ${JSON.stringify(n)}`);
   };
   const split = (axis: "row" | "column", parts: LayoutNode[]): Component => {
     const shares = parts.map(shareOf);
-    const rest = shares.filter((share) => share === undefined).length;
-    if (rest !== 1) throw new Error(`a ${axis} needs exactly one part without "size", to take the rest (it has ${rest})`);
     const sizes = new Split(axis, shares, host);
     const entries: StackEntry[] = [];
     parts.forEach((part, index) => {

@@ -375,7 +375,12 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
 
   /** Panels of the shown page. */
   const visiblePanels = (): string[] => panelsOf(activeTab, activePage[activeTab]!);
-  const panelMode = () => panelChoice ?? !visiblePanels().includes("transcript");
+  /** Panel mode as the user chose it on this page, else as the page asks (PageDef.focus), else on a page without the transcript. */
+  const panelMode = () => {
+    if (panelChoice !== undefined) return panelChoice;
+    const focus = currentPage()?.focus;
+    return focus ? focus === "panels" : !visiblePanels().includes("transcript");
+  };
 
   /** Pages that would show the conversation now; the agent finishing elsewhere makes them blink. */
   const showsTranscript = (tab: number, page: number) => panelsOf(tab, page).includes("transcript");

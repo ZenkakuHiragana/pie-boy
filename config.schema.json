@@ -1,0 +1,358 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/config.schema.json",
+  "title": "Pie-Boy configuration (pie-boy/config.json in Pi's agent directory)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "stat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "art": {
+          "enum": [
+            "auto",
+            "pixel-art",
+            "off"
+          ]
+        },
+        "kitty": {
+          "type": "boolean"
+        }
+      }
+    },
+    "radio": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "chat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "thinking": {
+          "type": "boolean"
+        },
+        "toolLog": {
+          "type": "boolean"
+        }
+      }
+    },
+    "quest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "keybindings": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "pieBoy.tab.term",
+          "pieBoy.tab.stat",
+          "pieBoy.tab.inv",
+          "pieBoy.tab.data",
+          "pieBoy.tab.map",
+          "pieBoy.tab.radio",
+          "pieBoy.tab.next",
+          "pieBoy.tab.previous",
+          "pieBoy.page.next",
+          "pieBoy.page.previous",
+          "pieBoy.focus.toggle",
+          "pieBoy.panel.down",
+          "pieBoy.panel.up",
+          "pieBoy.panel.start",
+          "pieBoy.panel.end",
+          "pieBoy.panel.next",
+          "pieBoy.panel.previous",
+          "pieBoy.panel.activate",
+          "pieBoy.panel.maximize",
+          "pieBoy.radio.next",
+          "pieBoy.radio.volumeUp",
+          "pieBoy.radio.volumeDown",
+          "pieBoy.radio.deleteStation",
+          "pieBoy.radio.addPlaylist",
+          "pieBoy.models.toggleScope",
+          "pieBoy.tree.help",
+          "pieBoy.tree.previousBranch",
+          "pieBoy.tree.nextBranch",
+          "pieBoy.tree.here",
+          "pieBoy.field.cancel",
+          "pieBoy.quest.complete"
+        ]
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/key"
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/key"
+            }
+          }
+        ]
+      }
+    },
+    "terminals": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      },
+      "description": "Programs to run in terminal panels; each is the panel term:<name>.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "minLength": 1
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "theme": {
+            "enum": [
+              "pie-boy",
+              "native"
+            ]
+          }
+        }
+      }
+    },
+    "pages": {
+      "type": "array",
+      "description": "Inner tabs to add, or to replace by label.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tab",
+          "label"
+        ],
+        "properties": {
+          "tab": {
+            "enum": [
+              "TERM",
+              "STAT",
+              "INV",
+              "DATA",
+              "MAP",
+              "RADIO"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "layout": {
+            "$ref": "#/$defs/arrangement"
+          },
+          "focus": {
+            "enum": [
+              "editor",
+              "panels"
+            ],
+            "description": "Who has the keys when the inner tab comes on screen."
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "key": {
+      "type": "string",
+      "pattern": "^(?:(?:ctrl|shift|alt|super)\\+)*(?:[a-z0-9]|`|-|=|\\[|\\]|\\\\|;|'|,|\\.|\\/|!|@|#|\\$|%|\\^|&|\\*|\\(|\\)|_|\\+|\\||~|\\{|\\}|:|<|>|\\?|escape|esc|enter|return|tab|space|backspace|delete|insert|clear|home|end|pageUp|pageDown|up|down|left|right|f1|f2|f3|f4|f5|f6|f7|f8|f9|f10|f11|f12)$"
+    },
+    "panel": {
+      "anyOf": [
+        {
+          "enum": [
+            "transcript",
+            "context",
+            "extensions",
+            "git",
+            "gitdiff",
+            "gitfiles",
+            "gitlog",
+            "history",
+            "location",
+            "modeldetail",
+            "modellist",
+            "nosignal",
+            "nowplaying",
+            "promptparts",
+            "prompttext",
+            "questdetail",
+            "questlist",
+            "radiooutput",
+            "radiosearch",
+            "sessions",
+            "skilllist",
+            "skilltext",
+            "stations",
+            "thinking",
+            "tooldetail",
+            "toollist",
+            "toollog",
+            "tools",
+            "tree",
+            "usage",
+            "vitals"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^term:[A-Za-z0-9][A-Za-z0-9_-]*$"
+        }
+      ]
+    },
+    "node": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/panel"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "panel"
+          ],
+          "properties": {
+            "panel": {
+              "$ref": "#/$defs/panel"
+            },
+            "size": {
+              "type": "string",
+              "pattern": "^0*(?:[1-9][0-9]?(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)%$",
+              "description": "A share of the terminal's width (in a row) or height (in a column), between 0% and 100%, such as \"30%\"."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "row"
+          ],
+          "properties": {
+            "row": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/node"
+              },
+              "contains": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "required": [
+                        "size"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "minContains": 1,
+              "maxContains": 1,
+              "description": "Parts side by side (row) or stacked (column). Exactly one part has no size; it takes the rest."
+            },
+            "size": {
+              "type": "string",
+              "pattern": "^0*(?:[1-9][0-9]?(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)%$",
+              "description": "A share of the terminal's width (in a row) or height (in a column), between 0% and 100%, such as \"30%\"."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "column"
+          ],
+          "properties": {
+            "column": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/node"
+              },
+              "contains": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "required": [
+                        "size"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "minContains": 1,
+              "maxContains": 1,
+              "description": "Parts side by side (row) or stacked (column). Exactly one part has no size; it takes the rest."
+            },
+            "size": {
+              "type": "string",
+              "pattern": "^0*(?:[1-9][0-9]?(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)%$",
+              "description": "A share of the terminal's width (in a row) or height (in a column), between 0% and 100%, such as \"30%\"."
+            }
+          }
+        }
+      ]
+    },
+    "arrangement": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/node"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "minWidth",
+            "wide",
+            "narrow"
+          ],
+          "properties": {
+            "minWidth": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "wide": {
+              "$ref": "#/$defs/node"
+            },
+            "narrow": {
+              "$ref": "#/$defs/node"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
