@@ -21,13 +21,12 @@
  * learns the terminal's colours by asking it, after a theme change too; were the
  * colour set, such a theme would take it for the terminal's own and keep it.
  *
- * Not followed: a theme previewed in Pi's settings (see followTheme in
- * shell/controller.ts); the terminal's own palette for a theme whose text colour is
+ * Not followed: a theme previewed in Pi's settings (see themeForeground); the terminal's own palette for a theme whose text colour is
  * an ANSI index (pi-tui's fixed palette is used).
  */
 import { writeSync } from "node:fs";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { type Color, colorToRgb, type Terminal } from "@earendil-works/pi-tui";
+import { type Color, colorToRgb, type Terminal, type TUI } from "@earendil-works/pi-tui";
 
 const RESET = "\x1b]110\x07";
 
@@ -92,4 +91,44 @@ export function terminalForeground(): TerminalForeground {
     },
     release,
   };
+}
+
+export interface ThemeForeground {
+  /**
+   * Called on every frame the editor draws: keep the terminal's default foreground at
+   * the theme's text colour. It is set while the frame is drawn, so that it reaches
+   * the terminal ahead of the frame's text, and again once the frame is out, because
+   * pi-tui counts a full redraw only after it has drawn the components.
+   *
+   * Not while a selector has the editor's place: a theme previewed in /settings
+   * leaves the colour as it was, and the colour follows when the editor is back.
+   * herdr sends again only the rows Pi draws again, so a colour set during the
+   * preview would show on some rows and not on others.
+   */
+  follow(ui: TUI): void;
+  /** As TerminalForeground.release. */
+  release(sync: boolean): void;
+}
+
+/** The terminal's default foreground kept at the text colour of `theme` (undefined while there is no session). */
+export function themeForeground(theme: () => Theme | undefined): ThemeForeground {
+  const foreground = terminalForeground();
+  let followQueued = false;
+  const follow = (ui: TUI) => {
+    const once = () => {
+      const current = theme();
+      if (!current) return;
+      const text = themeText(current);
+      if (text) foreground.follow(ui.terminal, text, ui.fullRedraws);
+      else foreground.release(false);
+    };
+    once();
+    if (followQueued) return;
+    followQueued = true;
+    setImmediate(() => {
+      followQueued = false;
+      once();
+    });
+  };
+  return { follow, release: (sync) => foreground.release(sync) };
 }

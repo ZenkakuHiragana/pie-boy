@@ -11,7 +11,8 @@
  *
  * The transcript ScrollView is one of the panels a page can place, so Pi keeps
  * drawing the conversation itself (Mermaid, images, other extensions' views).
- * Tool calls are drawn in the execution log panel instead of the transcript.
+ * Tool calls are drawn in the execution log panel instead of the transcript, and
+ * the images of their results are turned off (shell/tool-images.ts).
  *
  * Depends on two Pi internals that have no public API: the private
  * `layoutRoot` field of the fullscreen TUI (read only in `piRoot`) and the
@@ -21,15 +22,6 @@
  * (closed unanswered). When either does not match, the extension leaves Pi's
  * screen alone, including the tool calls in the transcript.
  *
- * Hiding a tool call does not hide the images of its result: Pi's
- * ToolExecutionComponent draws them itself, and a renderer cannot turn them off.
- * The component's public setShowImages(false) can, but Pi hands extensions no
- * block, so they are looked up through a third internal: the private `child`
- * field of the transcript ScrollView, whose last child holds the chat blocks
- * (read only in `piChat`). When that does not match, the images stay. A zero-row
- * component at the top of each page stops them before the page is drawn; this
- * also depends on pi-tui drawing a vertical stack from the top (`imageGuard`).
- *
  * Cost: each redraw of the screen also redraws the panels shown, so the screen
  * is redrawn on a timer while something moves (including the STATUS logo), and
  * otherwise once a minute for the clock.
@@ -37,7 +29,6 @@
 import {
   type Component,
   isViewportTUI,
-  type OverlayHandle,
   Text,
   type TUI,
   TuiAltScreen,
@@ -50,7 +41,6 @@ import {
   type ExtensionAPI,
   type ExtensionContext,
   type Theme,
-  ToolExecutionComponent,
   type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
 import defaultTabs from "../layout.ts";
@@ -59,13 +49,16 @@ import type { StatusArt } from "../panels/status-art.ts";
 import type { FeatureEnv } from "../features/env.ts";
 import { PANELS, type PanelEnv, type PanelHandle } from "../panels/registry.ts";
 import { framed } from "../screen/frame.ts";
-import { buildArrangement, type BuiltArrangement, type Guide, type PageDef, type ScreenHost, type TabDef } from "../screen/layout.ts";
+import { buildArrangement, type BuiltArrangement, type PageDef, type TabDef } from "../screen/layout.ts";
 import { noSignal } from "../screen/nosignal.ts";
 import { tabArea } from "../screen/tab-area.ts";
 import { TabBar } from "../screen/tabbar.ts";
 import { type PieBoyState, createState, type Versioned } from "../state/core.ts";
 import { pieBoyEditor } from "./editor.ts";
-import { terminalForeground, themeText } from "./foreground.ts";
+import { themeForeground } from "./foreground.ts";
+import { createRedraw } from "./redraw.ts";
+import { createScreenHost } from "./screen-host.ts";
+import { toolImageGuard } from "./tool-images.ts";
 
 const BASE = Symbol.for("pie-boy.base-root");
 /**
@@ -89,8 +82,8 @@ const IGNORED_MS = 1000;
 /**
  * Renderers that draw nothing. With an empty "self" shell, Pi's
  * ToolExecutionComponent renders no lines, so the call leaves the transcript.
- * Images in a tool result are drawn by the component itself; the shell's
- * hideToolImages turns them off.
+ * Images in a tool result are drawn by the component itself; toolImageGuard
+ * (shell/tool-images.ts) turns them off.
  */
 const HIDDEN: ToolRenderers = {
   renderShell: "self",
@@ -111,20 +104,6 @@ const MIN_ROWS = 14;
 /** The root the fullscreen TUI shows now: its private `layoutRoot` field, the one place pie-boy reads it. */
 function piRoot(tui: ViewportTUI): RootWithBase | undefined {
   return (tui as unknown as { layoutRoot?: RootWithBase }).layoutRoot;
-}
-
-/**
- * The chat blocks of the transcript: the last child of the document in the
- * transcript ScrollView's private `child` field, the one place pie-boy reads it
- * (interactive-mode.js puts the header, the loaded resources and the chat there,
- * in that order). Undefined when the shape does not match.
- */
-function piChat(transcript: Component): readonly Component[] | undefined {
-  const document = (transcript as unknown as { child?: { children?: unknown } }).child;
-  const parts = document?.children;
-  if (!Array.isArray(parts)) return undefined;
-  const chat = (parts.at(-1) as { children?: unknown } | undefined)?.children;
-  return Array.isArray(chat) ? (chat as Component[]) : undefined;
 }
 
 const pagesOf = (tab: TabDef): PageDef[] =>
@@ -211,103 +190,20 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
     if (carried[CARRY_TABS_SHOWN] === true) tabsShown = true;
     delete carried[CARRY_TABS_SHOWN];
   };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let wakeAt: number | undefined;
-  let lastWake = -Infinity;
-  let renderTime: number | undefined;
   let warnedShape = false;
   const roots = new Map<string, Component>();
   const arrangements = new Map<string, BuiltArrangement>();
   const shownListeners: Array<() => void> = [];
-  /** Pi's overlay showing where a dragged boundary would go. */
-  let guideOverlay: OverlayHandle | undefined;
-  let cancelDividerDrag: (() => void) | undefined;
-  /**
-   * The layout's view of the screen: the terminal size that the shares in layout.ts
-   * are taken of, and a guide line drawn as a non-capturing overlay while a
-   * boundary is dragged, so the panels are not laid out again on every step.
-   */
-  const screenHost: ScreenHost = {
-    size: () => ({ width: tui?.terminal.columns ?? 0, height: tui?.terminal.rows ?? 0 }),
-    preview: (guide: Guide | undefined, cancel?: () => void) => {
-      if (cancel || !guide) cancelDividerDrag = cancel;
-      guideOverlay?.hide();
-      guideOverlay = undefined;
-      if (!guide || !tui) return;
-      const line = guide.axis === "row" ? "\u2503" : "\u2501".repeat(guide.length);
-      const rows = guide.axis === "row" ? guide.length : 1;
-      const component: Component = {
-        render: () => Array.from({ length: rows }, () => theme().fg("borderAccent", line)),
-        invalidate: () => {},
-      };
-      guideOverlay = tui.showOverlay(component, {
-        row: guide.y,
-        col: guide.x,
-        width: guide.axis === "row" ? 1 : guide.length,
-        maxHeight: rows,
-        nonCapturing: true,
-      });
-    },
-  };
   const panelCache = new Map<string, PanelHandle>();
-  /** The terminal's default foreground, kept at the theme's text colour (shell/foreground.ts). */
-  const foreground = terminalForeground();
-  let followQueued = false;
-  /**
-   * Called on every frame the editor draws (from watchRoot): keep the terminal's
-   * default foreground at the theme's text colour. It is set while the frame is
-   * drawn, so that it reaches the terminal ahead of the frame's text, and again once
-   * the frame is out, because pi-tui counts a full redraw only after it has drawn
-   * the components.
-   *
-   * Not while a selector has the editor's place: a theme previewed in /settings
-   * leaves the colour as it was, and the colour follows when the editor is back.
-   * herdr sends again only the rows Pi draws again, so a colour set during the
-   * preview would show on some rows and not on others.
-   */
-  const followTheme = (ui: TUI) => {
-    const follow = () => {
-      if (!ctxRef) return;
-      const text = themeText(theme());
-      if (text) foreground.follow(ui.terminal, text, ui.fullRedraws);
-      else foreground.release(false);
-    };
-    follow();
-    if (followQueued) return;
-    followQueued = true;
-    setImmediate(() => {
-      followQueued = false;
-      follow();
-    });
-  };
   /** Pi's renderer lookup for each tool, past pie-boy's own resolver. */
   const nextRenderers = new Map<string, () => ToolRenderers | undefined>();
 
   const theme = () => ctxRef!.ui.theme;
-  const now = () => {
-    if (renderTime === undefined) {
-      renderTime = Date.now();
-      setImmediate(() => { renderTime = undefined; });
-    }
-    return renderTime;
-  };
-  const redrawAt = (at: number) => {
-    if (wakeAt !== undefined && wakeAt <= at) return;
-    if (timer) clearTimeout(timer);
-    wakeAt = at;
-    timer = setTimeout(() => {
-      timer = undefined;
-      wakeAt = undefined;
-      lastWake = Date.now();
-      requestRender();
-    }, Math.max(0, Math.ceil(Math.max(at, lastWake + 1000 / 60) - Date.now())));
-    timer.unref?.();
-  };
-  const every = (ms: number) => {
-    const value = Math.floor(now() / ms);
-    redrawAt((value + 1) * ms);
-    return value;
-  };
+  const redraw = createRedraw(() => requestRender());
+  const { now, every, redrawAt } = redraw;
+  const screenHost = createScreenHost(() => tui, theme);
+  /** The terminal's default foreground, kept at the theme's text colour (shell/foreground.ts). */
+  const foreground = themeForeground(() => ctxRef?.ui.theme);
   const pageKey = (tab: number, page: number) => `${tab}:${page}`;
   const currentKey = () => pageKey(activeTab, activePage[activeTab]!);
   const currentPage = () => pages[activeTab]![activePage[activeTab]!];
@@ -395,7 +291,7 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
   const editorFocused = () =>
     editor !== undefined && (tui instanceof TuiAltScreen || tui instanceof TuiMainScreen) && tui.getFocusedComponent() === editor;
 
-  const tabComponent = tabArea(editorFocused, () => cancelDividerDrag?.());
+  const tabComponent = tabArea(editorFocused, () => screenHost.cancelDrag());
 
   /** The page's `primary` panel present now, else the transcript, else the first scrollable panel. */
   const primaryPanel = (): string | undefined => {
@@ -477,45 +373,7 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
     notifyShown();
   };
 
-  /** Chat blocks already checked for tool result images. */
-  let imagesChecked = new WeakSet<Component>();
-  let showImages: boolean | undefined;
-  /**
-   * Turn off the result images of the tool blocks added to the transcript since the
-   * last pass. Pi appends blocks to the end of the chat, so the pass walks back from
-   * the end and stops at the first block already checked; after Pi rebuilds the chat
-   * (/tree, or the first pass of an instance) it walks the whole chat once.
-   */
-  const hideToolImages = () => {
-    if (!tabsShown || !transcript) return;
-    const chat = piChat(transcript);
-    if (!chat) return;
-    const setting = pi.getSettings().terminal?.showImages ?? true;
-    if (setting !== showImages) {
-      showImages = setting;
-      imagesChecked = new WeakSet();
-    }
-    for (let i = chat.length - 1; i >= 0; i--) {
-      const block = chat[i];
-      if (imagesChecked.has(block)) break;
-      imagesChecked.add(block);
-      if (block instanceof ToolExecutionComponent) block.setShowImages(false);
-    }
-  };
-  /**
-   * A zero-row component at the top of every page, so it is drawn on every frame
-   * before the page's panels: pi-tui lays a vertical stack out from the top, and only
-   * measures the entries whose size is "auto" first (the dock, which holds no chat).
-   * Drawn on every frame, whether the page shows the transcript or not, it reads Pi's
-   * Show images setting on each frame.
-   */
-  const imageGuard: Component = {
-    render: () => {
-      hideToolImages();
-      return [];
-    },
-    invalidate: () => {},
-  };
+  const imageGuard = toolImageGuard(() => tabsShown, () => transcript, () => pi.getSettings().terminal?.showImages ?? true);
 
   /** Capture Pi's fullscreen root (unwrapping ours after /reload) and mount the shown page. */
   const attach = () => {
@@ -594,7 +452,7 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
    * the theme's text colour, and the tabs mounted across mode switches.
    */
   const watchRoot = () => {
-    if (tui) followTheme(tui);
+    if (tui) foreground.follow(tui);
     // `tui` follows Pi's current renderer. Switching to fullscreen mounts Pi's own
     // root again; put the tabs back, or attach for the first time when the
     // session started in regular mode.
@@ -632,14 +490,6 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
     if (index !== activePage[activeTab]) panelChoice = undefined;
     activePage[activeTab] = index;
     onPageChange();
-  };
-
-  /* ------------------------------------------------------------ timer */
-
-  const stopTimer = () => {
-    if (timer) clearTimeout(timer);
-    timer = undefined;
-    wakeAt = undefined;
   };
 
   const shell: Shell = {
@@ -722,7 +572,7 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
   pi.on("session_shutdown", (event) => {
     if (event.reason !== "quit" && tabsShown) carried[CARRY_TABS_SHOWN] = true;
     screenHost.preview(undefined);
-    stopTimer();
+    redraw.stop();
     process.stdout.off("resize", onResize);
     // On quit, Pi exits next.
     foreground.release(event.reason === "quit");
