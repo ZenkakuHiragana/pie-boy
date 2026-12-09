@@ -227,12 +227,15 @@ theme, text without a color uses the theme's text color.
 
 #### node-pty
 
-Terminals use [node-pty](https://github.com/microsoft/node-pty), an optional
-dependency. It includes prebuilt binaries for Windows and macOS; on Linux, npm
-compiles it during installation, which needs a C++ toolchain. Without node-pty,
-terminal panels show why they cannot start. On Windows, a bare `command` is
-looked up on `PATH` using `PATHEXT`, so `"bash"` may find WSL's `bash.exe`
-before Git Bash; use a full path to choose one.
+Terminals use [node-pty](https://github.com/microsoft/node-pty) 1.2.0-beta.19, an
+optional dependency, set up on Windows as VS Code sets it up (with node-pty's own
+ConPTY). It includes prebuilt binaries for Windows, macOS and Linux (x64 and
+arm64); elsewhere, npm compiles it during installation, which needs a C++
+toolchain. Windows versions without ConPTY are not supported (this node-pty has
+no winpty). Without node-pty, terminal panels show why they cannot start.
+
+On Windows, a bare `command` is looked up on `PATH` using `PATHEXT`, so `"bash"`
+may find WSL's `bash.exe` before Git Bash; use a full path to choose one.
 
 ### STAT images
 

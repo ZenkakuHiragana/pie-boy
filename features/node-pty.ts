@@ -1,92 +1,84 @@
 /**
  * node-pty as the terminal sessions (state/terminal.ts) use it: loaded the first time
  * a program starts, with a bare command found on PATH (resolveCommand), and on Windows
- * with two gaps of node-pty 1.1.0 filled (quietKill, releaseExited).
+ * set up as VS Code sets it up, with the gaps of node-pty 1.2.0-beta.19 filled
+ * (windowsPty).
  *
  * node-pty is an optional native dependency; when it cannot be loaded, loadPty
  * rejects with why, the panels show it, and pie-boy goes on without it.
  */
-import childProcess from "node:child_process";
 import { type Pty, type PtySpawn, resolveCommand } from "../state/terminal.ts";
 
-/**
- * Call node-pty's kill with the helper it forks on Windows kept off Pi's terminal.
- * To kill the program's whole console, node-pty forks a helper
- * (conpty_console_list_agent) with child_process.fork and Pi's stdio, then closes the
- * console at once; the helper then fails to attach to it and writes an error and a
- * stack trace over Pi's screen. fork is looked up on the module when kill calls it,
- * so for the length of the call it forks with its own pipes (silent). node-pty puts
- * off a kill until the program's first output (WindowsTerminal._deferNoArgs), when
- * the call would be over; so a kill before then waits for that output here. node-pty's
- * own ConPTY (useConptyDll) has no helper, but a write after the program exits
- * fails there with an error nothing listens to, which ends Pi.
- */
-function quietKill(pty: Pty, kill: () => void): void {
-  if ((pty as { _isReady?: unknown })._isReady === false) {
-    // node-pty's own listener, registered first, makes it ready before this one runs.
-    const first = pty.onData(() => {
-      first.dispose();
-      quietKill(pty, kill);
-    });
-    return;
-  }
-  const fork = childProcess.fork;
-  childProcess.fork = ((modulePath: string, args?: readonly string[], options?: childProcess.ForkOptions) =>
-    fork(modulePath, args ?? [], { ...options, silent: true })) as typeof childProcess.fork;
-  try {
-    kill();
-  } finally {
-    childProcess.fork = fork;
-  }
+/** The fields of node-pty 1.2.0-beta.19's Windows terminal (lib/windowsTerminal.js, lib/windowsPtyAgent.js) that windowsPty uses. */
+interface WindowsTerminal {
+  _isReady: boolean;
+  _agent: {
+    _inSocket: { on(event: "error", listener: (error: Error) => void): unknown };
+    _conoutSocketWorker: { dispose(): void };
+  };
 }
 
-/** The fields of node-pty 1.1.0's WindowsPtyAgent (lib/windowsPtyAgent.js) that releaseExited closes, with ConPTY. */
-interface WindowsAgent {
-  _useConpty: true;
-  _inSocket: { destroy(): void };
-  _outSocket: { destroy(): void };
-  _conoutSocketWorker: { dispose(): void };
-  _ptyNative: { kill(pty: number, useConptyDll: boolean): void };
-  _pty: number;
-  _useConptyDll?: boolean;
-}
-
-function windowsAgent(pty: Pty): WindowsAgent | undefined {
-  const agent = (pty as { _agent?: Partial<WindowsAgent> })._agent;
-  // winpty (Windows before build 18309) keeps other things, and its kill takes other arguments.
-  return agent?._useConpty === true && typeof agent._inSocket?.destroy === "function" && typeof agent._outSocket?.destroy === "function" &&
-    typeof agent._conoutSocketWorker?.dispose === "function" && typeof agent._ptyNative?.kill === "function" &&
-    typeof agent._pty === "number"
-    ? (agent as WindowsAgent)
+function windowsTerminal(pty: Pty): WindowsTerminal | undefined {
+  const terminal = pty as Partial<WindowsTerminal>;
+  const agent = terminal._agent;
+  return typeof terminal._isReady === "boolean" && typeof agent?._inSocket?.on === "function" &&
+    typeof agent._conoutSocketWorker?.dispose === "function"
+    ? (terminal as WindowsTerminal)
     : undefined;
 }
 
 /**
- * Free what node-pty keeps of a program that exited on its own, on Windows with
- * ConPTY. After an exit node-pty 1.1.0 closes the output pipe but keeps the pseudo
- * console (a conhost.exe), the input pipe and the thread that reads the output
- * (measured over 12 runs: 12 conhost.exe and +158 MB kept; 0 and +20 MB with this).
- * Its kill would close them, but it also kills each process attached to the console
- * of the program's process id, which may name another process by then. This closes
- * them and kills nothing. It finds them in the fields of the pinned version, and
- * leaves them (as before) with winpty or in a version that moved them.
+ * A Windows program, on node-pty's own ConPTY (useConptyDll), as VS Code runs it.
+ * Its kill closes the pseudo console and kills no process by id; with the system's
+ * ConPTY, kill forks a helper that kills each process attached to the console of the
+ * program's process id, which after an exit may name another process. When the
+ * program exits, the pseudo console (its conhost.exe) goes by itself. What node-pty
+ * leaves is filled here:
+ * - A write in the moment between the program's exit and node-pty learning of it
+ *   fails with EAGAIN on the input pipe, which has no error listener, and would end
+ *   Pi. The pipe gets one; a key then goes nowhere, as it would a moment later.
+ * - The thread that reads the program's output stays after an exit, and after a kill
+ *   until output comes, which it does not: about 10 MB a run. It is disposed then.
+ * - node-pty puts off a kill until the program's first output (_isReady); the thread
+ *   is disposed after the kill has run, since without the thread the output, and so
+ *   the kill, would never come.
+ * The fields are those of the pinned version; in a version that moved them, the
+ * program runs as node-pty runs it.
  */
-function releaseExited(pty: Pty): void {
-  const agent = windowsAgent(pty);
-  if (!agent) return;
-  agent._inSocket.destroy();
-  agent._outSocket.destroy(); // closed already by node-pty, before the exit
-  agent._conoutSocketWorker.dispose();
-  agent._ptyNative.kill(agent._pty, agent._useConptyDll ?? false);
+function windowsPty(pty: Pty): Pty {
+  const terminal = windowsTerminal(pty);
+  if (!terminal) return pty;
+  terminal._agent._inSocket.on("error", () => {});
+  let disposed = false;
+  const disposeReader = () => {
+    if (disposed) return;
+    disposed = true;
+    terminal._agent._conoutSocketWorker.dispose();
+  };
+  const kill = pty.kill.bind(pty);
+  const killNow = () => {
+    kill();
+    disposeReader();
+  };
+  return Object.assign(pty, {
+    kill: () => {
+      if (terminal._isReady) return killNow();
+      // node-pty's own listener, registered first, makes it ready before this one runs.
+      const first = pty.onData(() => {
+        first.dispose();
+        killNow();
+      });
+    },
+    release: disposeReader,
+  });
 }
 
-/** node-pty's spawn as the sessions use it: a bare command found on PATH as resolveCommand finds it, and on Windows quietKill and releaseExited. */
+/** node-pty's spawn as the sessions use it: a bare command found on PATH as resolveCommand finds it, and on Windows windowsPty. */
 export function sessionSpawn(spawn: PtySpawn, platform: NodeJS.Platform = process.platform): PtySpawn {
   return (file, args, options) => {
-    const pty = spawn(resolveCommand(file, process.env, platform), args, options);
-    if (platform !== "win32") return pty;
-    const kill = pty.kill.bind(pty);
-    return Object.assign(pty, { kill: () => quietKill(pty, kill), release: () => releaseExited(pty) });
+    const resolved = resolveCommand(file, process.env, platform);
+    if (platform !== "win32") return spawn(resolved, args, options);
+    return windowsPty(spawn(resolved, args, { ...options, useConptyDll: true }));
   };
 }
 

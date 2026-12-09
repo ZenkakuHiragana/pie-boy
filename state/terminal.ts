@@ -38,6 +38,8 @@ export interface PtyOptions {
   rows: number;
   cwd: string;
   env: NodeJS.ProcessEnv;
+  /** Windows: node-pty's own ConPTY rather than the system's (features/node-pty.ts). */
+  useConptyDll?: boolean;
 }
 
 /** node-pty's spawn. */

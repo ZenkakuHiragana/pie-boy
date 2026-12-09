@@ -226,50 +226,49 @@ export default async function () {
     const record = (file, args, options) => { calls.push({ file, args, options }); return fakePty(); };
     sessionSpawn(record, 'linux')('prog', ['-x'], { cols: 2 });
     assert.deepEqual(calls.pop(), { file: 'prog', args: ['-x'], options: { cols: 2 } });
-    // Windows: node-pty's kill forks a helper; it is forked with its own pipes, not Pi's terminal.
-    const childProcess = createRequire(import.meta.url)('node:child_process');
-    const fork = childProcess.fork;
-    let forked;
-    const killing = (file, args, options) => ({ ...fakePty(), kill() { forked = childProcess.fork !== fork; } });
-    const quiet = sessionSpawn(killing, 'win32');
+    sessionSpawn(record, 'linux')('prog', [], {});
+    assert.equal(calls.pop().options.useConptyDll, undefined);
     if (process.platform === 'win32') {
-      const pty = quiet('cmd', [], { cols: 2 });
-      pty.kill();
-      assert.equal(forked, true, 'fork is wrapped during kill');
-      assert.equal(childProcess.fork, fork, 'and put back');
       sessionSpawn(record, 'win32')('cmd', [], { cols: 2 });
-      assert.match(calls.pop().file, /cmd\.exe$/i);
+      const call = calls.pop();
+      assert.match(call.file, /cmd\.exe$/i);
+      assert.equal(call.options.useConptyDll, true, "node-pty's own ConPTY, as VS Code uses it");
       assert.throws(() => sessionSpawn(record, 'win32')('surely-no-such-command-xyz', [], {}), /command not found/);
     }
-    sessionSpawn(killing, 'linux')('prog', [], {}).kill();
-    assert.equal(forked, false, 'not wrapped elsewhere');
-    assert.equal(sessionSpawn(killing, 'linux')('prog', [], {}).release, undefined);
-    // Windows: after a program exits on its own, what node-pty keeps is closed, and nothing is killed.
-    if (process.platform === 'win32') {
-      const closed = [];
-      const agentOf = () => ({
-        _inSocket: { destroy: () => closed.push('in') }, _outSocket: { destroy: () => closed.push('out') },
-        _conoutSocketWorker: { dispose: () => closed.push('worker') }, _ptyNative: { kill: (id, dll) => closed.push(['console', id, dll]) },
-        _pty: 7, _useConpty: true, _useConptyDll: false,
-      });
-      const withAgent = sessionSpawn((file, args, options) => ({ ...fakePty(), _agent: agentOf(), kill() { closed.push('kill'); } }), 'win32')('cmd', [], {});
-      withAgent.release();
-      assert.deepEqual(closed, ['in', 'out', 'worker', ['console', 7, false]]);
-      const moved = sessionSpawn((file, args, options) => ({ ...fakePty(), _agent: {} }), 'win32')('cmd', [], {});
-      assert.doesNotThrow(() => moved.release(), 'a node-pty whose fields moved is left as it is');
-      closed.length = 0;
-      sessionSpawn((file, args, options) => ({ ...fakePty(), _agent: { ...agentOf(), _useConpty: false } }), 'win32')('cmd', [], {}).release();
-      assert.deepEqual(closed, [], 'winpty is left as it is');
-      // A kill before the program's first output waits for it, so that it runs while fork is wrapped.
-      let killedWrapped;
-      const early = { ...fakePty(), _isReady: false, kill() { killedWrapped = childProcess.fork !== fork; } };
-      const earlyPty = sessionSpawn(() => early, 'win32')('cmd', [], {});
-      earlyPty.kill();
-      assert.equal(killedWrapped, undefined, 'not yet');
+    // Windows: an error listener on the input pipe, and the output reader disposed after an exit or a kill.
+    {
+      const events = [];
+      const windowsFake = (ready = true) => {
+        const listeners = {};
+        const pty = { ...fakePty(), _isReady: ready, kill() { events.push('kill'); },
+          _agent: { _inSocket: { on(event, fn) { listeners[event] = fn; } }, _conoutSocketWorker: { dispose() { events.push('dispose'); } } } };
+        pty.inputError = () => listeners.error?.(Object.assign(new Error('write EAGAIN'), { code: 'EAGAIN' }));
+        return pty;
+      };
+      const win = (fake) => sessionSpawn(() => fake, 'win32')('cmd', [], {});
+      const exited = win(windowsFake());
+      assert.doesNotThrow(() => exited.inputError(), 'a write that fails after the exit has a listener');
+      exited.release(); exited.release();
+      assert.deepEqual(events, ['dispose'], 'the reader goes once');
+      events.length = 0;
+      win(windowsFake()).kill();
+      assert.deepEqual(events, ['kill', 'dispose']);
+      // A kill before the program's first output waits for it: without the reader, the output, and so node-pty's put-off kill, would never come.
+      events.length = 0;
+      const early = windowsFake(false);
+      win(early).kill();
+      assert.deepEqual(events, [], 'not yet');
       early._isReady = true;
       early.data('first output');
-      assert.equal(killedWrapped, true, 'killed on the first output, with fork wrapped');
+      assert.deepEqual(events, ['kill', 'dispose']);
+      // A node-pty whose fields moved runs as node-pty runs it.
+      const moved = { ...fakePty(), kill() { events.push('moved kill'); } };
+      const plain = win(moved);
+      assert.equal(plain.release, undefined);
+      plain.kill();
+      assert.equal(events.at(-1), 'moved kill');
     }
+    assert.equal(sessionSpawn(record, 'linux')('prog', [], {}).release, undefined);
   }
 
   // --- the session's life, with a fake pty
