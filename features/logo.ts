@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
+import { readdirSync, statSync, watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
+import { Worker } from "node:worker_threads";
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { allocateImageId, getCapabilities, getCellDimensions, renderImage } from "@earendil-works/pi-tui";
 import { type PieBoyState, sanitize, type Versioned } from "../state/core.ts";
@@ -76,48 +76,70 @@ export function setupLogo(pi: ExtensionAPI, env: FeatureEnv): void {
   let watcher: FSWatcher | undefined;
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
+  /** The worker of the read in progress; a newer read, or the session's end, stops it. */
+  let reader: Worker | undefined;
+
+  /**
+   * The logo files read in a worker (features/logo-reader.mjs, plain JavaScript that
+   * Node runs as it is), so that decoding and comparing frames (nearly two seconds for
+   * five animations of a hundred frames) does not hold Pi's thread. Each file's result
+   * is in the order of `files`.
+   */
+  const readFiles = (files: string[]): Promise<{ results: ReadResult[]; images: { width: number; height: number; bitmap: Uint8ClampedArray }[] }> => {
+    const worker = new Worker(new URL("./logo-reader.mjs", import.meta.url), { workerData: { files } });
+    reader = worker;
+    return new Promise((resolve, reject) => {
+      worker.once("message", (read) => {
+        resolve(read);
+        void worker.terminate();
+      });
+      worker.once("error", reject);
+      worker.once("exit", (code) => {
+        if (reader === worker) reader = undefined;
+        reject(new Error(`the logo reader stopped (${code})`));
+      });
+    });
+  };
 
   /** Read all logo files again after an addition, replacement or removal. */
   async function readLogo(): Promise<void> {
     const current = ++generation;
+    // The read in progress is of no use now.
+    void reader?.terminate();
     const scenes = new Map<LogoScene, Frame[]>();
     const errors = new Map<LogoScene, string>();
     let image: Frame[] | undefined;
     let error: string | undefined;
     try {
       const names = readNames(directory).filter((name) => LOGO_FILE.test(name)).sort();
-      if (names.length) {
-        const { Animation } = await import("imagescript");
-        // Hashes narrow the candidates; a byte comparison makes equality exact.
-        const unique = new Map<string, { key: string; pixels: Uint8Array; image: Image }[]>();
-        let nextKey = 0;
-        const load = async (name: string): Promise<Frame[]> => {
-          const animation = await Animation.decode(readFileSync(join(directory, name)));
-          return animation.frames.map((frame) => {
-            const pixels = Uint8Array.from(frame.bitmap);
-            for (let i = 0; i < pixels.length; i += 4) if (!pixels[i + 3]) pixels.fill(0, i, i + 3);
-            const hash = `${frame.width}x${frame.height}:${createHash("sha256").update(pixels).digest("hex")}`;
-            const candidates = unique.get(hash) ?? [];
-            let match = candidates.find((item) => item.pixels.every((byte, i) => byte === pixels[i]));
-            if (!match) {
-              match = { key: String(nextKey++), pixels, image: frame };
-              candidates.push(match);
-              unique.set(hash, candidates);
-            }
-            return { key: match.key, image: match.image, duration: frame.duration };
-          });
+      // logo.* for every scene, and each scene's logo-<scene>.*.
+      const files = [undefined, ...SCENES].flatMap((scene) => {
+        const pattern = new RegExp(`^logo${scene ? `-${scene}` : ""}\\..+$`, "i");
+        const name = names.find((name) => pattern.test(name));
+        return name ? [{ scene, name }] : [];
+      });
+      if (files.length) {
+        const read = await readFiles(files.map(({ name }) => join(directory, name)));
+        const { Image } = await import("imagescript");
+        const pictures = read.images.map(({ width, height, bitmap }) => {
+          const picture = new Image(width, height);
+          picture.bitmap = bitmap;
+          return picture;
+        });
+        const framesOf = (result: ReadResult): Frame[] => {
+          if (result.error !== undefined) throw new Error(result.error);
+          return result.frames.map((frame) => ({ key: String(frame.image), image: pictures[frame.image]!, duration: frame.duration }));
         };
-        const fallback = names.find((name) => /^logo\..+$/i.test(name));
-        if (fallback) {
-          try { image = await load(fallback); }
-          catch (e) { error = `logo: cannot read image (${reason(e)})`; }
-        }
-        for (const scene of SCENES) {
-          const name = names.find((name) => new RegExp(`^logo-${scene}\\..+$`, "i").test(name));
-          if (!name) continue;
-          try { scenes.set(scene, await load(name)); }
-          catch (e) { errors.set(scene, `logo-${scene}: cannot read image (${reason(e)})`); }
-        }
+        files.forEach(({ scene }, index) => {
+          try {
+            const frames = framesOf(read.results[index]!);
+            if (scene) scenes.set(scene, frames);
+            else image = frames;
+          } catch (e) {
+            if (scene) errors.set(scene, `logo-${scene}: cannot read image (${reason(e)})`);
+            else error = `logo: cannot read image (${reason(e)})`;
+          }
+        });
       }
     } catch (e) {
       error = `logo: cannot read image (${reason(e)})`;
@@ -175,6 +197,7 @@ export function setupLogo(pi: ExtensionAPI, env: FeatureEnv): void {
   });
   pi.on("session_shutdown", () => {
     generation++;
+    void reader?.terminate();
     if (reloadTimer) clearTimeout(reloadTimer);
     watcher?.close();
     watcher = undefined;
@@ -184,6 +207,9 @@ export function setupLogo(pi: ExtensionAPI, env: FeatureEnv): void {
     data.kitty = undefined;
   });
 }
+
+/** What features/logo-reader.mjs posts for one file. */
+type ReadResult = { frames: { image: number; duration: number }[]; error?: undefined } | { error: string };
 
 /** Which folder is at `path` now, to tell one made again from the one watched; undefined when there is none. */
 function folderId(path: string): string | undefined {
@@ -260,17 +286,23 @@ export function logoPicture(state: PieBoyState, width: number, accent: readonly 
     // Every picture of the scene is made before any is shown, so that an animation
     // does not switch between Kitty images and octants while its pictures are made.
     const frames = data.scenes.get(scene) ?? data.image ?? [];
-    for (const each of frames) {
-      if (kitty.pictures.has(each.key)) continue;
-      kitty.pictures.set(each.key, undefined);
-      void kittyPicture(each.image, columns, accent).then((picture) => {
-        if (data.kitty !== kitty) return;
-        kitty.pictures.set(each.key, picture);
-        env.changed(data);
-      }).catch((error: unknown) => {
+    // Each picture once: frames that look the same share one.
+    const missing = [...new Map(frames.filter((each) => !kitty.pictures.has(each.key)).map((each) => [each.key, each])).values()];
+    for (const each of missing) kitty.pictures.set(each.key, undefined);
+    // One at a time, a turn of the event loop apart: an animation's pictures, made at
+    // once, would hold Pi's thread for as long as all of them take.
+    if (missing.length) void (async () => {
+      try {
+        for (const each of missing) {
+          await new Promise((resolve) => setImmediate(resolve));
+          if (data.kitty !== kitty) return;
+          kitty.pictures.set(each.key, await kittyPicture(each.image, columns, accent));
+        }
+        if (data.kitty === kitty) env.changed(data);
+      } catch (error) {
         if (data.kitty === kitty) dropImage(data, env, scene, error);
-      });
-    }
+      }
+    })();
     if (frames.some((each) => kitty.pictures.get(each.key) === undefined)) return undefined;
     return kitty.pictures.get(frame.key);
   } catch (error) {

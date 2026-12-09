@@ -21,6 +21,7 @@ async function logoOn(agentDir, setupLogo, logoData) {
   return {
     start: async () => { handlers.get('session_start')({}, { mode: 'tui', hasUI: true }); await wait(300); },
     stop: () => handlers.get('session_shutdown')({}, {}),
+    state,
     data: () => logoData(state),
     /** The first pixel of logo.*, as [r, g, b, a]; none without it. */
     pixel: () => { const bitmap = logoData(state).image?.[0].image.bitmap; return bitmap && Array.from(bitmap.slice(0, 4)); },
@@ -91,6 +92,39 @@ export default async function logoAssets() {
     writeFileSync(join(assets, 'logo.png'), await new Image(2, 2).fill(0x00ff00ff).encode());
     await wait(300);
     assert.deepEqual(logo.pixel(), [0, 255, 0, 255], 'a folder made again is watched');
+
+    // An animation is read (in a worker), its same frames as one picture; with Kitty
+    // images, the scene's pictures are made, and then shown.
+    const { Animation, Frame } = await import('imagescript');
+    const frame = (color) => Frame.from(new Image(2, 2).fill(color), 100);
+    /** Wait until `ready` holds (a read is done), up to two seconds. */
+    const until = async (ready, what) => { for (let i = 0; i < 200 && !ready(); i++) await wait(10); assert.ok(ready(), what); };
+    writeFileSync(join(assets, 'logo-tool.gif'), await new Animation([frame(0xff0000ff), frame(0x0000ffff), frame(0xff0000ff)]).encodeGIF());
+    await until(() => logo.data().scenes.has('tool'), 'logo-tool.gif is read');
+    const tool = logo.data().scenes.get('tool');
+    assert.deepEqual(tool?.map((each) => each.key), [tool?.[0]?.key, tool?.[1]?.key, tool?.[0]?.key]);
+    assert.notEqual(tool[0].key, tool[1].key);
+    // A file that cannot be read is that scene's error only.
+    writeFileSync(join(assets, 'logo-standby.png'), 'not an image');
+    await until(() => logo.data().errors.has('standby'), 'the broken file is reported');
+    assert.match(logo.data().errors.get('standby'), /^logo-standby: cannot read image/);
+    assert.equal(logo.data().scenes.get('tool')?.length, 3);
+    assert.deepEqual(logo.pixel(), [0, 255, 0, 255]);
+    assert.equal(logo.data().error, undefined);
+    rmSync(join(assets, 'logo-standby.png'));
+    await until(() => !logo.data().errors.has('standby'), 'the broken file is gone');
+    const { tui } = await import('./support.mjs');
+    const capabilities = tui.getCapabilities();
+    tui.setCapabilities({ ...capabilities, images: 'kitty' });
+    try {
+      const { logoPicture } = await load('features/logo.ts');
+      assert.equal(logoPicture(logo.state, 40, [255, 255, 255], 'tool', 0), undefined, 'not until its pictures are made');
+      let picture;
+      for (let i = 0; i < 100 && !picture; i++) { await wait(10); picture = logoPicture(logo.state, 40, [255, 255, 255], 'tool', 0); }
+      assert.ok(picture?.lines[0].includes('\x1b_G'), 'a Kitty image');
+    } finally {
+      tui.setCapabilities(capabilities);
+    }
     logo.stop();
   } finally {
     await rm(dir, { recursive: true, force: true });
