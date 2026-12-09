@@ -8,7 +8,12 @@ import { Selection, withCursor } from "./common.ts";
 import { type PanelEnv, registerPanel } from "./registry.ts";
 
 registerPanel("toollog", (env) => {
-  const selection = new Selection(
+  const selection = new (class extends Selection {
+    /** The default is the newest call, the last. */
+    protected override unselected(): number {
+      return this.keys().length - 1;
+    }
+  })(
     // A call keeps its id when the log is built again (a move in the tree).
     () => toolData(env.state).log.map((item) => item.id),
     (index) => {

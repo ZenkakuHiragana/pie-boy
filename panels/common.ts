@@ -82,8 +82,6 @@ export function textCounterRows(id: string, width: number, theme: ReturnType<The
 
 /** The key before an item was selected. */
 const NONE = Symbol("none");
-/** The key once the selected item left the list: nothing is selected. */
-const GONE = Symbol("gone");
 
 /**
  * The selected item of a list panel (a logged call, a changed file). The arrow keys
@@ -95,12 +93,14 @@ const GONE = Symbol("gone");
  * The selection is an item, not a row: `keys` gives the key of each item of the list
  * as it is now, in its order (items with the same key are one item to the selection:
  * the first of them). When the list changes under it, the selection stays on its item
- * wherever that item goes. Once the list, as it is drawn or used, no longer has the
- * item, nothing is selected, also if the item comes back; a list that is not drawn
- * keeps its selection.
+ * wherever that item goes. Before an item is selected, and while the selected item is
+ * not in the list, the list's default item is selected: the first, or what
+ * `unselected` gives. It is found as the list is now, so it follows the list (a list
+ * still being read, the newest call), and Enter works before an arrow key or j/k.
  *
  * A list whose item is shown in a panel beside it passes `picked`, the key of the
- * item that panel shows, as the feature that owns the pick keeps it. The selection
+ * item that panel shows (the pick the feature keeps, or a default the panels derive
+ * from the list when there is none). The selection
  * is then that item, so the selected row and the shown item are always the same
  * item, and selecting an item acts on it (`onActivate` picks it).
  */
@@ -119,27 +119,21 @@ export class Selection implements ListControl {
     private readonly picked?: () => unknown,
   ) {}
 
-  /** The key of the selected item. Cache keys use it: finding its row walks the list. */
+  /** The key of the selected item, for cache keys. */
   get selectedKey(): unknown {
-    return this.picked ? this.picked() : this.selected;
+    return this.picked ? this.picked() : this.keys()[this.index];
   }
 
-  /**
-   * Where the selected item is in the list now. Reading it (drawing the list, a key)
-   * finds out when the item left the list: from then on nothing is selected.
-   */
+  /** Where the selected item is in the list now; -1 only in an empty list (or without the picked item). */
   get index(): number {
-    const key = this.selectedKey;
-    if (key === NONE) return this.unselected();
-    if (key === GONE) return -1;
-    const index = this.keys().indexOf(key);
-    if (index < 0 && !this.picked) this.selected = GONE;
-    return index;
+    if (this.picked) return this.keys().indexOf(this.picked());
+    const index = this.selected === NONE ? -1 : this.keys().indexOf(this.selected);
+    return index >= 0 ? index : this.unselected();
   }
 
-  /** The index before an item was selected: none. A list may select an item here. */
+  /** The default item, while no item in the list is selected: the first. */
   protected unselected(): number {
-    return -1;
+    return this.keys().length ? 0 : -1;
   }
 
   /** Record where an item starts; call while producing the content. */
@@ -179,7 +173,7 @@ export class Selection implements ListControl {
     const n = this.keys().length;
     if (!n) return;
     const index = this.index;
-    // The first move starts from what is on screen.
+    // Without its item in the list (a pick the list does not show), a move starts from what is on screen.
     if (index < 0) this.select(delta > 0 ? this.itemAt("top") : this.itemAt("bottom"));
     else this.select(Math.max(0, Math.min(n - 1, index + delta)));
     this.reveal();
@@ -271,9 +265,7 @@ export class ListLines extends Lines {
 
 /** Add a one-column gutter to a list panel's lines, marking the selected item while the panel has the keys. */
 export function withCursor(env: PanelEnv, selection: Selection, id: string, lines: string[]): string[] {
-  // Read the selection also without the keys, so that a drawn list drops an item it lost.
-  const span = selection.span;
-  const [from, to] = (env.focused(id) && span) || [-1, -1];
+  const [from, to] = (env.focused(id) && selection.span) || [-1, -1];
   const mark = env.theme().fg("accent", "▌");
   return lines.map((line, index) => (index >= from && index < to ? mark : " ") + line);
 }

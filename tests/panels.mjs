@@ -33,6 +33,13 @@ export default async function panels() {
     for (const line of result.lines) assert.ok(tui.visibleWidth(line) <= total, `frame overflow ${width}/${split}: ${JSON.stringify(plain(line))}`);
     return result.lines.map(plain);
   }
+  // Before anything is picked, the lists select their first item and the details show it.
+  assert.match(frame(make('tooldetail'), 60, false, 12).join('\n'), /tool0/);
+  assert.match(frame(make('skilltext'), 60, false, 12).join('\n'), /skill-0-/);
+  make('toollist').list.activate();
+  assert.equal(h.inventory.picks(h.state).tool, tools[0].name, 'Enter before a move picks the first tool');
+  make('skilllist').list.activate();
+  assert.equal(h.inventory.picks(h.state).skill, skills[0].name, 'Enter before a move picks the first skill');
   const expected = {
     toollist: () => `≈${compactNumber(h.inventory.tools(h.state)[0].tokens)}`,
     promptparts: () => `≈${compactNumber(h.inventory.prompt(h.state).parts[0].tokens)}`,

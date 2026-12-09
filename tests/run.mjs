@@ -17,6 +17,7 @@ await (await import('./quota-bin.mjs')).default();
 await (await import('./image-links.mjs')).default();
 await (await import('./git-limits.mjs')).default();
 await (await import('./sessions-limit.mjs')).default();
+await (await import('./list-defaults.mjs')).default();
 await (await import('./logo-assets.mjs')).default();
 console.log('panel layout assertions passed');
 

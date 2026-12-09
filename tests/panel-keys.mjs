@@ -45,9 +45,6 @@ export default async function panelKeys() {
   assert.match(player, /CLICK A STATION TO TUNE IN/);
   assert.doesNotMatch(player, /ENTER OR CLICK/);
   assert.doesNotMatch(make('modellist', disabled).title(), /scoped/i);
-  assert.match(frame(make('tooldetail', custom)), /ctrl\+x or a click/);
-  assert.match(frame(make('tooldetail', disabled)), /a click/);
-  assert.doesNotMatch(frame(make('tooldetail', disabled)), /enter/i);
   const tree = make('tree', custom);
   assert.equal(tree.list.key('?'), false);
   assert.equal(tree.list.key('h'), true);

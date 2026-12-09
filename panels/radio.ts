@@ -69,13 +69,6 @@ class RadioSelection extends Selection {
     super(keys, onActivate);
   }
 
-  /** Before an item was selected, select the first, so that Enter works on it before an arrow key or j/k. */
-  protected override unselected(): number {
-    if (!this.keys().length) return -1;
-    this.select(0);
-    return 0;
-  }
-
   key(data: string): boolean {
     return this.onKey(data);
   }
