@@ -95,6 +95,9 @@ export default async function () {
   const labelsOf = (tabs) => tabs.map((tab) => [tab.label, tab.pages.map((page) => page.label)]);
   const defaults = JSON.stringify(createTabs(DEFAULT_CONFIG));
   assert.deepEqual(labelsOf(createTabs(parseConfig({}))), builtInLabels);
+  const { loadPanels } = await load('panels/index.ts');
+  await loadPanels(parseConfig({ terminals: { fromconfig: { command: 'x' } } }));
+  assert.ok(PANELS.has('term:fromconfig'), 'loading the panels registers the config\'s terminals');
   registerTerminalPanels(config.terminals);
   registerTerminalPanels(config.terminals); // an earlier instance's registration stays
   assert.ok(PANELS.has('term:lazygit') && PANELS.has('term:bash'));
@@ -141,12 +144,14 @@ export default async function () {
   assert.equal(encodeKey('a', all), '\x1b[97u');
   assert.equal(encodeKey('\r', all), '\x1b[13u');
   assert.equal(encodeKey('\x1b[A', { ...all, applicationCursorKeys: true }), '\x1b[A');
+  assert.equal(encodeKey('a', { ...legacy, kittyFlags: 8 }), '\x1b[97u', 'flag 8 alone');
+  assert.equal(encodeKey('\x1b[27u', { ...legacy, kittyFlags: 8 }), '\x1b[27u');
 
   // --- colours: every ANSI colour, as foreground and background
   const screen = new xterm.Terminal({ cols: 40, rows: 4, allowProposedApi: true });
   await write(screen, '\x1b[31mR\x1b[44mB\x1b[0m\x1b[38;2;250;10;10mT\x1b[38;5;46mG\x1b[0m d\x1b[40mk\x1b[0m\x1b[1;7mI\x1b[0m日x\r\n');
   await write(screen, [0, 1, 2, 3, 4, 5, 6, 7].map((c) => '\x1b[' + (30 + c) + 'm' + c + '\x1b[0m \x1b[' + (90 + c) + 'm' + c + '\x1b[0m ').join('') + '\r\n');
-  await write(screen, [0, 1, 2, 3, 4].map((c) => '\x1b[' + (40 + c) + 'm' + c + '\x1b[0m ').join(''));
+  await write(screen, [0, 1, 2, 3, 4, 5, 6, 7].map((c) => '\x1b[' + (40 + c) + 'm' + c + '\x1b[0m \x1b[' + (100 + c) + 'm' + c + '\x1b[0m ').join(''));
   const line = screen.buffer.active.getLine(0);
   const pie = renderRow(line, 12, 'pie-boy', theme);
   assert.equal(plain(pie), 'RBTG dkI日x ');
@@ -158,9 +163,12 @@ export default async function () {
   const fgTokens = ['dim', 'error', 'success', 'warning', 'accent', 'accent', 'accent', 'text'];
   const fgRow = renderRow(screen.buffer.active.getLine(1), 32, 'pie-boy', theme);
   fgTokens.forEach((token, c) => assert.equal(fgRow.split(theme.getFgAnsi(token) + c).length - 1, 2, `colour ${c} and its bright one are ${token}`));
-  const bgRow = renderRow(screen.buffer.active.getLine(2), 10, 'pie-boy', theme);
+  const bgRow = renderRow(screen.buffer.active.getLine(2), 32, 'pie-boy', theme);
   assert.ok(bgRow.startsWith('0'), 'a black background is not painted');
-  assert.ok(bgRow.includes(theme.getBgAnsi('toolErrorBg') + '1') && bgRow.includes(theme.getBgAnsi('toolSuccessBg') + '2') && bgRow.includes(theme.getBgAnsi('selectedBg') + '3'));
+  const bgTokens = [undefined, 'toolErrorBg', 'toolSuccessBg', 'selectedBg', 'selectedBg', 'selectedBg', 'selectedBg', 'selectedBg'];
+  bgTokens.forEach((token, c) => { if (token) assert.equal(bgRow.split(theme.getBgAnsi(token) + c).length - 1, 2, `background ${c} and its bright one are ${token}`); });
+  const plainText = renderRow(screen.buffer.active.getLine(3), 8, 'pie-boy', theme);
+  assert.ok(!/\x1b\[/.test(plainText), 'text without colours gets no SGR');
   const native = renderRow(line, 12, 'native', theme);
   assert.equal(plain(native), plain(pie));
   assert.ok(native.includes('\x1b[31mR') && native.includes('\x1b[44m') && native.includes('\x1b[38;2;250;10;10m') && native.includes('\x1b[38;5;46m') && native.includes('\x1b[40m'));
@@ -265,8 +273,9 @@ export default async function () {
     await until(() => pty.resumed === 1, 'the program goes on once the emulator caught up');
     pty.exit({ exitCode: 3 });
     assert.deepEqual(session.status, { kind: 'exited', code: 3 });
-    session.input('q');
+    session.input('q'); session.input('\x1b[97;5u'); await tick(); await tick();
     assert.equal(loader.spawned.length, 1, 'only Enter restarts');
+    assert.equal(session.status.kind, 'exited');
     session.input('\r'); await tick();
     assert.equal(loader.spawned.length, 2);
     assert.equal(session.status.kind, 'running');
@@ -295,6 +304,15 @@ export default async function () {
     assert.equal(loader.spawned[0].pty.killed, 0, 'an exited program is not killed');
     session.input('\r'); session.resize(30, 5); await tick();
     assert.equal(loader.spawned.length, 3, 'nothing starts after dispose');
+    {
+      const again = fakeLoader();
+      const exited = new TerminalSession({ command: 'p', args: [], theme: 'native' }, again.load, () => '.', () => {});
+      exited.resize(10, 3); await tick();
+      again.spawned[0].pty.exit({ exitCode: 0 });
+      exited.dispose();
+      exited.input('\r'); await tick(); await tick();
+      assert.equal(again.spawned.length, 1, 'Enter after dispose starts nothing');
+    }
   }
   {
     // Disposed while node-pty loads: the program never starts.
@@ -331,10 +349,26 @@ export default async function () {
     await new Promise((resolve) => setTimeout(resolve, 60));
     assert.equal(renders, 0, 'no draw for a panel off screen');
     shown = true;
-    loader.spawned[0].pty.data('shown'); loader.spawned[0].pty.data('again');
+    loader.spawned[0].pty.data('shown');
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    loader.spawned[0].pty.data('again');
     await until(() => renders > 0, 'a draw for a panel on screen');
     await new Promise((resolve) => setTimeout(resolve, 60));
     assert.equal(renders, 1, 'at most one draw per frame');
+    // Another instance (after /reload or a session switch) has sessions of its own; its panel draws its own.
+    {
+      const next = fakeLoader();
+      const nextState = { version: 0 };
+      const nextHandlers = { on() {} };
+      setupTerminals(nextHandlers, { ...env, state: nextState }, { a: { command: 'a2', args: [], theme: 'pie-boy' } }, next.load);
+      assert.notEqual(terminalSession(nextState, 'a'), terminalSession(state, 'a'));
+      registerTerminalPanels({ a: {} });
+      const panel = PANELS.get('term:a')({ state: nextState, theme: () => theme, focused: () => false, tui: () => undefined, now: () => 0, every: () => 0, redrawAt() {}, cwd: () => '.' });
+      renderLayoutFrame(panel.component, 30, 6, () => {}); renderLayoutFrame(panel.component, 30, 6, () => {}); await tick();
+      assert.deepEqual(next.spawned.map((s) => s.file), ['a2'], 'the panel of the new instance starts the new instance\'s program');
+      terminalSession(nextState, 'a').dispose();
+      process.removeListener('exit', process.listeners('exit').at(-1));
+    }
     for (const fn of handlers.get('session_shutdown')) fn({ reason: 'new' });
     assert.deepEqual(loader.spawned.map((s) => s.pty.killed), [1, 1]);
     assert.equal(process.listenerCount('exit'), exitListeners, 'the exit hook goes with the instance');
@@ -354,6 +388,8 @@ export default async function () {
 }
 
 async function shellIntegration({ load, tui, theme, themes, plain, setupTerminals, registerTerminalPanels, fakeLoader, until, tick, renderLayoutFrame }) {
+  const { terminalSession } = await load('features/terminals.ts');
+  const terminalSessionOf = (shell, name) => terminalSession(shell.state, name);
   const { createShell } = await load('shell/controller.ts');
   const { setupInput } = await load('shell/input.ts');
   const terminal = { columns: 120, rows: 24, write() {}, hideCursor() {}, showCursor() {}, stop() {} };
@@ -389,6 +425,11 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   setupTerminals(pi, shell.features, terminals, loader.load);
   setupInput(pi, shell);
   emit('session_start');
+  // As Pi does, the editor runs extension shortcuts for the keys it gets.
+  editor.onExtensionShortcut = (data) => {
+    for (const [key, run] of shortcuts) if (tui.matchesKey(data, key)) { run(); return true; }
+    return false;
+  };
   const frame = () => { screen.renderNow(); return screen.getScreenLines().map(plain); };
   const send = (data) => screen.handleTerminalInput(data);
   const has = (lines, text) => lines.some((l) => l.includes(text));
@@ -396,14 +437,23 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   frame();
   assert.equal(loader.spawned.length, 0, 'a program starts only when its panel is shown');
   shell.selectTab(1);
-  frame(); await tick(); frame(); await tick();
-  assert.equal(loader.spawned.length, 1, 'shown, the panel starts its program (the first frame has no height yet)');
+  frame();
+  assert.ok(has(screen.getScreenLines().map(plain), 'GIT  STARTING') || loader.spawned.length === 0);
+  // The first frame of the page has no height yet; the panel asks for the next frame itself.
+  await until(() => loader.spawned.length === 1, 'shown, the panel starts its program without another key or frame');
   const git = loader.spawned[0];
   assert.equal(git.file, 'g');
   assert.equal(git.options.cwd, 'C:/project');
   assert.ok(git.options.cols > 2 && git.options.rows > 2);
-  git.pty.data('hello from git');
+  git.pty.data('\x1b]0;git title\x07hello from git');
   await until(() => has(frame(), 'hello from git'), 'the program draws in the panel');
+  assert.ok(has(frame(), 'GIT  git title'), 'the title rule shows the title the program set');
+  // Holding its screen (synchronized output), the program's half-drawn screen is not shown.
+  git.pty.data('\x1b[?2026hhalf drawn');
+  await until(() => shell.handleFor('term:git') && terminalSessionOf(shell, 'git').holding(), 'holding');
+  assert.ok(!has(frame(), 'half drawn'), 'the panel keeps its last screen while the program holds it');
+  git.pty.data('\x1b[?2026l');
+  await until(() => has(frame(), 'half drawn'), 'drawn once the program lets go');
   // No transcript on the page: the terminal has the keys at once, Esc and ctrl+c included.
   assert.equal(shell.focusedId(), 'term:git');
   assert.equal(shell.panelMode(), true);
@@ -411,6 +461,11 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   assert.ok(border && !border.includes('panel'), 'the editor border shows only the key back to the editor');
   send('j'); send('\x1b'); send('\x03'); send('\t');
   assert.deepEqual(git.pty.writes.slice(-4), ['j', '\x1b', '\x03', '\t']);
+  const count = git.pty.writes.length;
+  send('\x1b[97;1:3u');
+  assert.equal(git.pty.writes.length, count, 'a key release is not written');
+  send('\x1b[200~raw paste\x1b[201~');
+  assert.equal(git.pty.writes.at(-1), 'raw paste', 'a paste from the keyboard goes to the terminal');
   editor.handleInput('\x1b[200~pasted\x1b[201~');
   assert.equal(git.pty.writes.at(-1), 'pasted', 'a paste handed to the editor goes to the terminal');
   // The cursor is drawn while the panel has the keys.
@@ -423,10 +478,14 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   git.pty.exit({ exitCode: 2 });
   await until(() => has(frame(), 'EXITED (code 2)'), 'the exit row');
   assert.ok(has(frame(), 'GIT  EXITED'));
+  assert.ok(has(frame(), 'hello from git'), 'the last screen stays');
   send('\r'); await tick();
   assert.equal(loader.spawned.length, 2, 'Enter starts it again');
+  loader.spawned[1].pty.exit({ exitCode: 0, signal: 9 });
+  await until(() => has(frame(), 'EXITED (signal 9)'), 'a program ended by a signal');
+  send('\r'); await tick();
   loader.fail = 'command not found: ';
-  loader.spawned[1].pty.exit({ exitCode: 0 });
+  loader.spawned[2].pty.exit({ exitCode: 0 });
   send('\r'); await tick();
   await until(() => has(frame(), 'FAILED: command not found: g'), 'the failure row');
   loader.fail = undefined;
@@ -440,8 +499,15 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   assert.deepEqual(sh.pty.writes, [], 'the editor has the keys');
   shortcuts.get('alt+o')();
   assert.equal(shell.focusedId(), 'term:sh', 'Alt+O selects the terminal, not the transcript');
-  send('b'); send('\x1bl');
+  send('b');
+  send('\x1bo');
+  assert.equal(shell.panelMode(), false, 'Alt+O, typed in the terminal, gives the keys back to the editor');
+  assert.ok(!sh.pty.writes.includes('\x1bo'));
+  send('\x1bo');
+  assert.equal(shell.focusedId(), 'term:sh');
+  send('\x1bl');
   assert.deepEqual(sh.pty.writes, ['b'], 'the page key is pie-boy\'s');
+  assert.equal(shell.visiblePanels().join(), 'transcript', 'Alt+L went to the next page (CHAT)');
   emit('session_shutdown', { reason: 'new' });
   assert.equal(sh.pty.killed, 1, 'shutdown kills the running program');
 }
