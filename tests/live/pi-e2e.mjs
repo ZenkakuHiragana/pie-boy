@@ -15,7 +15,7 @@ const windows = process.platform === 'win32';
 const require = createRequire(join(root, 'package.json'));
 const pty = require('node-pty');
 const { Terminal } = require('@xterm/headless');
-const cli = process.env.PI_CLI ?? require.resolve('@earendil-works/pi-coding-agent').replace(/index\.js$/, 'cli.js');
+const cli = process.env.PI_CLI ?? join(root, 'node_modules/@earendil-works/pi-coding-agent/dist/cli.js');
 const bash = windows ? 'C:/Program Files/Git/usr/bin/bash.exe' : 'bash';
 const less = windows ? 'C:/Program Files/Git/usr/bin/less.exe' : 'less';
 assert.ok(process.env.PI_SCRATCHPAD, 'PI_SCRATCHPAD is required');
