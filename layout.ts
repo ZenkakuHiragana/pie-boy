@@ -35,15 +35,19 @@
  * Panels: transcript, thinking, tools, toollog, vitals, context, usage, history, git,
  * gitfiles, gitdiff, gitlog, promptparts, prompttext, toollist, tooldetail,
  * skilllist, skilltext, modellist, modeldetail, extensions, tree, location, sessions,
- * stations, radiosearch, radiooutput, nowplaying, nosignal
+ * stations, radiosearch, radiooutput, nowplaying, nosignal, and term:<name> for each
+ * of the config's terminals
+ *
+ * The config's `pages` are written in the same way and applied last (applyPages).
  *
  * Tabs that show "transcript" at the current width blink when the agent finishes
  * while none of them is shown. When the transcript is narrower than the
  * terminal, Pi does not draw an image whose top row has scrolled out of view,
  * and Mermaid diagrams wider than the transcript fall back to source code.
  */
-import { DEFAULT_CONFIG, type PieBoyConfig } from "./config.ts";
-import type { TabDef } from "./screen/layout.ts";
+import { DEFAULT_CONFIG, type PageConfig, type PieBoyConfig } from "./config.ts";
+import { PANELS } from "./panels/registry.ts";
+import type { Arrangement, LayoutNode, PageDef, TabDef } from "./screen/layout.ts";
 
 const tabs: TabDef[] = [
   {
@@ -186,7 +190,41 @@ const tabs: TabDef[] = [
   },
 ];
 
-/** Select optional pages and CHAT panels before the shell is constructed. */
+/** Panel ids a layout names. */
+function panelIds(node: LayoutNode): string[] {
+  if (typeof node === "string") return [node];
+  if ("panel" in node) return [node.panel];
+  return ("row" in node ? node.row : node.column).flatMap(panelIds);
+}
+
+function arrangementIds(layout: Arrangement): string[] {
+  return typeof layout === "object" && "minWidth" in layout ? [...panelIds(layout.wide), ...panelIds(layout.narrow)] : panelIds(layout);
+}
+
+/**
+ * The config's pages, each in its tab: in place of the inner tab of the same label,
+ * else after the last one. A tab that is not there (RADIO turned off, for one) or a
+ * panel that is not registered is an error, thrown while pie-boy loads. A layout's
+ * shape (which part takes the rest, a panel twice) is checked when it is built,
+ * as for layout.ts's own (screen/layout.ts).
+ */
+function applyPages(tabs: TabDef[], pages: readonly PageConfig[]): TabDef[] {
+  return pages.reduce((current, page, index) => {
+    const at = current.findIndex((tab) => tab.label === page.tab);
+    if (at < 0) throw new Error(`pages[${index}].tab: no tab "${page.tab}" (tabs: ${current.map((tab) => tab.label).join(", ")})`);
+    for (const id of arrangementIds(page.layout)) {
+      if (id !== "transcript" && !PANELS.has(id)) throw new Error(`pages[${index}].layout: unknown panel "${id}"`);
+    }
+    const tab = current[at]!;
+    const own: PageDef[] = "pages" in tab ? tab.pages : [{ label: tab.label, layout: tab.layout, primary: tab.primary }];
+    const added: PageDef = { label: page.label, layout: page.layout };
+    const replaced = own.some((existing) => existing.label === page.label);
+    const pagesOfTab = replaced ? own.map((existing) => (existing.label === page.label ? added : existing)) : [...own, added];
+    return current.map((other, i) => (i === at ? { label: tab.label, pages: pagesOfTab } : other));
+  }, tabs);
+}
+
+/** Select optional pages and CHAT panels before the shell is constructed, then apply the config's pages. */
 export function createTabs(config: PieBoyConfig = DEFAULT_CONFIG): TabDef[] {
   const { thinking, toolLog } = config.chat;
   const left = thinking ? { column: [{ panel: "thinking", size: "20%" as const }, "transcript"] } : "transcript";
@@ -196,7 +234,7 @@ export function createTabs(config: PieBoyConfig = DEFAULT_CONFIG): TabDef[] {
     top.length === 2 ? { row: ["thinking", { panel: "tools", size: "34%" as const }], size: "20%" as const } : { panel: top[0]!, size: "20%" as const },
     "transcript",
   ] } : "transcript";
-  return tabs.filter((tab) => config.radio.enabled || tab.label !== "RADIO").map((tab) => {
+  return applyPages(tabs.filter((tab) => config.radio.enabled || tab.label !== "RADIO").map((tab) => {
     if (!("pages" in tab)) return tab;
     if (tab.label === "TERM") return { ...tab, pages: tab.pages.map((page) => page.label === "CHAT" ? {
       ...page, layout: { minWidth: 160, wide, narrow },
@@ -211,7 +249,8 @@ export function createTabs(config: PieBoyConfig = DEFAULT_CONFIG): TabDef[] {
       primary: "questdetail",
     }, ...tab.pages] };
     return tab;
-  });
+  }), config.pages);
 }
 
 export default tabs;
+

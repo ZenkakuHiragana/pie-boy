@@ -2,7 +2,7 @@
 import { decodeKittyPrintable, getKeybindings, isKeyRelease, type KeyId, matchesKey } from "@earendil-works/pi-tui";
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { bindingHint, createKeybindings, type PieBoyAction, type PieBoyKeys } from "../keybindings.ts";
-import { type ListControl, VIEWPORT_KEYS } from "../panels/registry.ts";
+import { type ListControl, type TerminalControl, VIEWPORT_KEYS } from "../panels/registry.ts";
 import type { ThemeRef } from "../screen/lines.ts";
 import type { Shell } from "./controller.ts";
 
@@ -57,6 +57,13 @@ export function typingList(shell: Shell): ListControl | undefined {
   const id = shell.focusedId();
   const list = id ? shell.handleFor(id).list : undefined;
   return list?.typing?.() ? list : undefined;
+}
+
+/** The selected panel's terminal while it has the keys (see TerminalControl). */
+export function capturingTerminal(shell: Shell): TerminalControl | undefined {
+  if (!shell.panelMode() || !shell.tabsShown()) return undefined;
+  const id = shell.focusedId();
+  return id ? shell.handleFor(id).terminal : undefined;
 }
 
 /**
@@ -146,6 +153,15 @@ export function setupInput(pi: ExtensionAPI, shell: Shell): void {
     // Pi asks the terminal to report key releases (Kitty keyboard protocol), and raw
     // listeners get them too; acting on them would run every key twice.
     if (isKeyRelease(data)) return undefined;
+    // A terminal panel takes every key but pie-boy's keys that switch tabs and the
+    // focus-toggle key, which run as Pi's shortcuts do (registered below).
+    const terminal = capturingTerminal(shell);
+    if (terminal) {
+      if (globalActions.some((action) => keys.matches(data, action))) return undefined;
+      terminal.input(data);
+      shell.requestRender();
+      return { consume: true };
+    }
     const typing = typingList(shell);
     if (typing) {
       if (matchesKey(data, "ctrl+c")) return undefined;
@@ -214,3 +230,4 @@ export function setupInput(pi: ExtensionAPI, shell: Shell): void {
     shell.requestRender();
   });
 }
+

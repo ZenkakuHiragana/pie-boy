@@ -1,0 +1,120 @@
+/**
+ * Terminal panels: term:<name> for each entry of the config's `terminals`, showing
+ * the program that entry runs (features/terminals.ts) at the panel's size.
+ *
+ * The title rule says the terminal's name, then the window title the program set,
+ * or what became of it (STARTING, EXITED, FAILED). The panel draws the screen of
+ * its emulator, row for row, with the cursor while it has the keys. A program that
+ * exited leaves its last screen with a line under it saying so; Enter starts it
+ * again, as it tries again a program that could not start.
+ *
+ * In panel mode the selected terminal panel takes every key but pie-boy's keys that
+ * switch tabs and the focus-toggle key (shell/input.ts), Esc and ctrl+c among them.
+ */
+import type { Component } from "@earendil-works/pi-tui";
+import { truncateToWidth } from "@earendil-works/pi-tui";
+import type { TerminalConfig } from "../config.ts";
+import { terminalPanelId, terminalSession } from "../features/terminals.ts";
+import { framed, type SizedView } from "../screen/frame.ts";
+import { sanitize } from "../state/core.ts";
+import type { TerminalSession } from "../state/terminal.ts";
+import { renderRow } from "../state/terminal-render.ts";
+import { PANELS, type PanelEnv, registerPanel } from "./registry.ts";
+
+class TerminalView implements Component {
+  sized?: SizedView;
+  /** The lines last drawn, kept while the program updates its screen in one piece (synchronized output). */
+  private last?: { width: number; height: number; lines: string[] };
+  /** A frame was asked for after one drawn before the layout gave the panel its height. */
+  private askedForHeight = false;
+
+  constructor(
+    private readonly env: PanelEnv,
+    private readonly id: string,
+    private readonly session: TerminalSession | undefined,
+  ) {}
+
+  invalidate(): void {
+    this.last = undefined;
+  }
+
+  render(width: number): string[] {
+    const height = this.sized && this.sized.viewportHeight > 0 ? this.sized.viewportHeight : 0;
+    if (this.sized) this.sized.drawnFor = height;
+    const session = this.session;
+    if (height === 0) {
+      // The first frame of a page draws the panel before the layout has given it a
+      // height, and nothing may draw again until a key is pressed; the program
+      // starts once it has a size, so ask for the next frame (once).
+      if (!this.askedForHeight) {
+        this.askedForHeight = true;
+        setImmediate(() => this.env.tui()?.requestRender());
+      }
+      return [];
+    }
+    this.askedForHeight = false;
+    if (!session || width < 2) return [];
+    session.resize(width, height);
+    const term = session.term;
+    const last = this.last;
+    if (term.modes.synchronizedOutputMode && last && last.width === width && last.height === height) return last.lines;
+    const t = this.env.theme();
+    const buffer = term.buffer.active;
+    const focused = this.env.focused(this.id);
+    const cursorShown = focused && session.status.kind === "running" && term.modes.showCursor && buffer.viewportY === buffer.baseY;
+    const scratch = buffer.getNullCell();
+    const lines: string[] = [];
+    for (let y = 0; y < height; y++) {
+      const row = buffer.getLine(buffer.viewportY + y);
+      lines.push(renderRow(row, width, session.config.theme, t, cursorShown && y === buffer.cursorY ? buffer.cursorX : undefined, scratch));
+    }
+    const status = session.status;
+    if (status.kind === "exited" || status.kind === "failed") {
+      const line = status.kind === "exited"
+        ? t.fg("warning", t.bold(` EXITED (code ${status.code})`)) + t.fg("dim", " · ENTER TO RESTART")
+        : t.fg("error", t.bold(" FAILED: ")) + t.fg("error", sanitize(status.message)) + t.fg("dim", " · ENTER TO RETRY");
+      lines[height - 1] = truncateToWidth(line, width);
+    }
+    this.last = { width, height, lines };
+    return lines;
+  }
+}
+
+/** What the title rule says after the terminal's name. */
+function titleState(session: TerminalSession | undefined): string {
+  if (!session) return "";
+  switch (session.status.kind) {
+    case "idle":
+    case "starting":
+      return "STARTING";
+    case "exited":
+      return "EXITED";
+    case "failed":
+      return "FAILED";
+    case "running":
+      return sanitize(session.title);
+  }
+}
+
+/**
+ * Register term:<name> for each terminal. A panel registered already (by an earlier
+ * instance in this process) stays: it finds its session by name when it is made.
+ */
+export function registerTerminalPanels(terminals: Readonly<Record<string, TerminalConfig>>): void {
+  for (const name of Object.keys(terminals)) {
+    const id = terminalPanelId(name);
+    if (PANELS.has(id)) continue;
+    registerPanel(id, (env) => {
+      const session = terminalSession(env.state, name);
+      const view = new TerminalView(env, id, session);
+      const panel = framed(env.theme, () => {
+        const state = titleState(session);
+        return state ? `${name.toUpperCase()}  ${state}` : name.toUpperCase();
+      }, view, "sized", () => env.focused(id));
+      view.sized = panel.scroll as SizedView;
+      return { ...panel, terminal: { input: (data) => session?.input(data) } };
+    });
+  }
+}
+
+

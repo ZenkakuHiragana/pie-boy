@@ -17,7 +17,7 @@ export default async function () {
     fresh.chat.thinking = false;
     assert.equal(parseConfig({}).chat.thinking, true);
     assert.deepEqual(parseConfig({ stat: { art: 'pixel-art' }, radio: { enabled: false }, chat: { toolLog: false }, quest: { enabled: true } }), {
-      stat: { art: 'pixel-art', kitty: true }, radio: { enabled: false }, chat: { thinking: true, toolLog: false }, quest: { enabled: true }, keybindings: {},
+      stat: { art: 'pixel-art', kitty: true }, radio: { enabled: false }, chat: { thinking: true, toolLog: false }, quest: { enabled: true }, keybindings: {}, terminals: {}, pages: [],
     });
     assert.deepEqual(parseConfig({stat:{kitty:false}}).stat,{art:'auto',kitty:false});
     for(const art of ['auto','pixel-art','off'])for(const kitty of [true,false])assert.deepEqual(parseConfig({stat:{art,kitty}}).stat,{art,kitty});
@@ -85,3 +85,4 @@ export default async function () {
     rmSync(dir, { recursive: true, force: true });
   }
 }
+

@@ -17,7 +17,8 @@ import { getKeybindings, renderFakeCursor, truncateToWidth, visibleWidth, type T
 import { type AppKeybinding, CustomEditor, keyHint } from "@earendil-works/pi-coding-agent";
 import { elapsedText, SPINNER } from "../panels/common.ts";
 import type { Shell } from "./controller.ts";
-import { panelHints, scrollTarget, typingList } from "./input.ts";
+import { bindingHint } from "../keybindings.ts";
+import { capturingTerminal, panelHints, scrollTarget, typingList } from "./input.ts";
 
 type EditorArgs = ConstructorParameters<typeof CustomEditor>;
 
@@ -60,7 +61,9 @@ function borderLabel(shell: Shell, width: number): string {
     label += name;
   }
   const left = width - visibleWidth(label);
-  return left > 8 ? label + truncateToWidth(`  ${panelHints(shell.theme, shell.keys)}`, left) : label;
+  // A terminal panel takes the panel-mode keys; only the key back to the editor is pie-boy's.
+  const hints = capturingTerminal(shell) ? bindingHint(shell.keys, "pieBoy.focus.toggle", "editor") : panelHints(shell.theme, shell.keys);
+  return left > 8 ? label + truncateToWidth(`  ${hints}`, left) : label;
 }
 
 /**
@@ -119,8 +122,10 @@ export function pieBoyEditor(shell: Shell, onRender: () => void, ...args: Editor
     override handleInput(data: string): void {
       if (!(shell.tabsShown() && shell.panelMode())) return super.handleInput(data);
       if (data.startsWith("\x1b[200~")) {
+        const terminal = capturingTerminal(shell);
         const typing = typingList(shell);
-        if (typing) typing.key?.(data);
+        if (terminal) terminal.input(data);
+        else if (typing) typing.key?.(data);
         else shell.ignoreTyping();
         shell.requestRender();
         return;
@@ -205,3 +210,4 @@ export function pieBoyEditor(shell: Shell, onRender: () => void, ...args: Editor
   }
   return new PieBoyEditor(...args);
 }
+

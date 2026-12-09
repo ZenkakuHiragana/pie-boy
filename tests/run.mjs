@@ -26,4 +26,6 @@ await (await import('./panel-keys.mjs')).default();
 await (await import('./config-startup.mjs')).default();
 await (await import('./input.mjs')).default();
 await (await import('./tab-area.mjs')).default();
-console.log('configuration, optional imports, input and QUEST assertions passed');
+await (await import('./terminal.mjs')).default();
+console.log('configuration, optional imports, input, QUEST and terminal assertions passed');
+

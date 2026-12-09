@@ -2,6 +2,29 @@ import { lstatSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { parseKeybindings, type KeybindingsConfig } from "./keybindings.ts";
+import type { Arrangement, LayoutNode, Share } from "./screen/layout.ts";
+
+/**
+ * A program to run in a terminal panel (panels/terminal.ts). Its panel's id is
+ * "term:" and the name it has in `terminals`; `pages` places it.
+ */
+export interface TerminalConfig {
+  /** The program, found on PATH as the platform finds it. */
+  command: string;
+  args: string[];
+  /** "pie-boy" draws its colours in the theme's (state/terminal-render.ts); "native" as the program asks. */
+  theme: "pie-boy" | "native";
+}
+
+/**
+ * An inner tab of a tab layout.ts has: it replaces the tab's inner tab of the same
+ * label, or comes after its last one. The layout is written as in layout.ts.
+ */
+export interface PageConfig {
+  tab: string;
+  label: string;
+  layout: Arrangement;
+}
 
 export interface PieBoyConfig {
   stat: { art: "auto" | "pixel-art" | "off"; kitty: boolean };
@@ -9,6 +32,8 @@ export interface PieBoyConfig {
   chat: { thinking: boolean; toolLog: boolean };
   quest: { enabled: boolean };
   keybindings: KeybindingsConfig;
+  terminals: Record<string, TerminalConfig>;
+  pages: PageConfig[];
 }
 
 export const DEFAULT_CONFIG: PieBoyConfig = {
@@ -17,6 +42,8 @@ export const DEFAULT_CONFIG: PieBoyConfig = {
   chat: { thinking: true, toolLog: true },
   quest: { enabled: false },
   keybindings: {},
+  terminals: {},
+  pages: [],
 };
 
 export function configFile(agentDir = getAgentDir()): string {
@@ -41,11 +68,81 @@ function bool(value: unknown, path: string): boolean {
   return value;
 }
 
+function text(value: unknown, path: string): string {
+  if (typeof value !== "string" || value === "") throw new Error(`${path} must be a non-empty string`);
+  return value;
+}
+
+/** A terminal's name, as it appears in its panel id (term:name). */
+const TERMINAL_NAME = /^[a-z0-9][a-z0-9_-]*$/i;
+
+function parseTerminals(value: unknown): Record<string, TerminalConfig> {
+  const names = object(value, "terminals", Object.keys(value ?? {}));
+  const result: Record<string, TerminalConfig> = {};
+  for (const name of Object.keys(names)) {
+    const path = `terminals.${name}`;
+    if (!TERMINAL_NAME.test(name)) throw new Error(`${path}: a terminal name has letters, digits, - and _, and starts with a letter or digit`);
+    const entry = object(names[name], path, ["command", "args", "theme"]);
+    const command = text(entry.command, `${path}.command`);
+    let args: string[] = [];
+    if (Object.hasOwn(entry, "args")) {
+      if (!Array.isArray(entry.args) || !entry.args.every((arg) => typeof arg === "string")) throw new Error(`${path}.args must be an array of strings`);
+      args = [...entry.args];
+    }
+    let theme: TerminalConfig["theme"] = "pie-boy";
+    if (Object.hasOwn(entry, "theme")) {
+      if (entry.theme !== "pie-boy" && entry.theme !== "native") throw new Error(`${path}.theme must be pie-boy or native`);
+      theme = entry.theme;
+    }
+    result[name] = { command, args, theme };
+  }
+  return result;
+}
+
+/** A layout node's JSON shape; what the layout means (one part takes the rest, a panel once) is checked where it is built (screen/layout.ts). */
+function layoutNode(value: unknown, path: string): LayoutNode {
+  if (typeof value === "string") return text(value, path);
+  const keys = typeof value === "object" && value !== null ? Object.keys(value) : [];
+  const kind = (["panel", "row", "column"] as const).find((key) => keys.includes(key));
+  if (!kind) throw new Error(`${path} must be a panel id or an object with panel, row or column`);
+  const node = object(value, path, [kind, "size"]);
+  let size: Share | undefined;
+  if (Object.hasOwn(node, "size")) {
+    if (typeof node.size !== "string" || !/^\d+(?:\.\d+)?%$/.test(node.size)) throw new Error(`${path}.size must be a share such as "30%"`);
+    size = node.size as Share;
+  }
+  const withSize = <T extends object>(base: T) => (size === undefined ? base : { ...base, size });
+  if (kind === "panel") return withSize({ panel: text(node.panel, `${path}.panel`) });
+  const parts = node[kind];
+  if (!Array.isArray(parts) || parts.length === 0) throw new Error(`${path}.${kind} must be a non-empty array`);
+  const children = parts.map((part, index) => layoutNode(part, `${path}.${kind}[${index}]`));
+  return kind === "row" ? withSize({ row: children }) : withSize({ column: children });
+}
+
+function arrangement(value: unknown, path: string): Arrangement {
+  if (typeof value === "object" && value !== null && Object.hasOwn(value, "minWidth")) {
+    const split = object(value, path, ["minWidth", "wide", "narrow"]);
+    if (typeof split.minWidth !== "number" || !Number.isInteger(split.minWidth) || split.minWidth < 1) throw new Error(`${path}.minWidth must be a positive integer`);
+    return { minWidth: split.minWidth, wide: layoutNode(split.wide, `${path}.wide`), narrow: layoutNode(split.narrow, `${path}.narrow`) };
+  }
+  return layoutNode(value, path);
+}
+
+function parsePages(value: unknown): PageConfig[] {
+  if (!Array.isArray(value)) throw new Error("pages must be an array");
+  return value.map((item, index) => {
+    const path = `pages[${index}]`;
+    const page = object(item, path, ["tab", "label", "layout"]);
+    return { tab: text(page.tab, `${path}.tab`), label: text(page.label, `${path}.label`), layout: arrangement(page.layout, `${path}.layout`) };
+  });
+}
+
 export function parseConfig(value: unknown): PieBoyConfig {
-  const root = object(value, "config", ["stat", "radio", "chat", "quest", "keybindings"]);
+  const root = object(value, "config", ["stat", "radio", "chat", "quest", "keybindings", "terminals", "pages"]);
   const result: PieBoyConfig = {
     stat: { ...DEFAULT_CONFIG.stat }, radio: { ...DEFAULT_CONFIG.radio },
     chat: { ...DEFAULT_CONFIG.chat }, quest: { ...DEFAULT_CONFIG.quest }, keybindings: {},
+    terminals: {}, pages: [],
   };
   if (Object.hasOwn(root, "stat")) {
     const stat = object(root.stat, "stat", ["art", "kitty"]);
@@ -69,6 +166,8 @@ export function parseConfig(value: unknown): PieBoyConfig {
     if (Object.hasOwn(quest, "enabled")) result.quest.enabled = bool(quest.enabled, "quest.enabled");
   }
   if (Object.hasOwn(root, "keybindings")) result.keybindings = parseKeybindings(root.keybindings);
+  if (Object.hasOwn(root, "terminals")) result.terminals = parseTerminals(root.terminals);
+  if (Object.hasOwn(root, "pages")) result.pages = parsePages(root.pages);
   return result;
 }
 
@@ -103,3 +202,4 @@ export function readConfig(agentDir?: string): PieBoyConfig {
   }
   return parseConfig(JSON.parse(text));
 }
+

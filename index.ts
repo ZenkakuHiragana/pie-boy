@@ -50,6 +50,10 @@ export default async function (pi: ExtensionAPI): Promise<void> {
       if (ctx.mode === "tui" && ctx.hasUI) stopRadio();
     });
   }
+  if (Object.keys(config.terminals).length) {
+    const { setupTerminals } = await import("./features/terminals.ts");
+    setupTerminals(pi, env, config.terminals);
+  }
   if (config.quest.enabled) {
     const [{ setupQuests }, { createMarkdownQuestStore }] = await Promise.all([
       import("./features/quests.ts"), import("./state/quests.ts"),
@@ -57,3 +61,4 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     setupQuests(pi, env, createMarkdownQuestStore());
   }
 }
+

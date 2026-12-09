@@ -14,10 +14,13 @@ import "./tree.ts";
 import type { PieBoyConfig } from "../config.ts";
 
 export async function loadPanels(config: PieBoyConfig): Promise<void> {
-  await Promise.all([
+  const [, , , , terminal] = await Promise.all([
     config.chat.thinking ? import("./thinking.ts") : undefined,
     config.chat.toolLog ? import("./tool-list.ts") : undefined,
     config.radio.enabled ? import("./radio.ts") : undefined,
     config.quest.enabled ? import("./quests.ts") : undefined,
+    Object.keys(config.terminals).length ? import("./terminal.ts") : undefined,
   ]);
+  terminal?.registerTerminalPanels(config.terminals);
 }
+

@@ -72,8 +72,19 @@ export interface ListControl {
   cancel?(): void;
 }
 
+/**
+ * A panel that runs a program in a terminal (panels/terminal.ts). While it is
+ * selected in panel mode it takes every key, Esc and ctrl+c among them, but
+ * pie-boy's keys that switch tabs and the focus-toggle key (shell/input.ts).
+ */
+export interface TerminalControl {
+  /** A key or a paste, as Pi's terminal reported it; never a key release. */
+  input(data: string): void;
+}
+
 export interface PanelHandle extends Framed {
   list?: ListControl;
+  terminal?: TerminalControl;
 }
 
 export type PanelFactory = (env: PanelEnv) => PanelHandle;
@@ -88,3 +99,4 @@ export function registerPanel(id: string, factory: PanelFactory): void {
   if (factories.has(id)) throw new Error(`panel "${id}" is registered twice`);
   factories.set(id, factory);
 }
+

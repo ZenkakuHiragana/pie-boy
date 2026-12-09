@@ -25,8 +25,8 @@ if (scenario === 'autoNoKitty' || scenario === 'default') {
   restoreArt = () => { exports.createStatusArt = original; };
 }
 const factory = (await load('index.ts')).default;
-if (scenario === 'invalid') {
-  await assert.rejects(factory(pi));
+if (scenario === 'invalid' || scenario === 'badPage') {
+  await assert.rejects(factory(pi), scenario === 'badPage' ? /unknown panel "term:none"/ : undefined);
   assert.equal(handlers.size, 0);
   assert.equal(shortcuts.length, 0);
 } else {
@@ -47,9 +47,12 @@ if (scenario === 'autoNoKitty' || scenario === 'default') {
 const files = Object.keys(jiti.cache).map(p => p.replaceAll('\\', '/'));
 const loaded = path => files.some(p => p.endsWith('/' + path));
 const expectLoaded = (paths, yes) => paths.forEach(path => assert.equal(loaded(path), yes, `${scenario}: ${path}, loaded=${loaded(path)}`));
-const optional = ['features/logo.ts', 'panels/status-art.ts', 'pixel-art.ts', 'features/radio.ts', 'panels/radio.ts', 'panels/thinking.ts', 'panels/tool-list.ts', 'features/quests.ts', 'panels/quests.ts', 'state/quests.ts'];
+const optional = ['features/terminals.ts', 'panels/terminal.ts', 'state/terminal.ts', 'features/logo.ts', 'panels/status-art.ts', 'pixel-art.ts', 'features/radio.ts', 'panels/radio.ts', 'panels/thinking.ts', 'panels/tool-list.ts', 'features/quests.ts', 'panels/quests.ts', 'state/quests.ts'];
 if (scenario === 'invalid') {
   expectLoaded(['layout.ts', 'features/tools.ts', 'panels/index.ts', ...optional], false);
+} else if (scenario === 'badPage') {
+  // createTabs throws before the shell registers anything.
+  expectLoaded(['panels/terminal.ts', 'features/terminals.ts'], false);
 } else {
   expectLoaded(['features/tools.ts', 'state/tools.ts', 'panels/tools.ts', 'panels/status.ts'], true);
   assert.equal(tools.length, 0);
@@ -74,6 +77,12 @@ if (scenario === 'invalid') {
     assert.equal(disposed, 0); assert.equal(globalThis[symbol], radio);
     await cleanup({}, { mode: 'tui', hasUI: true });
     assert.equal(disposed, 1); assert.equal(globalThis[symbol], undefined);
+  } else if (scenario === 'terminal') {
+    expectLoaded(['features/terminals.ts', 'panels/terminal.ts', 'state/terminal.ts', 'state/terminal-keys.ts', 'state/terminal-render.ts'], true);
+    // node-pty loads when a terminal panel first starts its program, not with pie-boy.
+    assert.ok(!files.some(p => /node-pty/i.test(p)));
+    assert.ok(!process.moduleLoadList.some(name => /pty/i.test(name)));
+    assert.ok((handlers.get('session_shutdown') ?? []).some(fn => fn.toString().includes('dispose')), 'programs are killed at shutdown');
   } else if (scenario === 'pixel') {
     expectLoaded(['panels/status-art.ts', 'pixel-art.ts'], true);
     expectLoaded(['features/logo.ts', 'features/radio.ts', 'features/quests.ts'], false);
@@ -106,3 +115,5 @@ if (scenario === 'invalid') {
     assert.ok(stop); await stop();
   }
 }
+
+

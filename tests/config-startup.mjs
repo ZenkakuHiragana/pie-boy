@@ -11,7 +11,7 @@ export default async function () {
   const worker = fileURLToPath(new URL('./config-startup-worker.mjs', import.meta.url));
   const off = { stat: { art: 'off' }, radio: { enabled: false }, chat: { thinking: false, toolLog: false } };
   try {
-    for (const [name, config] of Object.entries({ off, pixel: { ...off, stat: { art: 'pixel-art' } }, autoNoKitty: { ...off, stat: { art: 'auto', kitty: false } }, default: null, quest: { ...off, quest: { enabled: true } }, invalid: { radio: { enabled: 'no' } } })) {
+    for (const [name, config] of Object.entries({ off, pixel: { ...off, stat: { art: 'pixel-art' } }, autoNoKitty: { ...off, stat: { art: 'auto', kitty: false } }, default: null, quest: { ...off, quest: { enabled: true } }, terminal: { ...off, terminals: { sh: { command: 'sh' } }, pages: [{ tab: 'DATA', label: 'SH', layout: 'term:sh' }] }, badPage: { pages: [{ tab: 'DATA', label: 'X', layout: 'term:none' }] }, invalid: { radio: { enabled: 'no' } } })) {
       const agent = join(scratch, name); mkdirSync(join(agent, 'pie-boy'), { recursive: true });
       if (config) writeFileSync(join(agent, 'pie-boy', 'config.json'), JSON.stringify(config));
       const child = spawnSync(process.execPath, [worker, name], { env: { ...process.env, PI_CODING_AGENT_DIR: agent }, encoding: 'utf8', timeout: 45000 });
@@ -35,3 +35,4 @@ export default async function () {
     assert.deepEqual(leaves(quest.layout.narrow), ['questlist', 'questdetail']);
   }
 }
+

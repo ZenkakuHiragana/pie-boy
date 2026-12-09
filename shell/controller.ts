@@ -400,13 +400,17 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
 
   /**
    * The panel the panel-mode keys act on: the one picked with tab, else the first
-   * list, else the primary panel.
+   * list or terminal, else the primary panel.
    */
   const focusedId = (): string | undefined => {
     const ids = visiblePanels();
     const chosen = focus.get(currentKey());
     if (chosen && ids.includes(chosen)) return chosen;
-    return ids.find((id) => id !== "transcript" && handleFor(id).list) ?? primaryPanel();
+    return ids.find((id) => {
+      if (id === "transcript") return false;
+      const handle = handleFor(id);
+      return handle.list ?? handle.terminal;
+    }) ?? primaryPanel();
   };
 
   const blinkOn = () => state.termAttention && every(480) % 2 === 0;
@@ -718,3 +722,4 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
 
   return shell;
 }
+
