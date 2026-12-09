@@ -241,7 +241,7 @@ export default async function () {
       const windowsFake = (ready = true) => {
         const listeners = {};
         const pty = { ...fakePty(), _isReady: ready, kill() { events.push('kill'); },
-          _agent: { _inSocket: { on(event, fn) { listeners[event] = fn; } }, _conoutSocketWorker: { dispose() { events.push('dispose'); } } } };
+          _agent: { _inSocket: { on(event, fn) { listeners[event] = fn; }, destroy() { events.push('close input'); } }, _conoutSocketWorker: { dispose() { events.push('dispose'); } } } };
         pty.inputError = () => listeners.error?.(Object.assign(new Error('write EAGAIN'), { code: 'EAGAIN' }));
         return pty;
       };
@@ -249,7 +249,7 @@ export default async function () {
       const exited = win(windowsFake());
       assert.doesNotThrow(() => exited.inputError(), 'a write that fails after the exit has a listener');
       exited.release(); exited.release();
-      assert.deepEqual(events, ['dispose'], 'the reader goes once');
+      assert.deepEqual(events, ['close input', 'dispose'], 'the input pipe and the reader go, once');
       events.length = 0;
       win(windowsFake()).kill();
       assert.deepEqual(events, ['kill', 'dispose']);
@@ -258,8 +258,9 @@ export default async function () {
       const early = windowsFake(false);
       win(early).kill();
       assert.deepEqual(events, [], 'not yet');
-      early._isReady = true;
       early.data('first output');
+      early._isReady = true; // node-pty's own listener runs after pie-boy's
+      await Promise.resolve();
       assert.deepEqual(events, ['kill', 'dispose']);
       // A node-pty whose fields moved runs as node-pty runs it.
       const moved = { ...fakePty(), kill() { events.push('moved kill'); } };

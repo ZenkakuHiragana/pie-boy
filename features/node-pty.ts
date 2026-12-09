@@ -13,7 +13,7 @@ import { type Pty, type PtySpawn, resolveCommand } from "../state/terminal.ts";
 interface WindowsTerminal {
   _isReady: boolean;
   _agent: {
-    _inSocket: { on(event: "error", listener: (error: Error) => void): unknown };
+    _inSocket: { on(event: "error", listener: (error: Error) => void): unknown; destroy(): void };
     _conoutSocketWorker: { dispose(): void };
   };
 }
@@ -21,7 +21,7 @@ interface WindowsTerminal {
 function windowsTerminal(pty: Pty): WindowsTerminal | undefined {
   const terminal = pty as Partial<WindowsTerminal>;
   const agent = terminal._agent;
-  return typeof terminal._isReady === "boolean" && typeof agent?._inSocket?.on === "function" &&
+  return typeof terminal._isReady === "boolean" && typeof agent?._inSocket?.on === "function" && typeof agent._inSocket.destroy === "function" &&
     typeof agent._conoutSocketWorker?.dispose === "function"
     ? (terminal as WindowsTerminal)
     : undefined;
@@ -37,11 +37,13 @@ function windowsTerminal(pty: Pty): WindowsTerminal | undefined {
  * - A write in the moment between the program's exit and node-pty learning of it
  *   fails with EAGAIN on the input pipe, which has no error listener, and would end
  *   Pi. The pipe gets one; a key then goes nowhere, as it would a moment later.
- * - The thread that reads the program's output stays after an exit, and after a kill
- *   until output comes, which it does not: about 10 MB a run. It is disposed then.
- * - node-pty puts off a kill until the program's first output (_isReady); the thread
- *   is disposed after the kill has run, since without the thread the output, and so
- *   the kill, would never come.
+ * - After an exit the input pipe stays open, and the thread that reads the program's
+ *   output stays, as it does after a kill until output comes, which it does not:
+ *   about 10 MB a run. Both are closed then.
+ * - node-pty puts off a kill until the program's first output (_isReady, set by a
+ *   listener of its own that runs after this one); the kill is made just after that
+ *   output, so that it runs at once, and the thread is disposed after it: without the
+ *   thread the output, and so a put-off kill, would never come.
  * The fields are those of the pinned version; in a version that moved them, the
  * program runs as node-pty runs it.
  */
@@ -49,6 +51,13 @@ function windowsPty(pty: Pty): Pty {
   const terminal = windowsTerminal(pty);
   if (!terminal) return pty;
   terminal._agent._inSocket.on("error", () => {});
+  let closed = false;
+  const closeAfterExit = () => {
+    if (closed) return;
+    closed = true;
+    terminal._agent._inSocket.destroy();
+    terminal._agent._conoutSocketWorker.dispose();
+  };
   let disposed = false;
   const disposeReader = () => {
     if (disposed) return;
@@ -63,13 +72,15 @@ function windowsPty(pty: Pty): Pty {
   return Object.assign(pty, {
     kill: () => {
       if (terminal._isReady) return killNow();
-      // node-pty's own listener, registered first, makes it ready before this one runs.
       const first = pty.onData(() => {
         first.dispose();
-        killNow();
+        queueMicrotask(killNow);
       });
     },
-    release: disposeReader,
+    release: () => {
+      closeAfterExit();
+      disposed = true;
+    },
   });
 }
 
