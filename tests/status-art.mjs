@@ -120,7 +120,7 @@ export default async function statusArt() {
     writeFileSync(join(assets, 'logo.png'), await new Image(2, 2).fill(0xff0000ff).encode());
     process.env.PI_CODING_AGENT_DIR = dir;
     logo.setupLogo({ on: (name, fn) => handlers.set(name, fn) }, {
-      state: h.state, changed: data => data.version++, requestRender() {},
+      state: h.state, changed: data => data.version++, requestRender() {}, shows: () => false, onShownChange() {},
     });
     if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = saved;
     handlers.get('session_start')({}, { mode: 'tui', hasUI: true });

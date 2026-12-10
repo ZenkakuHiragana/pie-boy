@@ -153,6 +153,8 @@ Pi's own bindings, such as scrolling and text editing, still use Pi's
 
 Place animated GIF or WebP files in `pie-boy/assets` in Pi's agent directory to
 customize the STAT logo. These files are used when `stat.art` is `"auto"`.
+pie-boy looks at the folder when STATUS comes on screen and every second while it
+is shown, so added, replaced and removed files show without `/reload`.
 
 - `logo.*`: Fallback image.
 - `logo-standby.*`: Idle.

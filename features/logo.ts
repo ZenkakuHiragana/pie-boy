@@ -1,10 +1,11 @@
-import { readdirSync, statSync, watch, type FSWatcher } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { allocateImageId, getCapabilities, getCellDimensions, renderImage } from "@earendil-works/pi-tui";
 import { type PieBoyState, sanitize, type Versioned } from "../state/core.ts";
 import type { FeatureEnv } from "./env.ts";
+import { VITALS_PANEL } from "./vitals.ts";
 
 /**
  * The folder where logo.* is put: pie-boy/assets in Pi's agent directory, beside
@@ -56,6 +57,11 @@ const COLUMNS = 40;
 const ROWS = 20;
 const SCENES = ["standby", "thinking", "tool", "error", "done"] as const;
 export type LogoScene = (typeof SCENES)[number];
+/**
+ * How often the assets folder is looked at while STATUS shows the logo. Looking at
+ * the folder, rather than watching it, sees it made, removed or made again too.
+ */
+const LOGO_REFRESH_MS = 1000;
 /** A logo.* file in the assets folder: logo.png, logo.jpg, logo.webp, …, or logo-<scene>.* for one scene. */
 const LOGO_FILE = new RegExp(`^logo(?:-(${SCENES.join("|")}))?\\..+$`, "i");
 
@@ -73,8 +79,9 @@ export function setupLogo(pi: ExtensionAPI, env: FeatureEnv): void {
   const data: LogoData = { version: 0, art: new Map(), scenes: new Map(), errors: new Map() };
   features.set(env.state, { data, env });
   const directory = assetsFolder();
-  let watcher: FSWatcher | undefined;
-  let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  /** The stamp of the logo files (logoStamp) that the latest read started from; none before this session's first read. */
+  let readStamp: string | undefined;
   let generation = 0;
   /** The worker of the read in progress; a newer read, or the session's end, stops it. */
   let reader: Worker | undefined;
@@ -154,53 +161,35 @@ export function setupLogo(pi: ExtensionAPI, env: FeatureEnv): void {
     env.changed(data);
   }
 
-  const scheduleRead = () => {
-    if (reloadTimer) clearTimeout(reloadTimer);
-    reloadTimer = setTimeout(() => { reloadTimer = undefined; void readLogo(); }, 50);
+  /** Read the logo files again if they changed since the latest read started. */
+  const look = () => {
+    const stamp = logoStamp(directory);
+    if (stamp === readStamp) return;
+    readStamp = stamp;
+    void readLogo();
   };
-  /** Watch the folder if it is there; without it, a later session_start tries again. */
-  const startWatching = () => {
-    const watched = folderId(directory);
-    if (watched === undefined) return;
-    try {
-      const current: FSWatcher = watch(directory, { persistent: false }, (_event, name) => {
-        // Removing the folder on Windows brings no error but a flood of events named
-        // after the folder, and a folder made again at once is another folder: either
-        // way the first event watches again whatever is there now.
-        if (folderId(directory) !== watched) return rewatch(current);
-        if (name && !LOGO_FILE.test(name.toString())) return;
-        scheduleRead();
-      });
-      current.on("error", () => rewatch(current));
-      watcher = current;
-    } catch {
-      watcher = undefined;
-    }
-  };
-  /**
-   * The watched folder went or was replaced: watch the one there now, and read it.
-   * Only for the watcher in use, so that an event late from one closed (by an earlier
-   * rewatch or session_shutdown) does not watch again.
-   */
-  const rewatch = (from: FSWatcher) => {
-    if (from !== watcher) return;
-    watcher.close();
-    watcher = undefined;
-    startWatching();
-    scheduleRead();
-  };
+  /** STATUS, which shows the logo, is on screen. */
+  const showsLogo = () => env.shows(VITALS_PANEL);
+
+  env.onShownChange(() => {
+    if (timer && showsLogo()) look();
+  });
 
   pi.on("session_start", (_event, ctx) => {
-    if (ctx.mode !== "tui" || !ctx.hasUI || watcher) return;
-    startWatching();
-    void readLogo();
+    // The timer runs only for a session on screen; it looks at the folder only while
+    // STATUS is shown at the current width, which the width alone can change. The
+    // logo is read once now, to be ready when STATUS is first shown.
+    if (ctx.mode !== "tui" || !ctx.hasUI || timer) return;
+    timer = setInterval(() => { if (showsLogo()) look(); }, LOGO_REFRESH_MS);
+    timer.unref?.();
+    look();
   });
   pi.on("session_shutdown", () => {
     generation++;
     void reader?.terminate();
-    if (reloadTimer) clearTimeout(reloadTimer);
-    watcher?.close();
-    watcher = undefined;
+    if (timer) clearInterval(timer);
+    timer = undefined;
+    readStamp = undefined;
     data.image = undefined;
     data.scenes.clear();
     data.art.clear();
@@ -211,14 +200,29 @@ export function setupLogo(pi: ExtensionAPI, env: FeatureEnv): void {
 /** What features/logo-reader.mjs posts for one file. */
 type ReadResult = { frames: { image: number; duration: number }[]; error?: undefined } | { error: string };
 
-/** Which folder is at `path` now, to tell one made again from the one watched; undefined when there is none. */
-function folderId(path: string): string | undefined {
+/**
+ * A stamp of the logo files in `directory` now, by name, size, modification time and
+ * change time (making a file readable changes only that), to tell when they changed:
+ * "" without the folder or without logo files (no logo either way). It never throws:
+ * what cannot be read is for readLogo to report.
+ */
+function logoStamp(directory: string): string {
+  let names: string[];
   try {
-    const stats = statSync(path, { bigint: true });
-    return stats.isDirectory() ? `${stats.dev}:${stats.ino}` : undefined;
-  } catch {
-    return undefined;
+    names = readNames(directory).filter((name) => LOGO_FILE.test(name)).sort();
+  } catch (e) {
+    // The folder cannot be read: readLogo says why, once until the reason changes.
+    return `unreadable: ${reason(e)}`;
   }
+  return names.map((name) => {
+    try {
+      const stats = statSync(join(directory, name));
+      return `${name} ${stats.size} ${stats.mtimeMs} ${stats.ctimeMs}`;
+    } catch {
+      // Gone since the folder was read, or not to be read: readLogo tells which.
+      return name;
+    }
+  }).join("\n");
 }
 
 /** The names in `directory`; none when it does not exist. Other errors are thrown. */
