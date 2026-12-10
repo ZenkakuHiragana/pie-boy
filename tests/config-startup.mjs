@@ -9,7 +9,7 @@ export default async function () {
   assert.ok(process.env.PI_SCRATCHPAD);
   const scratch = mkdtempSync(join(process.env.PI_SCRATCHPAD, 'config-startup-'));
   const worker = fileURLToPath(new URL('./config-startup-worker.mjs', import.meta.url));
-  const off = { stat: { art: 'off' }, radio: { enabled: false }, chat: { thinking: false, toolLog: false } };
+  const off = { stat: { art: 'off' }, radio: { enabled: false } };
   try {
     for (const [name, config] of Object.entries({ off, pixel: { ...off, stat: { art: 'pixel-art' } }, autoNoKitty: { ...off, stat: { art: 'auto', kitty: false } }, default: null, quest: { ...off, quest: { enabled: true } }, terminal: { ...off, terminals: { sh: { command: 'sh' } }, pages: [{ tab: 'DATA', label: 'SH', layout: 'term:sh' }] }, badPage: { pages: [{ tab: 'DATA', label: 'X', layout: 'term:none' }] }, movedKey: { keybindings: { 'pieBoy.models.toggleScope': 'j' }, pages: [{ tab: 'TERM', label: 'M', layout: 'modellist' }] }, invalid: { radio: { enabled: 'no' } }, invalidPrint: { radio: { enabled: 'no' } } })) {
       const agent = join(scratch, name); mkdirSync(join(agent, 'pie-boy'), { recursive: true });
@@ -22,14 +22,14 @@ export default async function () {
   const { createTabs } = await load('layout.ts');
   const { parseConfig } = await load('config.ts');
   const leaves = node => typeof node === 'string' ? [node] : node.panel ? [node.panel] : [...(node.row ?? node.column ?? [])].flatMap(leaves);
-  for (const thinking of [false, true]) for (const toolLog of [false, true]) {
-    const tabs = createTabs(parseConfig({ chat: { thinking, toolLog }, radio: { enabled: false }, quest: { enabled: true } }).config);
+  {
+    const tabs = createTabs(parseConfig({ radio: { enabled: false }, quest: { enabled: true } }).config);
     assert.deepEqual(tabs.map(t => t.label), ['TERM', 'STAT', 'INV', 'DATA', 'MAP']);
     const term = tabs.find(t => t.label === 'TERM');
     assert.equal(term.pages.find(p => p.label === 'LOG').layout, 'toollog');
     const chat = term.pages.find(p => p.label === 'CHAT').layout;
-    assert.deepEqual(leaves(chat.wide).sort(), ['transcript', ...(thinking ? ['thinking'] : []), ...(toolLog ? ['toollog'] : [])].sort());
-    assert.deepEqual(leaves(chat.narrow).sort(), ['transcript', ...(thinking ? ['thinking'] : []), ...(toolLog ? ['tools'] : [])].sort());
+    assert.deepEqual(leaves(chat.wide).sort(), ['thinking', 'toollog', 'transcript']);
+    assert.deepEqual(leaves(chat.narrow).sort(), ['thinking', 'tools', 'transcript']);
     const quest = tabs.find(t => t.label === 'DATA').pages.find(p => p.label === 'QUEST');
     assert.deepEqual(leaves(quest.layout.wide), ['questlist', 'questdetail']);
     assert.deepEqual(leaves(quest.layout.narrow), ['questlist', 'questdetail']);

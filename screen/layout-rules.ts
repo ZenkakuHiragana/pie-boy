@@ -1,7 +1,7 @@
 /**
- * What a page layout is (layout.ts, the config's `pages`) and the rules it must
- * keep, apart from the builder (screen/layout.ts) so that config.ts checks the
- * config's layouts while pie-boy loads, without loading the builder.
+ * What a page layout is (layout.ts, the config's `pages`), apart from the builder
+ * (screen/layout.ts) so that config.ts reads the config's layouts while pie-boy
+ * loads, without loading the builder.
  */
 
 /** A share of the terminal's width (for a node in a row) or height (in a column), such as "30%". */
@@ -12,7 +12,18 @@ export type LayoutNode =
   | string
   | { panel: string; size?: Share }
   | { row: LayoutNode[]; size?: Share }
-  | { column: LayoutNode[]; size?: Share };
+  | { column: LayoutNode[]; size?: Share }
+  | LayoutError;
+
+/**
+ * A part of a config's layout that cannot be shown as written (config.ts, layout.ts):
+ * the builder shows `error` in its place. `raw` is what the file has there.
+ */
+export interface LayoutError {
+  error: string;
+  raw: unknown;
+  size?: Share;
+}
 
 /**
  * Who has the keys when the user switches to a page: the editor, or the panels
@@ -23,6 +34,29 @@ export type PageFocus = "editor" | "panels";
 /** A layout, or two layouts chosen by the terminal width. */
 export type Arrangement = LayoutNode | { minWidth: number; wide: LayoutNode; narrow: LayoutNode };
 
+/** Where a node is in an arrangement, as keys and indexes from its top: ["wide", "row", 1]. */
+export type LayoutPath = Array<string | number>;
+
+/** The cells a part with `share` (a fraction) of `dimension` cells gets: rounded, at least one. */
+export function cellsOf(share: number, dimension: number): number {
+  return Math.max(1, Math.round(share * dimension));
+}
+
+/**
+ * The share of `dimension` cells that gives a part `cells` cells (cellsOf), with as
+ * few decimals as can: "30%" for 71 of 237 cells,
+ * "30.5%" for 61 of 200. One decimal is enough up to 1000 cells. `cells` is more than
+ * zero and less than `dimension`.
+ */
+export function shortestShare(cells: number, dimension: number): Share {
+  const exact = (cells / dimension) * 100;
+  for (let digits = 0; digits < 10; digits++) {
+    const percent = Number(exact.toFixed(digits));
+    if (percent > 0 && percent < 100 && cellsOf(percent / 100, dimension) === cells) return `${percent}%`;
+  }
+  return `${exact}%`;
+}
+
 /** A `size` as a fraction. Throws when it is not a share between 0% and 100%. */
 export function shareFraction(size: string): number {
   const match = /^(\d+(?:\.\d+)?)%$/.exec(size);
@@ -32,41 +66,36 @@ export function shareFraction(size: string): number {
 }
 
 /**
- * The panel ids a layout names, in order, once its rules are checked. Throws when
- * the layout breaks one, with where (`path`, as config.ts names the layout, then
- * .row[1] and so on): a panel named twice (one component is laid out once per
- * frame), a row or column without exactly one part without `size` (Pi's stacks hand
- * spare space to several growing parts unevenly, so one part takes the rest and the
- * others keep their share; see Split in screen/layout.ts), or a size that is not a share.
+ * Each part of a layout, in order: `visit` gives the part to put in its place. A row's
+ * or column's parts are visited before it.
  */
-export function layoutPanels(node: LayoutNode, path = "layout"): string[] {
+export function mapLayout(node: LayoutNode, visit: (part: LayoutNode) => LayoutNode): LayoutNode {
+  if (typeof node === "object" && "row" in node) return visit({ ...node, row: node.row.map((part) => mapLayout(part, visit)) });
+  if (typeof node === "object" && "column" in node) return visit({ ...node, column: node.column.map((part) => mapLayout(part, visit)) });
+  return visit(node);
+}
+
+/** Both layouts of an arrangement, mapped as mapLayout maps them. */
+export function mapArrangement(arrangement: Arrangement, visit: (part: LayoutNode) => LayoutNode): Arrangement {
+  return typeof arrangement === "object" && "minWidth" in arrangement
+    ? { ...arrangement, wide: mapLayout(arrangement.wide, visit), narrow: mapLayout(arrangement.narrow, visit) }
+    : mapLayout(arrangement, visit);
+}
+
+/** The panel ids a layout names, in order; a part that cannot be shown names none. */
+export function layoutPanels(node: LayoutNode): string[] {
   const ids: string[] = [];
-  const visit = (n: LayoutNode, at: string): void => {
-    if (typeof n !== "string" && n.size !== undefined) {
-      try {
-        shareFraction(n.size);
-      } catch (error) {
-        throw new Error(`${at}.size: ${(error as Error).message}`);
-      }
-    }
-    if (typeof n === "string" || "panel" in n) {
-      const id = typeof n === "string" ? n : n.panel;
-      if (ids.includes(id)) throw new Error(`${at}: panel "${id}" appears twice in one layout`);
-      ids.push(id);
-      return;
-    }
-    const [axis, parts] = "row" in n ? (["row", n.row] as const) : (["column", n.column] as const);
-    const rest = parts.filter((part) => typeof part === "string" || part.size === undefined).length;
-    if (rest !== 1) throw new Error(`${at}.${axis}: a ${axis} needs exactly one part without "size", to take the rest (it has ${rest})`);
-    parts.forEach((part, index) => visit(part, `${at}.${axis}[${index}]`));
-  };
-  visit(node, path);
+  mapLayout(node, (part) => {
+    if (typeof part === "string") ids.push(part);
+    else if ("panel" in part) ids.push(part.panel);
+    return part;
+  });
   return ids;
 }
 
-/** The panel ids an arrangement names, in both of its layouts, once their rules are checked (layoutPanels). */
-export function arrangementPanels(arrangement: Arrangement, path = "layout"): string[] {
+/** The panel ids an arrangement names, in both of its layouts. */
+export function arrangementPanels(arrangement: Arrangement): string[] {
   return typeof arrangement === "object" && "minWidth" in arrangement
-    ? [...layoutPanels(arrangement.wide, `${path}.wide`), ...layoutPanels(arrangement.narrow, `${path}.narrow`)]
-    : layoutPanels(arrangement, path);
+    ? [...layoutPanels(arrangement.wide), ...layoutPanels(arrangement.narrow)]
+    : layoutPanels(arrangement);
 }

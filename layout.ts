@@ -1,9 +1,8 @@
 /**
  * Tabs, inner tabs and panel placement.
  *
- * A tab has either one layout (`layout`) or inner tabs (`pages`), each with a
- * `label` and a `layout`. A tab with one layout shows its label as its only
- * inner tab, so every tab has the same two tab bars.
+ * A tab has inner tabs (`pages`), each with a `label` and a `layout`, so every tab
+ * has the same two tab bars.
  *
  * A layout is a layout node, or two of them chosen by the terminal width:
  *   { minWidth: 160, wide: node, narrow: node }
@@ -16,11 +15,12 @@
  *   { column: [nodes], size? }    stacked top to bottom
  *
  * `size` is a share of the terminal's width for a node in a row, or of its
- * height for a node in a column, such as "30%". In each row and column exactly
- * one node has no `size`; it takes the rest. A sized node shrinks when the
- * screen is too small for it. `size` is the starting share: moving a boundary
- * with the mouse (a row's rule, or in a column the title of the part below it)
- * changes the share until pie-boy is loaded again.
+ * height for a node in a column, such as "30%". The nodes of a row or column
+ * without `size` share what the others leave equally; if every node has one, the
+ * last takes the rest. A sized node shrinks when the screen is too small for it.
+ * Moving a boundary with the mouse (a row's rule, or in a column the title of the
+ * part below it) writes the new share to the config's `pages`; the layout of a
+ * built-in inner tab is copied there first (layout-sizes.ts).
  * Each panel can appear at most once per layout node tree (`wide` and `narrow`
  * may both use it).
  *
@@ -51,7 +51,7 @@
  */
 import { DEFAULT_CONFIG, type PageConfig, type PieBoyConfig, terminalName } from "./config.ts";
 import { PANELS } from "./panels/registry.ts";
-import { arrangementPanels } from "./screen/layout-rules.ts";
+import { mapArrangement } from "./screen/layout-rules.ts";
 import type { PageDef, TabDef } from "./screen/layout.ts";
 
 const tabs: TabDef[] = [
@@ -197,58 +197,77 @@ const tabs: TabDef[] = [
 
 /**
  * The config's pages, each in its tab: in place of the inner tab of the same label,
- * else after the last one. An entry without a layout keeps the layout of the inner
- * tab it replaces. A tab that is not there (RADIO turned off, for one), a new inner
- * tab without a layout, a term:<name> whose name is not among the config's terminals,
- * or another panel that is not registered makes the entry unused, and `problems` is
- * told why; the built-in panels are registered by then (index.ts loads them first).
- * The rules of each layout were checked when the config was read (config.ts).
+ * else after the last one. What an entry leaves out (`layout`, `focus`, `primary`)
+ * is kept from the inner tab it replaces; `primary` names the panels to look for in
+ * order, so one that the new layout has not is passed over. A panel that is not there
+ * (a term:<name> whose name is not among the config's terminals, or another panel that
+ * is not registered; the built-in panels are registered by then, as index.ts loads them
+ * first) is shown as NO PANEL in its place, and one in `primary` drops it. A new inner
+ * tab without a layout shows LAYOUT ERROR. An entry for a tab that is not there and a
+ * second entry for the same inner tab are not used. Each is told to `problems`, but
+ * entries for the tabs `off` (features turned off) wait untold.
  */
-function applyPages(tabs: TabDef[], pages: readonly PageConfig[], terminals: Readonly<Record<string, unknown>>, problems: string[]): TabDef[] {
+function applyPages(tabs: TabDef[], pages: readonly PageConfig[], terminals: Readonly<Record<string, unknown>>, off: readonly string[], problems: string[]): TabDef[] {
+  /** The entry used for each inner tab, by tab and label: the first. */
+  const used = new Map<string, number>();
   return pages.reduce((current, page, index) => {
     const skip = (why: string) => {
       problems.push(`pages[${index}]${why}; this inner tab is not used`);
       return current;
     };
+    if (off.includes(page.tab)) return current;
+    const key = page.tab + "\0" + page.label;
+    const first = used.get(key);
+    if (first !== undefined) return skip(`: ${page.tab} > ${page.label} is set by pages[${first}] already`);
+    used.set(key, index);
     const at = current.findIndex((tab) => tab.label === page.tab);
     if (at < 0) return skip(`.tab: no tab "${page.tab}" (tabs: ${current.map((tab) => tab.label).join(", ")})`);
-    for (const id of page.layout ? arrangementPanels(page.layout) : []) {
-      // A term: panel registered by an earlier instance in this process may be one the config no longer has.
+    // A term: panel registered by an earlier instance in this process may be one the config no longer has.
+    const known = (id: string) => {
       const terminal = terminalName(id);
-      const known = terminal !== undefined ? Object.hasOwn(terminals, terminal) : id === "transcript" || PANELS.has(id);
-      if (!known) return skip(`.layout: no panel "${id}"`);
+      return terminal !== undefined ? Object.hasOwn(terminals, terminal) : id === "transcript" || PANELS.has(id);
+    };
+    // Told once for each panel, also when both layouts of the arrangement have it.
+    const missing = new Set<string>();
+    const layout = page.layout && mapArrangement(page.layout, (part) => {
+      const id = typeof part === "string" ? part : "panel" in part ? part.panel : undefined;
+      if (id === undefined || known(id)) return part;
+      if (!missing.has(id)) problems.push(`pages[${index}].layout: no panel "${id}"; shown as NO PANEL`);
+      missing.add(id);
+      return { error: `NO PANEL: ${id}`, raw: part, ...(typeof part === "object" && part.size ? { size: part.size } : {}) };
+    });
+    let primary = page.primary;
+    const unknown = (primary === undefined ? [] : Array.isArray(primary) ? primary : [primary]).find((id) => !known(id));
+    if (unknown !== undefined) {
+      problems.push(`pages[${index}].primary: no panel "${unknown}"; ignored`);
+      primary = undefined;
     }
     const tab = current[at]!;
-    const own: PageDef[] = "pages" in tab ? tab.pages : [{ label: tab.label, layout: tab.layout, primary: tab.primary }];
-    const existing = own.find((other) => other.label === page.label);
-    const focus = page.focus ? { focus: page.focus } : {};
-    let added: PageDef;
-    if (page.layout) added = { label: page.label, layout: page.layout, ...focus };
-    else if (existing) added = { ...existing, ...focus };
-    else return skip(`.layout: a new inner tab "${page.label}" needs a layout`);
-    const pagesOfTab = existing ? own.map((other) => (other === existing ? added : other)) : [...own, added];
+    const existing = tab.pages.find((other) => other.label === page.label);
+    let fallback: PageDef["layout"] | undefined = existing?.layout;
+    if (!layout && !fallback) {
+      const why = `: a new inner tab "${page.label}" needs a layout`;
+      problems.push(`pages[${index}].layout${why}; shown as LAYOUT ERROR`);
+      fallback = { error: `LAYOUT ERROR: pages[${index}]${why}`, raw: undefined };
+    }
+    const added: PageDef = {
+      ...existing,
+      label: page.label,
+      layout: layout ?? fallback!,
+      ...(page.focus ? { focus: page.focus } : {}),
+      ...(primary ? { primary } : {}),
+    };
+    const pagesOfTab = existing ? tab.pages.map((other) => (other === existing ? added : other)) : [...tab.pages, added];
     return current.map((other, i) => (i === at ? { label: tab.label, pages: pagesOfTab } : other));
   }, tabs);
 }
 
 /**
- * Select optional pages and CHAT panels before the shell is constructed, then apply the
- * config's pages; `problems` is told of the config's inner tabs that are not used.
+ * Select optional pages before the shell is constructed, then apply the config's pages;
+ * `problems` is told of the config's inner tabs that are not used.
  */
 export function createTabs(config: PieBoyConfig = DEFAULT_CONFIG, problems: string[] = []): TabDef[] {
-  const { thinking, toolLog } = config.chat;
-  const left = thinking ? { column: [{ panel: "thinking", size: "20%" as const }, "transcript"] } : "transcript";
-  const top = [thinking ? "thinking" : undefined, toolLog ? "tools" : undefined].filter((id): id is string => id !== undefined);
-  const wide = toolLog ? { row: [left, { panel: "toollog", size: "43%" as const }] } : left;
-  const narrow = top.length ? { column: [
-    top.length === 2 ? { row: ["thinking", { panel: "tools", size: "34%" as const }], size: "20%" as const } : { panel: top[0]!, size: "20%" as const },
-    "transcript",
-  ] } : "transcript";
   return applyPages(tabs.filter((tab) => config.radio.enabled || tab.label !== "RADIO").map((tab) => {
-    if (!("pages" in tab)) return tab;
-    if (tab.label === "TERM") return { ...tab, pages: tab.pages.map((page) => page.label === "CHAT" ? {
-      ...page, layout: { minWidth: 160, wide, narrow },
-    } : page) };
     if (tab.label === "DATA" && config.quest.enabled) return { ...tab, pages: [{
       label: "QUEST",
       layout: {
@@ -259,7 +278,7 @@ export function createTabs(config: PieBoyConfig = DEFAULT_CONFIG, problems: stri
       primary: "questdetail",
     }, ...tab.pages] };
     return tab;
-  }), config.pages, config.terminals, problems);
+  }), config.pages, config.terminals, config.radio.enabled ? [] : ["RADIO"], problems);
 }
 
 export default tabs;

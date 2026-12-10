@@ -37,7 +37,7 @@ import type { StatusArt } from "../panels/status-art.ts";
 import type { FeatureEnv } from "../features/env.ts";
 import { PANELS, type PanelEnv, type PanelHandle } from "../panels/registry.ts";
 import { framed } from "../screen/frame.ts";
-import { buildArrangement, type BuiltArrangement, type PageDef, type TabDef } from "../screen/layout.ts";
+import { buildArrangement, type BuiltArrangement, type PageDef, type Resized, type SizeStore, type TabDef } from "../screen/layout.ts";
 import { noSignal } from "../screen/nosignal.ts";
 import { tabArea } from "../screen/tab-area.ts";
 import { TabBar } from "../screen/tabbar.ts";
@@ -108,7 +108,8 @@ export interface Shell {
   stepPage(step: number): void;
 }
 
-export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultTabs, statusArt?: StatusArt, keys = createKeybindings()): Shell {
+/** `sizes` keeps the boundaries the mouse moves; without it they last until pie-boy is loaded again. */
+export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultTabs, statusArt?: StatusArt, keys = createKeybindings(), sizes?: SizeStore): Shell {
   const state = createState();
   let ctxRef: ExtensionContext | undefined;
   let tui: TUI | undefined;
@@ -182,8 +183,15 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
   const arrangementFor = (key: string, page: PageDef): BuiltArrangement => {
     let built = arrangements.get(key);
     if (!built) {
+      const tab = tabs.find((other) => other.pages.includes(page))!.label;
+      // The moved boundary stays on screen when it cannot be kept.
+      const resized: Resized | undefined = sizes && ((path, size) => {
+        sizes.resized(tab, page, path, size).catch((error: unknown) => {
+          ctxRef?.ui.notify(`pie-boy: the new size is not saved: ${error instanceof Error ? error.message : String(error)}`, "warning");
+        });
+      });
       try {
-        built = buildArrangement(page.layout, (id) => handleFor(id).component, theme, screenHost);
+        built = buildArrangement(page.layout, (id) => handleFor(id).component, (text) => noSignal(theme, () => text, every), theme, screenHost, resized);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         built = { component: noSignal(theme, () => `LAYOUT ERROR: ${message}`, every), panelsAt: () => [] };
@@ -220,7 +228,7 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
     return `${rad} ${t.fg("muted", time)}`;
   };
 
-  // Every tab has the same two bars; a tab with one layout shows it as its only inner tab.
+  // Every tab has the same two bars.
   const tabBar = new TabBar({
     theme,
     labels: () => tabs.map((tab) => tab.label),

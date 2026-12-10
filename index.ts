@@ -10,13 +10,13 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   // A config that is not right does not stop Pi: its problems are told as the UI starts.
   const { config, warnings, file } = await readConfig();
   const [layout, input, controller, panels, bindings, context, extensions, git, images,
-    inventory, models, sessions, tools, tree, usage, vitals, registry] = await Promise.all([
+    inventory, models, sessions, tools, tree, usage, vitals, registry, sizes] = await Promise.all([
     import("./layout.ts"), import("./shell/input.ts"), import("./shell/controller.ts"),
     import("./panels/index.ts"), import("./keybindings.ts"), import("./features/context.ts"),
     import("./features/extensions.ts"), import("./features/git.ts"), import("./features/image.ts"),
     import("./features/inv.ts"), import("./features/models.ts"), import("./features/sessions.ts"),
     import("./features/tools.ts"), import("./features/tree.ts"), import("./features/usage.ts"),
-    import("./features/vitals.ts"), import("./panels/registry.ts"),
+    import("./features/vitals.ts"), import("./panels/registry.ts"), import("./layout-sizes.ts"),
   ]);
   await panels.loadPanels(config);
   let art: import("./panels/status-art.ts").StatusArt | undefined;
@@ -32,7 +32,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   // Which actions are read where follows the tabs as the config left them.
   const keyUse = bindings.keyUse(tabs, registry.panelActions);
   const keyProblems = bindings.keyProblems(keys, keyUse);
-  const shell = controller.createShell(pi, tabs, art, keys);
+  const shell = controller.createShell(pi, tabs, art, keys, sizes.createSizeStore());
   input.setupInput(pi, shell);
   let told = false;
   pi.on("session_start", (_event, ctx) => {
@@ -49,7 +49,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     else process.stderr.write(message + "\n");
   });
   const env = shell.features;
-  tools.setupTools(pi, env, config.chat.thinking);
+  tools.setupTools(pi, env);
   git.setupGit(pi, env);
   context.setupContext(pi, env);
   usage.setupUsage(pi, env);

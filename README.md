@@ -24,12 +24,14 @@ the terminal is larger.
   - 4: DATA
   - 5: MAP
   - 6: RADIO
+- Drag the rule between two panels, or the title line of the lower one, to resize
+  them. The new size is saved in the config file (see [Pages](#pages)).
 
 ## Features
 
 ### TERM
 
-- CHAT: The conversation, with optional thinking and tool-log panels.
+- CHAT: The conversation, with thinking and tool-log panels.
 - LOG: Tool execution history.
 
 <img width="1325" height="766" alt="image" src="https://github.com/user-attachments/assets/81bc6ca1-5a59-431f-8bfd-460f7c06b828" />
@@ -115,8 +117,6 @@ first-line comment:
 | `stat.art` | `"auto"` | [Custom images](#stat-images) with a built-in logo fallback. Use `"pixel-art"` for the built-in logo only, or `"off"` to hide the logo. |
 | `stat.kitty` | `true` | Use Kitty graphics when supported. Set to `false` to render the same images with text characters. |
 | `radio.enabled` | `true` | Enable RADIO and audio playback. |
-| `chat.thinking` | `true` | Show THINKING in TERM > CHAT. |
-| `chat.toolLog` | `true` | Show the tool log in TERM > CHAT. TERM > LOG remains available. |
 | `quest.enabled` | `false` | Enable DATA > QUEST and the agent's TODO instructions. |
 | `terminals` | `{}` | Programs to run in [terminal panels](#terminal-panels). |
 | `pages` | `[]` | Inner tabs to add or replace. See [terminal panels](#terminal-panels). |
@@ -127,9 +127,9 @@ A setting that is not right keeps its default, and the others are used. Pi start
 anyway, and Pie-Boy shows a warning naming the file and what was not used: an
 unknown setting, a wrong value, a key written twice in one object (the later one is
 used), a file that cannot be parsed (then all defaults are used; the warning gives the
-line and column), keys that cannot work as written (below), or a terminal or an inner
-tab in `pages` that is not right (it is left out). Without a UI (print mode), the
-warning goes to stderr.
+line and column), keys that cannot work as written (below), a terminal that is not
+right (it is left out), or a mistake in an entry of `pages` (see [Pages](#pages)).
+Without a UI (print mode), the warning goes to stderr.
 
 ### QUEST
 
@@ -174,25 +174,28 @@ Run any terminal program, such as lazygit, lazydocker or a shell, in an inner ta
   "terminals": {
     "lazygit": { "command": "lazygit" },
     "lazydocker": { "command": "lazydocker" },
-    "bash": { "command": "bash", "args": ["-l"], "theme": "native" }
+    "shell": { "theme": "native" }
   },
   "pages": [
     { "tab": "DATA", "label": "GIT", "layout": "term:lazygit" },
     { "tab": "DATA", "label": "DOCKER", "layout": "term:lazydocker" },
-    { "tab": "TERM", "label": "BASH",
+    { "tab": "TERM", "label": "SHELL",
       "layout": { "minWidth": 160,
-                  "wide": { "row": ["transcript", { "panel": "term:bash", "size": "45%" }] },
-                  "narrow": "term:bash" } }
+                  "wide": { "row": ["transcript", { "panel": "term:shell", "size": "45%" }] },
+                  "narrow": "term:shell" } }
   ]
 }
 ```
 
 The example replaces the built-in DATA > GIT (diffs and history) with lazygit; give
-it another label to keep both. It expects lazygit, lazydocker and bash to be
-installed; a panel whose program cannot start says why.
+it another label to keep both. It expects lazygit and lazydocker to be installed;
+a panel whose program cannot start says why.
 
 A terminal takes `command`, optional `args`, and an optional `theme` (see
-[Colors](#colors)). A terminal's name starts with an ASCII letter or digit and
+[Colors](#colors)). Without `command`, it runs your shell, so one config works on
+every machine: `SHELL` if it is set, else PowerShell on Windows (PowerShell 7
+first) and your login shell elsewhere (then `/bin/sh`). `args` needs `command`,
+since arguments differ from shell to shell. A terminal's name starts with an ASCII letter or digit and
 contains only ASCII letters, digits, `-` and `_`. Programs start in Pi's working
 directory.
 
@@ -201,16 +204,40 @@ directory.
 An entry in `pages` with the same `tab` and `label` as an existing inner tab
 replaces that inner tab. Otherwise, it is added after the tab's last inner tab.
 `tab` must name a tab that is shown: TERM, STAT, INV, DATA, MAP, and RADIO while
-`radio.enabled` is `true`.
+`radio.enabled` is `true`. An inner tab has one entry; a second one for it is left
+out. What an entry that replaces an inner tab leaves out (`layout`, `focus`,
+`primary`) is kept from that inner tab.
 
 `layout` uses the same format as [layout.ts](layout.ts), so it can combine
-terminals with built-in panels such as `transcript`. In each `row` and `column`,
-exactly one part has no `size`; it takes the rest. A panel appears at most once
-in a layout (`wide` and `narrow` may both have it). The panels of a feature that
-is turned off (QUEST, RADIO, THINKING, the tool log) are not there to place. An
-entry that replaces an inner tab may leave `layout` out to keep that inner tab's
-layout. An entry with anything not right, or one naming a tab or a panel that is not
-there, is left out, and the warning says why; the other entries are used.
+terminals with built-in panels such as `transcript`. A `size` is a share of the
+terminal's width (in a row) or height (in a column). Parts without `size` share
+equally what the others leave of it, and the last of them takes what the inner tab
+has left (in a column, less than the terminal's height); if every part has a `size`,
+the last one takes the rest. A panel appears at most once in a layout (`wide` and
+`narrow` may both have it). The panels of a feature that is turned off (QUEST,
+RADIO) are not there to place; to hide THINKING or the tool log in TERM > CHAT, give
+CHAT a layout without them.
+
+A mistake in an entry stays where it is, so that the rest of the inner tab (the
+transcript, for one) is still shown, and the warning says what it is: a panel that
+is not there shows NO PANEL in its place, a part written wrong (or a panel named
+twice) shows LAYOUT ERROR in its place, a new inner tab without a layout shows
+LAYOUT ERROR, and a `size`, `minWidth`, `focus` or `primary` that is not right is
+ignored. An entry naming no inner tab (no `tab` or `label`) or a tab that is not
+there is left out. Entries for RADIO wait, untold, while RADIO is off.
+
+`primary` names the panel that Pi's scrolling keys (PageUp, PageDown and the rest)
+scroll while you type; with a list, the first one on screen.
+
+Dragging the rule between two panels (or the title line of the lower one) writes
+the new `size` to the inner tab's entry in the config file; the last size saved
+wins. A part without a `size` gets one. An entry without a layout gets the one on
+screen. A built-in inner tab without an entry is first added to the end of `pages`
+with its layout (in a new `config.json` if there is no config file); its layout then
+no longer follows changes to the built-in one. A size replaces the old one as it was
+written; in a YAML file, giving a size to a part that had none, or adding or
+replacing a layout, writes the whole file again. A rule with parts without `size` on
+both sides beyond its neighbours does not move; give one of them a `size`.
 
 `focus` says who has the keys when you switch to the inner tab: `"editor"` (the
 chat input) or `"panels"`. Without it, the chat input has them on an inner tab that
@@ -289,7 +316,8 @@ no winpty). Without node-pty, terminal panels show why they cannot start.
 
 A bare `command` is looked up on `PATH` before it starts; one that is not there
 fails with "command not found". On Windows the lookup uses `PATHEXT`, so `"bash"`
-may find WSL's `bash.exe` before Git Bash; use a full path to choose one.
+may find WSL's `bash.exe` before Git Bash; use a full path to choose one, or leave
+`command` out for your shell.
 
 ### STAT images
 

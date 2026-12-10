@@ -32,7 +32,7 @@ export default async function questUI() {
     function draw(page, ids, side, binding='ctrl+e') {
       const env = {...h.panelEnv,theme:()=>theme,focused:id=>id===ids[side],focusPanel:()=>{},tui:()=>undefined,renderersFor:()=>undefined,keys:createKeybindings({'pieBoy.quest.complete':binding})};
       const panels = new Map(ids.map(id=>[id,PANELS.get(id)(env)]));
-      const built = buildArrangement(page.layout,id=>panels.get(id).component,()=>theme,{size:()=>({width,height:30}),preview:()=>{}});
+      const built = buildArrangement(page.layout,id=>panels.get(id).component,text=>{throw new Error(text);},()=>theme,{size:()=>({width,height:30}),preview:()=>{}});
       renderLayoutFrame(built.component,width,30,()=>{});
       return {lines:renderLayoutFrame(built.component,width,30,()=>{}).lines, titles:ids.map(id=>panels.get(id).title())};
     }

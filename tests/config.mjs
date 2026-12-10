@@ -21,23 +21,23 @@ export default async function () {
     // Settings, as before.
     assert.deepEqual(settings({}), DEFAULT_CONFIG);
     const fresh = settings({});
-    fresh.chat.thinking = false;
-    assert.equal(settings({}).chat.thinking, true);
-    assert.deepEqual(settings({ stat: { art: 'pixel-art' }, radio: { enabled: false }, chat: { toolLog: false }, quest: { enabled: true } }), {
-      stat: { art: 'pixel-art', kitty: true }, radio: { enabled: false }, chat: { thinking: true, toolLog: false }, quest: { enabled: true }, keybindings: {}, terminals: {}, pages: [],
+    fresh.radio.enabled = false;
+    assert.equal(settings({}).radio.enabled, true);
+    assert.deepEqual(settings({ stat: { art: 'pixel-art' }, radio: { enabled: false }, quest: { enabled: true } }), {
+      stat: { art: 'pixel-art', kitty: true }, radio: { enabled: false }, quest: { enabled: true }, keybindings: {}, terminals: {}, pages: [],
     });
     assert.deepEqual(settings({ stat: { kitty: false } }).stat, { art: 'auto', kitty: false });
     for (const art of ['auto', 'pixel-art', 'off']) for (const kitty of [true, false]) assert.deepEqual(settings({ stat: { art, kitty } }).stat, { art, kitty });
     assert.deepEqual(settings({ $schema: 'https://example.com/schema.json' }), DEFAULT_CONFIG, '$schema is for editors');
 
     // A setting that is not right keeps its default; the others are used; each problem says what.
-    const mixed = parseConfig({ stat: { art: 'big', kitty: false }, radio: { enabled: 'no' }, chat: null, quest: { enabled: true, extra: 1 }, colour: 'red' });
+    const mixed = parseConfig({ stat: { art: 'big', kitty: false }, radio: { enabled: 'no' }, chat: { thinking: false }, quest: { enabled: true, extra: 1 }, colour: 'red' });
     assert.deepEqual(mixed.config, { ...DEFAULT_CONFIG, stat: { art: 'auto', kitty: false }, quest: { enabled: true } });
     assert.deepEqual(mixed.problems, [
+      'chat: no such setting; ignored',
       'colour: no such setting; ignored',
       'stat.art: must be "auto", "pixel-art" or "off"; the default, "auto", is used',
       'radio.enabled: must be true or false; the default, true, is used',
-      'chat: must be an object; its settings keep their defaults',
       'quest.extra: no such setting; ignored',
     ]);
     for (const kitty of ['false', null, 0, [], {}]) assert.match(parseConfig({ stat: { kitty } }).problems.join(), /stat\.kitty: must be true or false/);
@@ -104,9 +104,9 @@ export default async function () {
     assert.deepEqual(parseConfig(parseJsonText('{"keybindings":{"__proto__":"x"}}', false)).problems, ['keybindings.__proto__: no such action; ignored']);
     // YAML's tags give a Map, a Set or a Date for a mapping or a scalar; none of them is an object of settings.
     const { parseDocument } = await import('yaml');
-    assert.deepEqual(parseConfig(parseDocument('keybindings: !!omap [pieBoy.panel.up: x]\nstat: !!set {art}\nchat: !!timestamp 2001-12-14').toJS()).problems, [
+    assert.deepEqual(parseConfig(parseDocument('keybindings: !!omap [pieBoy.panel.up: x]\nstat: !!set {art}\nradio: !!timestamp 2001-12-14').toJS()).problems, [
       'stat: must be an object; its settings keep their defaults',
-      'chat: must be an object; its settings keep their defaults',
+      'radio: must be an object; its settings keep their defaults',
       'keybindings: must be an object of actions and keys; every action keeps its default keys',
     ]);
 

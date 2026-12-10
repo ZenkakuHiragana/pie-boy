@@ -57,8 +57,8 @@ export default async function () {
       { label: 'CHAT', layout: { row: [{ panel: 'transcript', size: '50%' }, 'pageslist'] } },
       { label: 'WORK', layout: { row: [{ panel: 'pagesplain', size: '30%' }, { panel: 'pagesscroll', size: '30%' }, 'pageslist'] }, primary: ['pagesgone', 'pagesplain'] },
     ] },
-    { label: 'TWO', layout: { column: [{ panel: 'pagesplain', size: '50%' }, 'pagesscroll'] } },
-    { label: 'THREE', layout: 'pagesplain' },
+    { label: 'TWO', pages: [{ label: 'TWO', layout: { column: [{ panel: 'pagesplain', size: '50%' }, 'pagesscroll'] } }] },
+    { label: 'THREE', pages: [{ label: 'THREE', layout: 'pagesplain' }] },
   ]);
   // After /reload the previous instance carried the tabs over, and Pi draws tool calls
   // before session_start: they are hidden from the transcript already.

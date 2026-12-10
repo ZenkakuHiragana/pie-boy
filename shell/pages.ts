@@ -7,7 +7,7 @@ import type { PanelHandle } from "../panels/registry.ts";
 import type { PageDef, TabDef } from "../screen/layout.ts";
 
 export interface Pages {
-  /** The pages of each tab; a tab with one layout has it as its only page. */
+  /** The pages of each tab. */
   readonly tabPages: readonly (readonly PageDef[])[];
   activeTab(): number;
   /** The page a tab shows (kept while another tab is shown). */
@@ -45,8 +45,6 @@ export interface Pages {
   stepPage(step: number): void;
 }
 
-const pagesOf = (tab: TabDef): PageDef[] =>
-  "pages" in tab ? tab.pages : [{ label: tab.label, layout: tab.layout, primary: tab.primary }];
 
 /**
  * `layoutPanels` gives the panels a page's layout shows at the current width, and
@@ -60,7 +58,7 @@ export function createPages(
   panel: (id: string) => Pick<PanelHandle, "list" | "scroll" | "terminal">,
   onPageChange: () => void,
 ): Pages {
-  const tabPages = tabs.map(pagesOf);
+  const tabPages = tabs.map((tab) => tab.pages);
   let activeTab = 0;
   const activePage = tabs.map(() => 0);
   /** Whether the panels have the keys, as chosen since the page was shown; undefined: by the page. */

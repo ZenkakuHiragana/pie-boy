@@ -133,9 +133,8 @@ export function keyUse(tabs: readonly TabDef[], panelActions: (id: string) => Pa
   const tabKeys = tabs.map((tab) => "pieBoy.tab." + tab.label.toLowerCase()).filter((action): action is PieBoyAction => Object.hasOwn(PIE_BOY_BINDINGS, action));
   const places = new Map<string, string[]>();
   for (const tab of tabs) {
-    const pages = "pages" in tab ? tab.pages.map((page) => [tab.label + " › " + page.label, page.layout] as const) : [[tab.label, tab.layout] as const];
-    for (const [place, layout] of pages) {
-      for (const id of new Set(arrangementPanels(layout))) places.set(id, [...(places.get(id) ?? []), place]);
+    for (const page of tab.pages) {
+      for (const id of new Set(arrangementPanels(page.layout))) places.set(id, [...(places.get(id) ?? []), tab.label + " › " + page.label]);
     }
   }
   const own: Record<string, readonly PieBoyAction[]> = {};

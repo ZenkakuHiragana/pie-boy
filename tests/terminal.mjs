@@ -46,7 +46,7 @@ export default async function () {
   const { parseConfig, DEFAULT_CONFIG } = await load('config.ts');
   const { encodeKey } = await load('state/terminal-keys.ts');
   const { renderRow, nearestAnsi } = await load('state/terminal-render.ts');
-  const { TerminalSession, resolveCommand } = await load('state/terminal.ts');
+  const { TerminalSession, defaultShell, resolveCommand } = await load('state/terminal.ts');
   const { setupTerminals, terminalSession } = await load('features/terminals.ts');
   const { sessionSpawn } = await load('features/node-pty.ts');
   const { registerTerminalPanels } = await load('panels/terminal.ts');
@@ -79,11 +79,13 @@ export default async function () {
   });
   assert.deepEqual(config.terminals, { lazygit: { command: 'lazygit', args: [], theme: 'pie-boy' }, bash: { command: 'bash', args: ['-l'], theme: 'native' } });
   assert.equal(config.pages.length, 3);
+  // Without a command, the user's shell, which takes no arguments.
+  assert.deepEqual(settings({ terminals: { shell: {}, plain: { theme: 'native' } } }).terminals, { shell: { args: [], theme: 'pie-boy' }, plain: { args: [], theme: 'native' } });
   for (const [bad, pattern] of [
     [{ terminals: { 'bad name': { command: 'x' } } }, /terminals\.bad name/],
     [{ terminals: { _x: { command: 'x' } } }, /terminals\._x/],
     [{ terminals: { '-x': { command: 'x' } } }, /terminals\.-x/],
-    [{ terminals: { x: {} } }, /terminals\.x\.command/],
+    [{ terminals: { x: { args: ['-l'] } } }, /terminals\.x\.args: needs "command"/],
     [{ terminals: { x: { command: '' } } }, /terminals\.x\.command/],
     [{ terminals: { x: { command: 'x', args: 'y' } } }, /terminals\.x\.args/],
     [{ terminals: { x: { command: 'x', args: [1] } } }, /terminals\.x\.args/],
@@ -91,30 +93,46 @@ export default async function () {
     [{ terminals: { x: { command: 'x', cwd: '.' } } }, /terminals\.x\.cwd/],
     [{ terminals: [] }, /terminals/],
     [{ pages: {} }, /pages: must be an array/],
-    [{ pages: [{ tab: 'DATA', label: 'X', focus: 'terminal' }] }, /pages\[0\]\.focus/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: [{ panel: 'git', size: '50%' }, { panel: 'gitlog', size: '50%' }] } }] }, /pages\[0\]\.layout\.row: a row needs exactly one part without "size".*\(it has 0\)/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { minWidth: 100, wide: 'git', narrow: { column: ['git', 'gitlog'] } } }] }, /pages\[0\]\.layout\.narrow\.column: a column needs exactly one part.*\(it has 2\)/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'git', size: '30%' }] } }] }, /pages\[0\]\.layout\.row\[1\]: panel "git" appears twice/],
     [{ pages: [{ tab: 'DATA', label: '', layout: 'git' }] }, /pages\[0\]\.label/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: 'git', extra: 1 }] }, /pages\[0\]\.extra/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: [] } }] }, /pages\[0\]\.layout\.row/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { panel: 'git', size: 30 } }] }, /size/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'gitlog', size: '30' }] } }] }, /pages\[0\]\.layout\.row\[1\]\.size: size "30"/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'gitlog', size: '150%' }] } }] }, /between 0% and 100%/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { minWidth: 0, wide: 'git', narrow: 'git' } }] }, /minWidth/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git'], column: ['git'] } }] }, /column/],
+    [{ pages: ['DATA'] }, /pages\[0\]: must be an object/],
   ]) {
-    // A terminal or an inner tab with anything not right is not used, and the problem names it.
+    // A terminal with anything not right is not used, nor an inner tab whose entry names none; the problem says which.
     const { config: read, problems } = parseConfig(bad);
     assert.equal(problems.length, 1, JSON.stringify(bad));
     assert.match(problems[0], pattern, JSON.stringify(bad));
     assert.match(problems[0], /no (terminal|inner tab) is|this (terminal|inner tab) is not used/);
     assert.deepEqual([read.terminals, read.pages], [{}, []], JSON.stringify(bad));
   }
+  // Anything else not right in an entry stays where it is: a value is ignored, and a part
+  // of the layout that cannot be shown is shown as LAYOUT ERROR in its place.
+  const error = (path, why, extra = {}) => ({ error: 'LAYOUT ERROR: pages[0].layout' + path + why, ...extra });
+  for (const [written, problem, layout] of [
+    [{ focus: 'terminal' }, 'pages[0].focus: must be "editor" or "panels"; ignored', undefined],
+    [{ layout: 'git', extra: 1 }, 'pages[0].extra: no such setting; ignored', 'git'],
+    [{ layout: { row: ['git', { panel: 'git', size: '30%' }] } }, 'pages[0].layout.row[1]: panel "git" appears twice in one layout; shown as LAYOUT ERROR', { row: ['git', error('.row[1]', ': panel "git" appears twice in one layout', { raw: { panel: 'git', size: '30%' }, size: '30%' })] }],
+    [{ layout: { row: [] } }, 'pages[0].layout.row: must be a non-empty array; shown as LAYOUT ERROR', error('', '.row: must be a non-empty array', { raw: { row: [] } })],
+    [{ layout: { row: ['git'], column: ['git'] } }, 'pages[0].layout: must be a panel id or an object with one of panel, row or column; shown as LAYOUT ERROR', error('', ': must be a panel id or an object with one of panel, row or column', { raw: { row: ['git'], column: ['git'] } })],
+    [{ layout: 5 }, 'pages[0].layout: must be a panel id or an object with one of panel, row or column; shown as LAYOUT ERROR', error('', ': must be a panel id or an object with one of panel, row or column', { raw: 5 })],
+    [{ layout: { row: [{ panel: 'git', extra: 1 }, 'gitlog'] } }, 'pages[0].layout.row[0].extra: no such setting; ignored', { row: ['git', 'gitlog'] }],
+    [{ layout: { row: ['git', { panel: '', size: '30%' }] } }, 'pages[0].layout.row[1].panel: must be a non-empty string; shown as LAYOUT ERROR', { row: ['git', error('.row[1]', '.panel: must be a non-empty string', { raw: { panel: '', size: '30%' }, size: '30%' })] }],
+    [{ layout: { panel: 'git', size: 30 } }, 'pages[0].layout.size: must be a share between 0% and 100%, such as "30%"; ignored', 'git'],
+    [{ layout: { row: ['git', { panel: 'gitlog', size: '150%' }] } }, 'pages[0].layout.row[1].size: must be a share between 0% and 100%, such as "30%"; ignored', { row: ['git', 'gitlog'] }],
+    [{ layout: { minWidth: 0, wide: 'git', narrow: 'gitlog' } }, 'pages[0].layout.minWidth: must be a positive integer; wide is always shown', { minWidth: 0, wide: 'git', narrow: 'gitlog' }],
+    [{ primary: 1 }, 'pages[0].primary: must be a panel id or a non-empty array of them; ignored', undefined],
+  ]) {
+    const { config: read, problems } = parseConfig({ pages: [{ tab: 'DATA', label: 'X', ...written }] });
+    assert.deepEqual(problems, [problem], JSON.stringify(written));
+    assert.deepEqual(read.pages, [{ tab: 'DATA', label: 'X', ...(layout === undefined ? {} : { layout }) }], JSON.stringify(written));
+  }
+  // Parts without a size are not a mistake: in a row or column of only sized parts the
+  // last takes the rest, and parts without one share it.
+  for (const layout of [{ row: [{ panel: 'git', size: '50%' }, { panel: 'gitlog', size: '50%' }] }, { column: ['git', 'gitlog'] }]) {
+    assert.deepEqual(parseConfig({ pages: [{ tab: 'DATA', label: 'X', layout }] }).problems, []);
+  }
   {
     // The others are used.
-    const { config: read, problems } = parseConfig({ terminals: { ok: { command: 'x' }, bad: {} }, pages: [{ tab: 'DATA', label: 'X', focus: 'no' }, { tab: 'DATA', label: 'Y', layout: 'git' }] });
-    assert.deepEqual(problems, ['terminals.bad.command: must be a non-empty string; this terminal is not used', 'pages[0].focus: must be "editor" or "panels"; this inner tab is not used']);
+    const { config: read, problems } = parseConfig({ terminals: { ok: { command: 'x' }, bad: { command: '' } }, pages: [{ tab: 'DATA' }, { tab: 'DATA', label: 'Y', layout: 'git' }] });
+    assert.deepEqual(problems, ['terminals.bad.command: must be a non-empty string; this terminal is not used', 'pages[0].label: must be a non-empty string; this inner tab is not used']);
     assert.deepEqual(Object.keys(read.terminals), ['ok']);
     assert.deepEqual(read.pages.map((page) => page.label), ['Y']);
   }
@@ -134,35 +152,53 @@ export default async function () {
   const data = tabs.find((tab) => tab.label === 'DATA');
   assert.deepEqual(data.pages.map((page) => page.label), ['GIT', 'MODELS', 'EXTENSIONS', 'DOCKER']);
   assert.equal(data.pages[0].layout, 'term:lazygit');
-  assert.equal(data.pages[0].primary, undefined);
+  assert.deepEqual(data.pages[0].primary, ['gitdiff', 'git'], 'what the entry leaves out is kept from the inner tab it replaces');
   assert.deepEqual(tabs.find((tab) => tab.label === 'TERM').pages.map((page) => page.label), ['CHAT', 'LOG', 'BASH']);
   assert.equal(JSON.stringify(createTabs(DEFAULT_CONFIG)), defaults, 'pages change no default tab');
-  // An inner tab naming a tab or a panel that is not there is not used, and createTabs tells why; the other entries are used.
-  const radioOff = createTabs(settings({ radio: { enabled: false } }));
-  for (const [value, problem] of [
-    [{ radio: { enabled: false }, pages: [{ tab: 'RADIO', label: 'X', layout: 'git' }] }, /^pages\[0\]\.tab: no tab "RADIO" \(tabs: TERM, STAT, INV, DATA, MAP\); this inner tab is not used$/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'term:nope', size: '30%' }] } }] }, /^pages\[0\]\.layout: no panel "term:nope"; this inner tab is not used$/],
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: { minWidth: 100, wide: 'git', narrow: 'gitt' } }] }, /no panel "gitt"/],
+  // A panel that is not there is shown as NO PANEL in its place, and createTabs tells why.
+  for (const [layout, shown, id] of [
+    [{ row: ['git', { panel: 'term:nope', size: '30%' }] }, { row: ['git', { error: 'NO PANEL: term:nope', raw: { panel: 'term:nope', size: '30%' }, size: '30%' }] }, 'term:nope'],
+    [{ minWidth: 100, wide: 'git', narrow: 'gitt' }, { minWidth: 100, wide: 'git', narrow: { error: 'NO PANEL: gitt', raw: 'gitt' } }, 'gitt'],
     // term:lazygit is registered (above), but this config has no such terminal.
-    [{ pages: [{ tab: 'DATA', label: 'X', layout: 'term:lazygit' }] }, /no panel "term:lazygit"/],
+    ['term:lazygit', { error: 'NO PANEL: term:lazygit', raw: 'term:lazygit' }, 'term:lazygit'],
   ]) {
-    const { tabs: got, problems } = tabsOf(value);
-    assert.equal(problems.length, 1);
-    assert.match(problems[0], problem);
-    assert.equal(JSON.stringify(got), JSON.stringify(value.radio ? radioOff : createTabs(DEFAULT_CONFIG)));
+    const { tabs: got, problems } = tabsOf({ pages: [{ tab: 'DATA', label: 'X', layout }] });
+    assert.deepEqual(problems, [`pages[0].layout: no panel "${id}"; shown as NO PANEL`]);
+    assert.deepEqual(got.find((tab) => tab.label === 'DATA').pages.at(-1), { label: 'X', layout: shown });
   }
+  // An entry for a tab that is not there, or a second one for the same inner tab, is not
+  // used, and createTabs tells why; entries for RADIO wait untold while RADIO is off.
   {
-    const { tabs: got, problems } = tabsOf({ pages: [{ tab: 'NOPE', label: 'X', layout: 'git' }, { tab: 'MAP', label: 'GIT', layout: 'git' }] });
-    assert.equal(problems.length, 1);
-    assert.deepEqual(got.find((tab) => tab.label === 'MAP').pages.map((page) => page.label), ['TREE', 'SESSIONS', 'GIT']);
+    const { tabs: got, problems } = tabsOf({ pages: [{ tab: 'NOPE', label: 'X', layout: 'git' }, { tab: 'MAP', label: 'GIT', layout: 'git' }, { tab: 'MAP', label: 'GIT', layout: 'gitlog' }] });
+    assert.deepEqual(problems, ['pages[0].tab: no tab "NOPE" (tabs: TERM, STAT, INV, DATA, MAP, RADIO); this inner tab is not used', 'pages[2]: MAP > GIT is set by pages[1] already; this inner tab is not used']);
+    assert.deepEqual(got.find((tab) => tab.label === 'MAP').pages.at(-1), { label: 'GIT', layout: 'git' });
+    const off = tabsOf({ radio: { enabled: false }, pages: [{ tab: 'RADIO', label: 'X', layout: 'git' }] });
+    assert.deepEqual(off.problems, []);
+    assert.equal(JSON.stringify(off.tabs), JSON.stringify(createTabs(settings({ radio: { enabled: false } }))));
   }
   // An entry without a layout keeps the layout of the inner tab it replaces; a new inner tab needs one.
   {
     const chat = createTabs(settings({ pages: [{ tab: 'TERM', label: 'CHAT', focus: 'panels' }] })).find((tab) => tab.label === 'TERM').pages[0];
     const plainChat = createTabs(DEFAULT_CONFIG).find((tab) => tab.label === 'TERM').pages[0];
     assert.deepEqual(chat, { ...plainChat, focus: 'panels' });
-    assert.deepEqual(tabsOf({ pages: [{ tab: 'DATA', label: 'NEW', focus: 'panels' }] }).problems, ['pages[0].layout: a new inner tab "NEW" needs a layout; this inner tab is not used']);
+    // A new inner tab without a layout is there, showing LAYOUT ERROR.
+    const unplaced = tabsOf({ pages: [{ tab: 'DATA', label: 'NEW', focus: 'panels' }] });
+    assert.deepEqual(unplaced.problems, ['pages[0].layout: a new inner tab "NEW" needs a layout; shown as LAYOUT ERROR']);
+    assert.deepEqual(unplaced.tabs.find((tab) => tab.label === 'DATA').pages.at(-1), { label: 'NEW', layout: { error: 'LAYOUT ERROR: pages[0]: a new inner tab "NEW" needs a layout', raw: undefined }, focus: 'panels' });
     assert.equal(settings({ $schema: 'https://example/config.schema.json' }).pages.length, 0, '$schema is allowed and ignored');
+  }
+  // primary: kept from the inner tab an entry replaces unless the entry sets it, also with a layout.
+  {
+    const prompt = (value) => createTabs(settings(value)).find((tab) => tab.label === 'INV').pages[0];
+    assert.equal(prompt({}).primary, 'prompttext');
+    assert.equal(prompt({ pages: [{ tab: 'INV', label: 'PROMPT', focus: 'panels' }] }).primary, 'prompttext');
+    assert.deepEqual(prompt({ pages: [{ tab: 'INV', label: 'PROMPT', primary: ['promptparts', 'prompttext'] }] }).primary, ['promptparts', 'prompttext']);
+    assert.equal(prompt({ pages: [{ tab: 'INV', label: 'PROMPT', layout: 'prompttext' }] }).primary, 'prompttext');
+    assert.equal(createTabs(settings({ pages: [{ tab: 'INV', label: 'NEW', layout: 'prompttext' }] })).find((tab) => tab.label === 'INV').pages.at(-1).primary, undefined, 'a new inner tab has only its own');
+    assert.equal(prompt({ pages: [{ tab: 'INV', label: 'PROMPT', layout: { row: ['promptparts', { panel: 'prompttext', size: '50%' }] }, primary: 'prompttext' }] }).primary, 'prompttext');
+    assert.deepEqual(tabsOf({ pages: [{ tab: 'INV', label: 'PROMPT', primary: 'nope' }] }).problems, ['pages[0].primary: no panel "nope"; ignored']);
+    assert.equal(tabsOf({ pages: [{ tab: 'INV', label: 'PROMPT', primary: 'nope' }] }).tabs.find((tab) => tab.label === 'INV').pages[0].primary, 'prompttext');
+    for (const primary of ['', [], [''], [1], 1]) assert.match(parseConfig({ pages: [{ tab: 'INV', label: 'PROMPT', primary }] }).problems.join(), /pages\[0\]\.primary: must be a panel id/);
   }
   // Built-in panels can be rearranged with the same grammar.
   assert.equal(createTabs(settings({ pages: [{ tab: 'MAP', label: 'TREE', layout: 'tree' }] })).find((tab) => tab.label === 'MAP').pages[0].layout, 'tree');
@@ -269,6 +305,29 @@ export default async function () {
         assert.throws(() => resolveCommand('none', posixEnv, 'linux'), /command not found: none/);
       }
     } finally { rmSync(dir, { recursive: true, force: true }); }
+    // The user's shell: SHELL first on every platform, then PowerShell on Windows, the login shell, /bin/sh.
+    const never = () => assert.fail('not asked');
+    assert.equal(defaultShell({ SHELL: 'C:\\pwsh.exe' }, 'win32', never), 'C:\\pwsh.exe');
+    assert.equal(defaultShell({ SHELL: '/bin/zsh' }, 'linux', never), '/bin/zsh');
+    assert.equal(defaultShell({ SHELL: '' }, 'darwin', () => '/bin/fish'), '/bin/fish');
+    assert.equal(defaultShell({}, 'linux', () => null), '/bin/sh', 'no login shell');
+    assert.equal(defaultShell({}, 'linux', () => { throw new Error('no such user'); }), '/bin/sh', 'no entry for the user');
+    {
+      // On Windows, PowerShell 7, then Windows PowerShell, on PATH only: not in the working folder.
+      const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+      const shells = mkdtempSync(join(process.env.PI_SCRATCHPAD, 'shells-'));
+      const cwd = process.cwd();
+      try {
+        for (const name of ['seven', 'five', 'here']) mkdirSync(join(shells, name));
+        writeFileSync(join(shells, 'seven', 'pwsh.exe'), ''); writeFileSync(join(shells, 'five', 'powershell.exe'), ''); writeFileSync(join(shells, 'here', 'pwsh.exe'), '');
+        process.chdir(join(shells, 'here'));
+        const env = (...dirs) => ({ Path: dirs.map((dir) => join(shells, dir)).join(';'), PATHEXT: '.COM;.EXE' });
+        const same = (actual, expected) => assert.equal(actual.toLowerCase(), expected.toLowerCase());
+        same(defaultShell(env('five', 'seven'), 'win32', never), join(shells, 'seven', 'pwsh.exe'));
+        same(defaultShell(env('five'), 'win32', never), join(shells, 'five', 'powershell.exe'));
+        assert.throws(() => defaultShell(env(), 'win32', never), /command not found: powershell/, 'the working folder is not looked in');
+      } finally { process.chdir(cwd); rmSync(shells, { recursive: true, force: true }); }
+    }
     // The spawn the sessions get: resolved commands, and node-pty's own ConPTY on Windows.
     const calls = [];
     const record = (file, args, options) => { calls.push({ file, args, options }); return fakePty(); };
@@ -331,6 +390,15 @@ export default async function () {
     unix.writeBinary(Uint8Array.of(0x84));
     assert.equal(closed.length, 1);
     assert.equal(sessionSpawn(() => fakePty(), 'win32')('C:/Windows/System32/cmd.exe', [], {}).writeBinary, undefined, 'none on Windows');
+  }
+
+  // --- a terminal without a command starts the user's shell, without arguments
+  {
+    const loader = fakeLoader();
+    const session = new TerminalSession({ args: [], theme: 'native' }, loader.load, () => '.', () => {});
+    session.resize(20, 5); await tick();
+    assert.deepEqual([loader.spawned[0].file, loader.spawned[0].args], [defaultShell(), []]);
+    session.dispose();
   }
 
   // --- mouse reports in the legacy form past column 95, and after the program exits
@@ -574,8 +642,10 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   };
   const shortcuts = new Map();
   let editor;
+  const notices = [];
   const ctx = { hasUI: true, mode: 'tui', cwd: 'C:/project', ui: {
     theme,
+    notify: (message, type) => notices.push([message, type]),
     onTerminalInput: (fn) => screen.addInputListener(fn),
     getEditorText: () => editor.getText(), setWorkingVisible() {},
     setEditorComponent(factory) {
@@ -587,12 +657,18 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   const emit = (name, event = {}) => { for (const fn of handlers.get(name) ?? []) fn(event, ctx); };
   const terminals = { git: { command: 'g', args: [], theme: 'pie-boy' }, sh: { command: 's', args: [], theme: 'native' } };
   registerTerminalPanels(terminals);
+  /** Where the shell keeps moved boundaries: records them, and fails with `fail` when it is set. */
+  const sizes = { saved: [], fail: undefined, resized(tab, page, path, size) {
+    sizes.saved.push([tab, page.label, path, size]);
+    return sizes.fail ? Promise.reject(new Error(sizes.fail)) : Promise.resolve();
+  } };
   const shell = createShell(pi, [
     { label: 'TERM', pages: [{ label: 'CHAT', layout: 'transcript' }, { label: 'BASH', layout: { row: ['transcript', { panel: 'term:sh', size: '50%' }] } }] },
     { label: 'DATA', pages: [{ label: 'GIT', layout: 'term:git' }, { label: 'EDITOR FIRST', layout: 'term:git', focus: 'editor' }] },
     { label: 'MAP', pages: [{ label: 'PANELS FIRST', layout: { row: ['transcript', { panel: 'term:sh', size: '50%' }] }, focus: 'panels' }] },
     { label: 'INV', pages: [{ label: 'TWO', layout: { row: ['term:git', { panel: 'term:sh', size: '50%' }] } }] },
-  ]);
+    { label: 'STAT', pages: [{ label: 'BROKEN', layout: { row: ['transcript', { error: 'NO PANEL: term:gone', raw: 'term:gone', size: '40%' }] } }] },
+  ], undefined, undefined, sizes);
   const loader = fakeLoader();
   setupTerminals(pi, shell.features, terminals, loader.load);
   setupInput(pi, shell);
@@ -755,6 +831,22 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   assert.ok(has(frame(), 'FAILED'));
   click(0, 5, qy + 2);
   assert.equal(shell.focusedId(), 'term:git');
+  // Moving a boundary keeps the part's new share, to the cell (60 + 3 of 120 columns);
+  // a size that is not kept is told, and the boundary stays where it was moved.
+  const rule = frame()[qy + 2].indexOf('│');
+  assert.ok(rule > 0);
+  mouse(0, rule, qy + 2); mouse(32, rule - 3, qy + 2); mouse(0, rule - 3, qy + 2, 'm');
+  assert.deepEqual(sizes.saved, [['INV', 'TWO', ['row', 1], '52.5%']]);
+  assert.equal(frame()[qy + 2].indexOf('│'), rule - 3);
+  sizes.fail = 'cannot be written (EACCES)';
+  mouse(0, rule - 3, qy + 2); mouse(32, rule - 4, qy + 2); mouse(0, rule - 4, qy + 2, 'm');
+  await tick();
+  assert.deepEqual(sizes.saved.at(-1), ['INV', 'TWO', ['row', 1], '53%'], '64 of 120');
+  assert.deepEqual(notices.at(-1), ['pie-boy: the new size is not saved: cannot be written (EACCES)', 'warning']);
+  assert.equal(frame()[qy + 2].indexOf('│'), rule - 4);
+  // A part that cannot be shown shows why in its place; the transcript beside it stays.
+  shell.selectTab(4);
+  assert.ok(has(frame(), 'NO PANEL: term:gone') && has(frame(), 'Pi transcript'));
   emit('session_shutdown', { reason: 'new' });
   assert.equal(sh.pty.killed, 1, 'shutdown kills the running program');
 }

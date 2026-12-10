@@ -16,6 +16,17 @@ const pi = {
 // Observe the real bootstrap call without replacing its renderer implementation.
 const artCalls = [];
 let restoreArt;
+// The shell gets where moved boundaries are kept.
+const shellCalls = [];
+let restoreShell;
+if (scenario === 'default') {
+  await load('shell/controller.ts');
+  const path = Object.keys(jiti.cache).find(p => p.replaceAll('\\', '/').endsWith('/shell/controller.ts'));
+  const exports = jiti.cache[path].exports;
+  const original = exports.createShell;
+  exports.createShell = (...args) => { shellCalls.push(args); return original(...args); };
+  restoreShell = () => { exports.createShell = original; };
+}
 if (scenario === 'autoNoKitty' || scenario === 'default') {
   await load('panels/status-art.ts');
   const path = Object.keys(jiti.cache).find(p => p.replaceAll('\\', '/').endsWith('/panels/status-art.ts'));
@@ -26,7 +37,11 @@ if (scenario === 'autoNoKitty' || scenario === 'default') {
 }
 const factory = (await load('index.ts')).default;
 try { await factory(pi); }
-finally { restoreArt?.(); }
+finally { restoreArt?.(); restoreShell?.(); }
+if (scenario === 'default') {
+  assert.equal(shellCalls.length, 1);
+  assert.equal(typeof shellCalls[0][4]?.resized, 'function', 'the shell gets a size store');
+}
 if (scenario === 'invalidPrint') {
   // Without a UI, the warning goes to stderr, once.
   const tell = handlers.get('session_start').find(fn => fn.toString().includes('piKeyProblems'));
@@ -46,7 +61,7 @@ if (scenario === 'badPage') {
   const notes = [];
   await tell({}, { mode: 'print', hasUI: true, ui: { notify: (message) => notes.push(message) } });
   assert.equal(notes.length, 1);
-  assert.match(notes[0], /config\.json: pages\[0\]\.layout: no panel "term:none"; this inner tab is not used/);
+  assert.match(notes[0], /config\.json: pages\[0\]\.layout: no panel "term:none"; shown as NO PANEL/);
 }
 if (scenario === 'movedKey' || scenario === 'default') {
   // A panel's own keys are checked where the panel is, as the real panels say; the default keys have no problems.
@@ -85,7 +100,7 @@ if (scenario === 'autoNoKitty' || scenario === 'default') {
 const files = Object.keys(jiti.cache).map(p => p.replaceAll('\\', '/'));
 const loaded = path => files.some(p => p.endsWith('/' + path));
 const expectLoaded = (paths, yes) => paths.forEach(path => assert.equal(loaded(path), yes, `${scenario}: ${path}, loaded=${loaded(path)}`));
-const optional = ['features/terminals.ts', 'panels/terminal.ts', 'state/terminal.ts', 'features/logo.ts', 'panels/status-art.ts', 'pixel-art.ts', 'features/radio.ts', 'panels/radio.ts', 'panels/thinking.ts', 'panels/tool-list.ts', 'features/quests.ts', 'panels/quests.ts', 'state/quests.ts'];
+const optional = ['features/terminals.ts', 'panels/terminal.ts', 'state/terminal.ts', 'features/logo.ts', 'panels/status-art.ts', 'pixel-art.ts', 'features/radio.ts', 'panels/radio.ts', 'features/quests.ts', 'panels/quests.ts', 'state/quests.ts'];
 if (scenario === 'invalid' || scenario === 'invalidPrint') {
   // radio.enabled was not right: RADIO is on, as by default.
   expectLoaded(['layout.ts', 'features/tools.ts', 'panels/index.ts', 'features/radio.ts', 'panels/radio.ts'], true);
@@ -98,7 +113,6 @@ if (scenario === 'invalid' || scenario === 'invalidPrint') {
     assert.ok(!files.some(p => /imagescript|node-speaker|naudiodon|@discordjs\/opus|@kmamal\/sdl|prism-media|@distube\/ytdl-core/i.test(p)));
     assert.ok(!process.moduleLoadList.some(name => /discordjs|kmamal|opus|sdl/i.test(name)));
     assert.ok(handlers.has('tool_execution_start'));
-    assert.ok(!handlers.has('message_update'));
     assert.ok(!existsSync(todo));
     // Test precisely the disabled-radio callback, not the unrelated TUI bootstrap.
     const cleanup = handlers.get('session_start').find(fn => fn.toString().includes('stopRadio'));
@@ -125,10 +139,10 @@ if (scenario === 'invalid' || scenario === 'invalidPrint') {
     assert.ok(!existsSync(todo));
   } else if (scenario === 'autoNoKitty') {
     expectLoaded(['features/logo.ts', 'panels/status-art.ts', 'pixel-art.ts'], true);
-    expectLoaded(['features/radio.ts', 'panels/radio.ts', 'panels/thinking.ts', 'panels/tool-list.ts', 'features/quests.ts', 'panels/quests.ts', 'state/quests.ts'], false);
+    expectLoaded(['features/radio.ts', 'panels/radio.ts', 'features/quests.ts', 'panels/quests.ts', 'state/quests.ts'], false);
     assert.ok(!existsSync(todo));
   } else if (scenario === 'default') {
-    expectLoaded(['features/logo.ts', 'panels/status-art.ts', 'pixel-art.ts', 'features/radio.ts', 'panels/radio.ts', 'panels/thinking.ts', 'panels/tool-list.ts'], true);
+    expectLoaded(['features/logo.ts', 'panels/status-art.ts', 'pixel-art.ts', 'features/radio.ts', 'panels/radio.ts'], true);
     expectLoaded(['features/quests.ts', 'state/quests.ts', 'panels/quests.ts'], false);
     assert.ok(!existsSync(todo));
   } else if (scenario === 'quest') {

@@ -15,7 +15,8 @@
  * Mouse events go to the program only while it asked for them (mouse tracking), in
  * the form it asked for; the emulator decides both (TerminalSession.mouse).
  */
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, statSync } from "node:fs";
+import { userInfo } from "node:os";
 import { extname, isAbsolute, join } from "node:path";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { Terminal } from "@xterm/headless";
@@ -98,7 +99,12 @@ export function resolveCommand(command: string, env: NodeJS.ProcessEnv = process
     const runnable = own !== "" && extensions.some((extension) => extension.toUpperCase() === own);
     return runnable ? ["", ...extensions] : extensions;
   };
-  /** Whether `file` is a file this platform starts: any file on Windows (its extension decides), an executable one elsewhere. */
+  /**
+   * Whether `file` is a file this platform starts: any file on Windows (its extension
+   * decides), an executable one elsewhere. On Windows an app execution alias (the
+   * programs of the Store in WindowsApps, PowerShell 7 among them) cannot be followed,
+   * and Node sees a link; Windows starts it.
+   */
   const startable = (file: string): boolean => {
     try {
       if (!statSync(file).isFile()) return false;
@@ -106,7 +112,12 @@ export function resolveCommand(command: string, env: NodeJS.ProcessEnv = process
       return true;
     } catch {
       // Not there, or not to be executed. A directory that cannot be read is skipped too.
-      return false;
+      if (!windows) return false;
+      try {
+        return lstatSync(file).isSymbolicLink();
+      } catch {
+        return false;
+      }
     }
   };
   for (const dir of variable("PATH").split(windows ? ";" : ":").filter(Boolean)) {
@@ -116,6 +127,36 @@ export function resolveCommand(command: string, env: NodeJS.ProcessEnv = process
     }
   }
   throw new Error(`command not found: ${command}`);
+}
+
+/**
+ * The shell a terminal without `command` starts: SHELL when it is set (tmux does so too,
+ * and on Windows it is the only place a user names a shell); else on Windows PowerShell 7
+ * (pwsh), then Windows PowerShell, found on PATH as resolveCommand finds a command (not in
+ * the working folder, where `where` looks first), and elsewhere the user's login shell
+ * (the password database), then /bin/sh. cmd.exe (COMSPEC) is not taken: Windows Terminal
+ * and VS Code open PowerShell by default too. Throws when Windows has no PowerShell on PATH.
+ */
+export function defaultShell(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  loginShell: () => string | null = () => userInfo().shell,
+): string {
+  if (env.SHELL) return env.SHELL;
+  if (platform === "win32") {
+    try {
+      return resolveCommand("pwsh", env, platform);
+    } catch {
+      return resolveCommand("powershell", env, platform);
+    }
+  }
+  let shell: string | null = null;
+  try {
+    shell = loginShell();
+  } catch {
+    // A user without an entry in the password database has no login shell.
+  }
+  return shell || "/bin/sh";
 }
 
 /**
@@ -380,7 +421,7 @@ export class TerminalSession {
     try {
       const spawn = await this.loadPty();
       if (generation !== this.generation) return;
-      pty = spawn(this.config.command, this.config.args, {
+      pty = spawn(this.config.command ?? defaultShell(), this.config.args, {
         name: "xterm-256color",
         cols: this.cols,
         rows: this.rows,

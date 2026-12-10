@@ -33,7 +33,13 @@ export default async function () {
   }
   assert.deepEqual(schema.properties.keybindings.propertyNames.enum, Object.keys(PIE_BOY_BINDINGS));
   assert.deepEqual(schema.$defs.panel.anyOf[0].enum.slice().sort(), ['transcript', ...builtIn].sort());
-  assert.deepEqual(Object.keys(schema.properties.pages.items.properties).sort(), ['focus', 'label', 'layout', 'tab']);
+  assert.deepEqual(Object.keys(schema.properties.pages.items.properties).sort(), ['focus', 'label', 'layout', 'primary', 'tab']);
+  // primary: a panel id or a non-empty list of them, in the schema and to pie-boy.
+  const primary = schema.properties.pages.items.properties.primary.anyOf;
+  assert.deepEqual(primary, [{ $ref: '#/$defs/panel' }, { type: 'array', minItems: 1, items: { $ref: '#/$defs/panel' } }]);
+  for (const [value, ok] of [['git', true], [['git', 'gitlog'], true], [[], false], ['', false], [1, false]]) {
+    assert.equal(accepts({ pages: [{ tab: 'DATA', label: 'GIT', primary: value }] }), ok, JSON.stringify(value));
+  }
   const { createTabs } = await load('layout.ts');
   assert.deepEqual(schema.properties.pages.items.properties.tab.enum, createTabs(DEFAULT_CONFIG).map((tab) => tab.label));
   // Each enumerated value, and a value next to them, gets the same verdict from pie-boy.
@@ -47,15 +53,18 @@ export default async function () {
     for (const value of ['other', 'Panels', '']) assert.ok(!accepts(config(value)), value);
   }
   assert.deepEqual(Object.keys(schema.properties.terminals.additionalProperties.properties).sort(), ['args', 'command', 'theme']);
+  // command may be left out (the user's shell), but not when there are args.
+  assert.equal(schema.properties.terminals.additionalProperties.required, undefined);
+  assert.deepEqual(schema.properties.terminals.additionalProperties.dependentRequired, { args: ['command'] });
+  assert.ok(accepts({ terminals: { x: {} } }));
+  assert.ok(!accepts({ terminals: { x: { args: [] } } }));
 
-  // Each row and column has exactly one part without a size, as screen/layout-rules.ts checks.
+  // A row or column may have any number of parts without a size, in the schema and to pie-boy.
   for (const kind of ['row', 'column']) {
     const parts = schema.$defs.node.anyOf.find((option) => option.properties?.[kind]).properties[kind];
-    assert.equal(parts.minContains, 1);
-    assert.equal(parts.maxContains, 1);
-    assert.deepEqual(parts.contains, { anyOf: [{ type: 'string' }, { type: 'object', not: { required: ['size'] } }] });
+    assert.deepEqual([parts.contains, parts.minContains, parts.maxContains], [undefined, undefined, undefined]);
   }
-  for (const [layout, ok] of [[{ row: ['git', { panel: 'gitlog', size: '30%' }] }, true], [{ row: ['git', 'gitlog'] }, false], [{ column: [{ panel: 'git', size: '50%' }, { panel: 'gitlog', size: '50%' }] }, false]]) {
+  for (const [layout, ok] of [[{ row: ['git', { panel: 'gitlog', size: '30%' }] }, true], [{ row: ['git', 'gitlog'] }, true], [{ column: [{ panel: 'git', size: '50%' }, { panel: 'gitlog', size: '50%' }] }, true], [{ row: [] }, false]]) {
     assert.equal(accepts({ pages: [{ tab: 'DATA', label: 'X', layout }] }), ok, JSON.stringify(layout));
   }
   const namePattern = schema.properties.terminals.propertyNames.pattern;

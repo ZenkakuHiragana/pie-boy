@@ -3,7 +3,7 @@ import { extname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { parseJsonText } from "./jsonc.ts";
 import { parseKeybindings, type KeybindingsConfig } from "./keybindings.ts";
-import { type Arrangement, arrangementPanels, type LayoutNode, type PageFocus, type Share } from "./screen/layout-rules.ts";
+import { type Arrangement, type LayoutNode, type PageFocus, type Share, shareFraction } from "./screen/layout-rules.ts";
 
 export type { PageFocus };
 
@@ -12,8 +12,9 @@ export type { PageFocus };
  * "term:" followed by its name in `terminals` (term:lazygit); `pages` places it.
  */
 export interface TerminalConfig {
-  /** The program, found on PATH as the platform finds it. */
-  command: string;
+  /** The program, found on PATH as the platform finds it; without it, the user's shell (defaultShell in state/terminal.ts). */
+  command?: string;
+  /** Always empty without `command`: arguments are a shell's own, and the user's shell differs between machines. */
   args: string[];
   /** "pie-boy" draws its colours with the theme's colours that mean the same (state/terminal-render.ts); "native" as the program asks. */
   theme: "pie-boy" | "native";
@@ -21,21 +22,21 @@ export interface TerminalConfig {
 
 /**
  * An inner tab to put in one of the tabs layout.ts defines: it replaces the tab's
- * inner tab of the same label, or comes after its last one. The layout is written
- * as in layout.ts; an entry that replaces an inner tab may leave it out to keep that
- * inner tab's layout, and set only `focus`.
+ * inner tab of the same label, or comes after its last one. The layout and `primary`
+ * are written as in layout.ts; what an entry that replaces an inner tab leaves out
+ * (`layout`, `focus`, `primary`) is kept from that inner tab.
  */
 export interface PageConfig {
   tab: string;
   label: string;
   layout?: Arrangement;
   focus?: PageFocus;
+  primary?: string | string[];
 }
 
 export interface PieBoyConfig {
   stat: { art: "auto" | "pixel-art" | "off"; kitty: boolean };
   radio: { enabled: boolean };
-  chat: { thinking: boolean; toolLog: boolean };
   quest: { enabled: boolean };
   keybindings: KeybindingsConfig;
   terminals: Record<string, TerminalConfig>;
@@ -45,7 +46,6 @@ export interface PieBoyConfig {
 export const DEFAULT_CONFIG: PieBoyConfig = {
   stat: { art: "auto", kitty: true },
   radio: { enabled: true },
-  chat: { thinking: true, toolLog: true },
   quest: { enabled: false },
   keybindings: {},
   terminals: {},
@@ -96,9 +96,10 @@ function terminal(name: string, value: unknown): TerminalConfig {
   const path = "terminals." + name;
   if (!TERMINAL_NAME.test(name)) throw new Error(path + ": a terminal name has letters, digits, - and _, and starts with a letter or digit");
   const entry = entryObject(value, path, ["command", "args", "theme"]);
-  const command = text(entry.command, path + ".command");
+  const command = Object.hasOwn(entry, "command") ? text(entry.command, path + ".command") : undefined;
   let args: string[] = [];
   if (Object.hasOwn(entry, "args")) {
+    if (command === undefined) throw new Error(path + '.args: needs "command"; without it the user\'s shell starts, which differs between machines');
     if (!Array.isArray(entry.args) || !entry.args.every((arg) => typeof arg === "string")) throw new Error(path + ".args: must be an array of strings");
     args = [...entry.args];
   }
@@ -107,50 +108,92 @@ function terminal(name: string, value: unknown): TerminalConfig {
     if (entry.theme !== "pie-boy" && entry.theme !== "native") throw new Error(path + '.theme: must be "pie-boy" or "native"');
     theme = entry.theme;
   }
-  return { command, args, theme };
+  return command === undefined ? { args, theme } : { command, args, theme };
 }
 
-/** A layout node's shape; arrangement checks its rules. */
-function layoutNode(value: unknown, path: string): LayoutNode {
-  if (typeof value === "string") return text(value, path);
-  const keys = typeof value === "object" && value !== null ? Object.keys(value) : [];
-  const kind = (["panel", "row", "column"] as const).find((key) => keys.includes(key));
-  if (!kind) throw new Error(path + ": must be a panel id or an object with panel, row or column");
-  const node = entryObject(value, path, [kind, "size"]);
+/** Tell `problems` of each key of `object` not in `allowed`, which is ignored. `path` is "" for the file's top. */
+function ignoreOthers(object: Record<string, unknown>, path: string, allowed: readonly string[], problems: string[]): void {
+  for (const key of Object.keys(object)) if (!allowed.includes(key)) problems.push((path ? path + "." : "") + key + ": no such setting; ignored");
+}
+
+/**
+ * A layout node as the file has it. What is wrong stays where it is, so that the rest of
+ * the layout (the transcript, for one) is shown: a part that cannot be shown as written
+ * becomes a LayoutError, shown in its place, and a size that is not a share is ignored.
+ * `seen`: the panels named so far in this layout, of which one is shown once. `problems`
+ * is told each.
+ */
+function layoutNode(value: unknown, path: string, seen: Set<string>, problems: string[]): LayoutNode {
+  const broken = (why: string, size?: Share): LayoutNode => {
+    problems.push(path + why + "; shown as LAYOUT ERROR");
+    return { error: "LAYOUT ERROR: " + path + why, raw: value, ...(size === undefined ? {} : { size }) };
+  };
+  const panel = (id: string, size?: Share): LayoutNode => {
+    if (seen.has(id)) return broken(": panel " + JSON.stringify(id) + " appears twice in one layout", size);
+    seen.add(id);
+    return size === undefined ? id : { panel: id, size };
+  };
+  if (typeof value === "string" && value !== "") return panel(value);
+  const node = plainObject(value);
+  const kinds = (["panel", "row", "column"] as const).filter((key) => node && Object.hasOwn(node, key));
+  if (!node || kinds.length !== 1) return broken(": must be a panel id or an object with one of panel, row or column");
+  const kind = kinds[0]!;
+  ignoreOthers(node, path, [kind, "size"], problems);
   let size: Share | undefined;
   if (Object.hasOwn(node, "size")) {
-    if (typeof node.size !== "string") throw new Error(path + '.size: must be a share such as "30%"');
-    size = node.size as Share;
+    try {
+      if (typeof node.size !== "string") throw new Error();
+      shareFraction(node.size);
+      size = node.size as Share;
+    } catch {
+      problems.push(path + '.size: must be a share between 0% and 100%, such as "30%"; ignored');
+    }
   }
   const withSize = <T extends object>(base: T) => (size === undefined ? base : { ...base, size });
-  if (kind === "panel") return withSize({ panel: text(node.panel, path + ".panel") });
+  if (kind === "panel") return typeof node.panel === "string" && node.panel !== "" ? panel(node.panel, size) : broken(".panel: must be a non-empty string", size);
   const parts = node[kind];
-  if (!Array.isArray(parts) || parts.length === 0) throw new Error(path + "." + kind + ": must be a non-empty array");
-  const children = parts.map((part, index) => layoutNode(part, path + "." + kind + "[" + index + "]"));
+  if (!Array.isArray(parts) || parts.length === 0) return broken("." + kind + ": must be a non-empty array", size);
+  const children = parts.map((part, index) => layoutNode(part, path + "." + kind + "[" + index + "]", seen, problems));
   return kind === "row" ? withSize({ row: children }) : withSize({ column: children });
 }
 
-/** A layout as the file has it, checked against the rules of layouts (layoutPanels). */
-function arrangement(value: unknown, path: string): Arrangement {
-  let result: Arrangement;
-  if (typeof value === "object" && value !== null && Object.hasOwn(value, "minWidth")) {
-    const split = entryObject(value, path, ["minWidth", "wide", "narrow"]);
-    if (typeof split.minWidth !== "number" || !Number.isInteger(split.minWidth) || split.minWidth < 1) throw new Error(path + ".minWidth: must be a positive integer");
-    result = { minWidth: split.minWidth, wide: layoutNode(split.wide, path + ".wide"), narrow: layoutNode(split.narrow, path + ".narrow") };
-  } else result = layoutNode(value, path);
-  arrangementPanels(result, path);
-  return result;
+/** A layout as the file has it, read as layoutNode reads a node. A `minWidth` that is not right is ignored, and `wide` is always shown. */
+function arrangement(value: unknown, path: string, problems: string[]): Arrangement {
+  const split = plainObject(value);
+  if (!split || !Object.hasOwn(split, "minWidth")) return layoutNode(value, path, new Set(), problems);
+  ignoreOthers(split, path, ["minWidth", "wide", "narrow"], problems);
+  let minWidth = split.minWidth;
+  if (typeof minWidth !== "number" || !Number.isInteger(minWidth) || minWidth < 1) {
+    problems.push(path + ".minWidth: must be a positive integer; wide is always shown");
+    minWidth = 0;
+  }
+  return {
+    minWidth: minWidth as number,
+    wide: layoutNode(split.wide, path + ".wide", new Set(), problems),
+    narrow: layoutNode(split.narrow, path + ".narrow", new Set(), problems),
+  };
 }
 
-/** One entry of `pages`; throws at what is not right. */
-function page(value: unknown, index: number): PageConfig {
+/**
+ * One entry of `pages`, the `index`th. Throws when it names no inner tab (not an
+ * object, or no `tab` or `label`); what else is not right is ignored or, in the layout,
+ * shown where it is, and `problems` is told.
+ */
+function page(value: unknown, index: number, problems: string[]): PageConfig {
   const path = "pages[" + index + "]";
-  const entry = entryObject(value, path, ["tab", "label", "layout", "focus"]);
+  const entry = entryObject(value, path);
   const result: PageConfig = { tab: text(entry.tab, path + ".tab"), label: text(entry.label, path + ".label") };
-  if (Object.hasOwn(entry, "layout")) result.layout = arrangement(entry.layout, path + ".layout");
+  ignoreOthers(entry, path, ["tab", "label", "layout", "focus", "primary"], problems);
+  if (Object.hasOwn(entry, "layout")) result.layout = arrangement(entry.layout, path + ".layout", problems);
   if (Object.hasOwn(entry, "focus")) {
-    if (entry.focus !== "editor" && entry.focus !== "panels") throw new Error(path + '.focus: must be "editor" or "panels"');
-    result.focus = entry.focus;
+    if (entry.focus === "editor" || entry.focus === "panels") result.focus = entry.focus;
+    else problems.push(path + '.focus: must be "editor" or "panels"; ignored');
+  }
+  if (Object.hasOwn(entry, "primary")) {
+    const primary = entry.primary;
+    if (typeof primary === "string" && primary !== "") result.primary = primary;
+    else if (Array.isArray(primary) && primary.length > 0 && primary.every((id) => typeof id === "string" && id !== "")) result.primary = [...primary];
+    else problems.push(path + ".primary: must be a panel id or a non-empty array of them; ignored");
   }
   return result;
 }
@@ -163,7 +206,7 @@ export function parseConfig(value: unknown): { config: PieBoyConfig; problems: s
   const problems: string[] = [];
   const config: PieBoyConfig = {
     stat: { ...DEFAULT_CONFIG.stat }, radio: { ...DEFAULT_CONFIG.radio },
-    chat: { ...DEFAULT_CONFIG.chat }, quest: { ...DEFAULT_CONFIG.quest }, keybindings: {},
+    quest: { ...DEFAULT_CONFIG.quest }, keybindings: {},
     terminals: {}, pages: [],
   };
   /** The section at `path`, with only the keys `allowed`; a problem for anything else. */
@@ -173,9 +216,7 @@ export function parseConfig(value: unknown): { config: PieBoyConfig; problems: s
       problems.push(path ? path + ": must be an object; its settings keep their defaults" : "the file must hold an object; the defaults are used");
       return undefined;
     }
-    for (const key of Object.keys(object)) {
-      if (!allowed.includes(key)) problems.push((path ? path + "." : "") + key + ": no such setting; ignored");
-    }
+    ignoreOthers(object, path, allowed, problems);
     return object;
   };
   const setting = <T>(object: Record<string, unknown>, path: string, key: string, valid: (value: unknown) => value is T, what: string, use: (value: T) => void, fallback: unknown): void => {
@@ -188,7 +229,7 @@ export function parseConfig(value: unknown): { config: PieBoyConfig; problems: s
   const isArt = (value: unknown): value is PieBoyConfig["stat"]["art"] => value === "auto" || value === "pixel-art" || value === "off";
 
   // $schema names the file's schema for an editor, as in Pi's settings.json.
-  const root = section(value, "", ["$schema", "stat", "radio", "chat", "quest", "keybindings", "terminals", "pages"]);
+  const root = section(value, "", ["$schema", "stat", "radio", "quest", "keybindings", "terminals", "pages"]);
   if (!root) return { config, problems };
   if (Object.hasOwn(root, "stat")) {
     const stat = section(root.stat, "stat", ["art", "kitty"]);
@@ -201,19 +242,12 @@ export function parseConfig(value: unknown): { config: PieBoyConfig; problems: s
     const radio = section(root.radio, "radio", ["enabled"]);
     if (radio) setting(radio, "radio", "enabled", isBoolean, "true or false", (enabled) => { config.radio.enabled = enabled; }, DEFAULT_CONFIG.radio.enabled);
   }
-  if (Object.hasOwn(root, "chat")) {
-    const chat = section(root.chat, "chat", ["thinking", "toolLog"]);
-    if (chat) {
-      setting(chat, "chat", "thinking", isBoolean, "true or false", (thinking) => { config.chat.thinking = thinking; }, DEFAULT_CONFIG.chat.thinking);
-      setting(chat, "chat", "toolLog", isBoolean, "true or false", (toolLog) => { config.chat.toolLog = toolLog; }, DEFAULT_CONFIG.chat.toolLog);
-    }
-  }
   if (Object.hasOwn(root, "quest")) {
     const quest = section(root.quest, "quest", ["enabled"]);
     if (quest) setting(quest, "quest", "enabled", isBoolean, "true or false", (enabled) => { config.quest.enabled = enabled; }, DEFAULT_CONFIG.quest.enabled);
   }
   if (Object.hasOwn(root, "keybindings")) config.keybindings = parseKeybindings(root.keybindings, problems);
-  // A terminal or an inner tab with anything not right is not used; the others are.
+  // A terminal with anything not right is not used, and an inner tab whose entry names none (page); the others are.
   const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
   if (Object.hasOwn(root, "terminals")) {
     const names = plainObject(root.terminals);
@@ -230,7 +264,7 @@ export function parseConfig(value: unknown): { config: PieBoyConfig; problems: s
     if (!Array.isArray(root.pages)) problems.push("pages: must be an array; no inner tab is added or changed");
     for (const [index, value] of (Array.isArray(root.pages) ? root.pages : []).entries()) {
       try {
-        config.pages.push(page(value, index));
+        config.pages.push(page(value, index, problems));
       } catch (error) {
         problems.push(message(error) + "; this inner tab is not used");
       }
@@ -240,10 +274,25 @@ export function parseConfig(value: unknown): { config: PieBoyConfig; problems: s
 }
 
 /**
+ * The config files in `folder`, in the order of CONFIG_FILES: the first is the one read.
+ * A link that leads nowhere, or a file that cannot be looked at, is one too (it cannot be read).
+ */
+export function configFiles(folder: string): string[] {
+  return CONFIG_FILES.map((name) => join(folder, name)).filter((file) => {
+    try {
+      lstatSync(file);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== "ENOENT";
+    }
+  });
+}
+
+/**
  * The value in a config file's text, by the file's extension; throws when the text is not
  * of its format. A key written twice in one object has the later value, and `note` is told.
  */
-async function parseText(file: string, text: string, note: (message: string) => void): Promise<unknown> {
+export async function parseText(file: string, text: string, note: (message: string) => void): Promise<unknown> {
   // Editors on Windows may begin a UTF-8 file with a byte order mark.
   const body = text.startsWith("\uFEFF") ? text.slice(1) : text;
   const extension = extname(file);
@@ -293,15 +342,7 @@ export async function readConfig(agentDir = getAgentDir()): Promise<{ config: Pi
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return none;
     return { ...none, warnings: [folder + ": cannot be read (" + (error instanceof Error ? error.message : String(error)) + "); the defaults are used"] };
   }
-  // A file there, also a link that leads nowhere or one that cannot be looked at (which cannot be read).
-  const present = CONFIG_FILES.map((name) => join(folder, name)).filter((file) => {
-    try {
-      lstatSync(file);
-      return true;
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code !== "ENOENT";
-    }
-  });
+  const present = configFiles(folder);
   const file = present[0];
   if (file === undefined) return none;
   const warnings = present.slice(1).map((other) => other + ": not read; " + file + " is used");

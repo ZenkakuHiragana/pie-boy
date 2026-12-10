@@ -33,18 +33,6 @@
         }
       }
     },
-    "chat": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "thinking": {
-          "type": "boolean"
-        },
-        "toolLog": {
-          "type": "boolean"
-        }
-      }
-    },
     "quest": {
       "type": "object",
       "additionalProperties": false,
@@ -114,16 +102,20 @@
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "command"
-        ],
+        "dependentRequired": {
+          "args": [
+            "command"
+          ]
+        },
         "properties": {
           "command": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "The program, found on PATH. Without it, your shell: SHELL, else PowerShell on Windows and your login shell elsewhere."
           },
           "args": {
             "type": "array",
+            "description": "The program's arguments; only with command.",
             "items": {
               "type": "string"
             }
@@ -171,6 +163,21 @@
               "panels"
             ],
             "description": "Who has the keys when you switch to the inner tab."
+          },
+          "primary": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/panel"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/panel"
+                }
+              }
+            ],
+            "description": "The panel Pi's scrolling keys scroll while you type; with a list, the first one on screen."
           }
         }
       }
@@ -242,7 +249,7 @@
             "size": {
               "type": "string",
               "pattern": "^0*(?:[1-9][0-9]?(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)%$",
-              "description": "A share of the terminal's width (in a row) or height (in a column), between 0% and 100%, such as \"30%\"."
+              "description": "A share of the terminal's width (in a row) or height (in a column), between 0% and 100%, such as \"30%\". Moving the boundary with the mouse writes the new share here."
             }
           }
         },
@@ -259,29 +266,12 @@
               "items": {
                 "$ref": "#/$defs/node"
               },
-              "contains": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "object",
-                    "not": {
-                      "required": [
-                        "size"
-                      ]
-                    }
-                  }
-                ]
-              },
-              "minContains": 1,
-              "maxContains": 1,
-              "description": "Parts side by side (row) or stacked (column). Exactly one part has no size; it takes the rest."
+              "description": "Parts side by side (row) or stacked (column). Parts without a size share what the others leave equally; if every part has one, the last takes the rest."
             },
             "size": {
               "type": "string",
               "pattern": "^0*(?:[1-9][0-9]?(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)%$",
-              "description": "A share of the terminal's width (in a row) or height (in a column), between 0% and 100%, such as \"30%\"."
+              "description": "A share of the terminal's width (in a row) or height (in a column), between 0% and 100%, such as \"30%\". Moving the boundary with the mouse writes the new share here."
             }
           }
         },
@@ -298,29 +288,12 @@
               "items": {
                 "$ref": "#/$defs/node"
               },
-              "contains": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "object",
-                    "not": {
-                      "required": [
-                        "size"
-                      ]
-                    }
-                  }
-                ]
-              },
-              "minContains": 1,
-              "maxContains": 1,
-              "description": "Parts side by side (row) or stacked (column). Exactly one part has no size; it takes the rest."
+              "description": "Parts side by side (row) or stacked (column). Parts without a size share what the others leave equally; if every part has one, the last takes the rest."
             },
             "size": {
               "type": "string",
               "pattern": "^0*(?:[1-9][0-9]?(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)%$",
-              "description": "A share of the terminal's width (in a row) or height (in a column), between 0% and 100%, such as \"30%\"."
+              "description": "A share of the terminal's width (in a row) or height (in a column), between 0% and 100%, such as \"30%\". Moving the boundary with the mouse writes the new share here."
             }
           }
         }

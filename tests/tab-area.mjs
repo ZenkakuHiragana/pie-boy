@@ -60,7 +60,7 @@ export default async function () {
   } };
   const emit = (name, event = {}) => { for (const fn of handlers.get(name) ?? []) fn(event, ctx); };
   const shell = createShell(pi, [
-    ...['TERM', 'STAT', 'INV', 'DATA', 'MAP'].map((label) => ({ label, layout: 'transcript' })),
+    ...['TERM', 'STAT', 'INV', 'DATA', 'MAP'].map((label) => ({ label, pages: [{ label, layout: 'transcript' }] })),
     { label: 'RADIO', pages: [
       { label: 'SEARCH', layout: { row: [{ panel: 'radiosearch', size: '50%' }, 'testrows'] } },
       { label: 'STATIONS', layout: 'nosignal' },
