@@ -176,7 +176,9 @@ export function createMarkdownQuestStore(file = questFile()): QuestStore {
 
 The user's task list is at ${JSON.stringify(file)}. How to write tasks is described at the top of the file.
 When the user asks you to add a task, puts off something they want to do, or moves to another topic without settling it or your proposal or question, read the file and add a task as described there.
-Remove a task or subtask only when the user says it is done or cancelled.`;
+When work in this conversation finishes a task or subtask, remove it once the user's next message does not reject that work, and say in that reply which one you removed.
+When part of a task remains, rewrite the task to what remains instead of removing it. When you are not sure, leave it and say so in one line.
+Do not remove a task because of work you did not see in this conversation.`;
     },
     subscribe(onChange) { watchFile(file, { interval: 500, persistent: false }, onChange); return () => unwatchFile(file, onChange); },
   };
