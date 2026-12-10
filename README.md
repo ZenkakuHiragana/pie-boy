@@ -25,7 +25,7 @@ the terminal is larger.
   - 5: MAP
   - 6: RADIO
 - Drag the rule between two panels, or the title line of the lower one, to resize
-  them. The new size is saved in the config file (see [Pages](#pages)).
+  them. The new size is saved in `pages` in the config file.
 
 ## Features
 
@@ -119,17 +119,10 @@ first-line comment:
 | `radio.enabled` | `true` | Enable RADIO and audio playback. |
 | `quest.enabled` | `false` | Enable DATA > QUEST and the agent's TODO instructions. |
 | `terminals` | `{}` | Programs to run in [terminal panels](#terminal-panels). |
-| `pages` | `[]` | Inner tabs to add or replace. See [terminal panels](#terminal-panels). |
+| `pages` | `[]` | [Inner tabs](#inner-tabs) to add or replace. |
 
-Disabled features skip loading and initializing their dedicated modules.
-
-A setting that is not right keeps its default, and the others are used. Pi starts
-anyway, and Pie-Boy shows a warning naming the file and what was not used: an
-unknown setting, a wrong value, a key written twice in one object (the later one is
-used), a file that cannot be parsed (then all defaults are used; the warning gives the
-line and column), keys that cannot work as written (below), a terminal that is not
-right (it is left out), or a mistake in an entry of `pages` (see [Pages](#pages)).
-Without a UI (print mode), the warning goes to stderr.
+A mistake in the file does not stop Pi: Pie-Boy shows a warning saying what it did
+not use, and uses the defaults instead.
 
 ### QUEST
 
@@ -139,7 +132,8 @@ file is, when to add or remove tasks, and to follow that note.
 
 ### Keybindings
 
-Add `keybindings` to `pie-boy/config.json` to change Pie-Boy's shortcuts:
+Add `keybindings` to the config file to change Pie-Boy's keys. A key or a list of
+keys replaces the defaults, and `[]` removes them:
 
 ```json
 {
@@ -150,24 +144,15 @@ Add `keybindings` to `pie-boy/config.json` to change Pie-Boy's shortcuts:
 }
 ```
 
-The format follows Pi's `keybindings.json`: a key string or array replaces an
-action's default keys, and `[]` removes its keyboard shortcuts. Omitted actions
-keep their defaults. See [keybindings.ts](keybindings.ts) for all action IDs and
-default keys.
+With the [schema](#configuration), your editor completes the action names.
 
-The warning also tells keys that cannot work as written: two actions on one key where
-both are read (only one of them runs), a tab or focus key that types a character (the
-editor could not type it), a tab or focus key that is also one of Pi's, and a panel
-key that Pi takes before the panels (such as `escape` or Pi's scrolling keys).
-
-Pi's own bindings, such as scrolling and text editing, still use Pi's
+Pi's own keys, such as scrolling and text editing, are set in Pi's
 `keybindings.json`.
 
 ### Terminal panels
 
-Run any terminal program, such as lazygit, lazydocker or a shell, in an inner tab.
-`terminals` names the programs; each becomes a panel named `term:<name>`.
-`pages` places panels on inner tabs:
+`terminals` names programs to run. Each becomes the panel `term:<name>`, which
+`pages` places on an inner tab like any other panel (see [Inner tabs](#inner-tabs)):
 
 ```json
 {
@@ -179,145 +164,67 @@ Run any terminal program, such as lazygit, lazydocker or a shell, in an inner ta
   "pages": [
     { "tab": "DATA", "label": "GIT", "layout": "term:lazygit" },
     { "tab": "DATA", "label": "DOCKER", "layout": "term:lazydocker" },
-    { "tab": "TERM", "label": "SHELL",
-      "layout": { "minWidth": 160,
-                  "wide": { "row": ["transcript", { "panel": "term:shell", "size": "45%" }] },
-                  "narrow": "term:shell" } }
+    {
+      "tab": "TERM",
+      "label": "SHELL",
+      "layout": {
+        "minWidth": 160,
+        "wide": { "row": ["transcript", { "panel": "term:shell", "size": "45%" }] },
+        "narrow": "term:shell"
+      }
+    }
   ]
 }
 ```
 
-The example replaces the built-in DATA > GIT (diffs and history) with lazygit; give
-it another label to keep both. It expects lazygit and lazydocker to be installed;
-a panel whose program cannot start says why.
+This replaces DATA > GIT with lazygit, adds DATA > DOCKER with lazydocker, and adds
+TERM > SHELL with your shell beside the conversation.
 
-A terminal takes `command`, optional `args`, and an optional `theme` (see
-[Colors](#colors)). Without `command`, it runs your shell, so one config works on
-every machine: `SHELL` if it is set, else PowerShell on Windows (PowerShell 7
-first) and your login shell elsewhere (then `/bin/sh`). `args` needs `command`,
-since arguments differ from shell to shell. A terminal's name starts with an ASCII letter or digit and
-contains only ASCII letters, digits, `-` and `_`. Programs start in Pi's working
-directory.
+A terminal has these keys:
 
-#### Pages
+- `command`: the program to run. Without it, your shell: `SHELL` if it is set, else
+  PowerShell on Windows and your login shell elsewhere.
+- `args`: its arguments, as an array of strings.
+- `theme`: `"pie-boy"` (the default) replaces the program's colors with the Pi
+  theme's colors (red with its error color, green with its success color, and so
+  on); `"native"` keeps the program's own colors.
 
-An entry in `pages` with the same `tab` and `label` as an existing inner tab
-replaces that inner tab. Otherwise, it is added after the tab's last inner tab.
-`tab` must name a tab that is shown: TERM, STAT, INV, DATA, MAP, and RADIO while
-`radio.enabled` is `true`. An inner tab has one entry; a second one for it is left
-out. What an entry that replaces an inner tab leaves out (`layout`, `focus`,
-`primary`) is kept from that inner tab.
+Programs start in Pi's working directory.
 
-`layout` uses the same format as [layout.ts](layout.ts), so it can combine
-terminals with built-in panels such as `transcript`. A `size` is a share of the
-terminal's width (in a row) or height (in a column). Parts without `size` share
-equally what the others leave of it, and the last of them takes what the inner tab
-has left (in a column, less than the terminal's height); if every part has a `size`,
-the last one takes the rest. A panel appears at most once in a layout (`wide` and
-`narrow` may both have it). The panels of a feature that is turned off (QUEST,
-RADIO) are not there to place; to hide THINKING or the tool log in TERM > CHAT, give
-CHAT a layout without them.
+### Inner tabs
 
-A mistake in an entry stays where it is, so that the rest of the inner tab (the
-transcript, for one) is still shown, and the warning says what it is: a panel that
-is not there shows NO PANEL in its place, a part written wrong (or a panel named
-twice) shows LAYOUT ERROR in its place, a new inner tab without a layout shows
-LAYOUT ERROR, and a `size`, `minWidth`, `focus` or `primary` that is not right is
-ignored. An entry naming no inner tab (no `tab` or `label`) or a tab that is not
-there is left out. Entries for RADIO wait, untold, while RADIO is off.
+Each entry in `pages` sets up one inner tab:
 
-`primary` names the panel that Pi's scrolling keys (PageUp, PageDown and the rest)
-scroll while you type; with a list, the first one on screen.
+| Key | Meaning |
+| --- | --- |
+| `tab` | The tab it is on: TERM, STAT, INV, DATA, MAP or RADIO. |
+| `label` | Its name. An entry with the label of an existing inner tab replaces it; otherwise it adds one. |
+| `layout` | Which panels it shows, and where, as in the [example](#terminal-panels). |
+| `focus` | Who has the keys when you switch to it: `"editor"` (the chat input) or `"panels"`. By default, the chat input on an inner tab that shows the transcript, and the panels elsewhere. |
+| `primary` | The panel that Pi's scrolling keys (PageUp, PageDown and the rest) scroll while you type. |
 
-Dragging the rule between two panels (or the title line of the lower one) writes
-the new `size` to the inner tab's entry in the config file; the last size saved
-wins. A part without a `size` gets one. An entry without a layout gets the one on
-screen. A built-in inner tab without an entry is first added to the end of `pages`
-with its layout (in a new `config.json` if there is no config file); its layout then
-no longer follows changes to the built-in one. A size replaces the old one as it was
-written; in a YAML file, giving a size to a part that had none, or adding or
-replacing a layout, writes the whole file again. A rule with parts without `size` on
-both sides beyond its neighbours does not move; give one of them a `size`.
+An entry that replaces an inner tab keeps what it leaves out, so
+`{ "tab": "TERM", "label": "CHAT", "focus": "panels" }` changes only who has the keys.
 
-`focus` says who has the keys when you switch to the inner tab: `"editor"` (the
-chat input) or `"panels"`. Without it, the chat input has them on an inner tab that
-shows the transcript, and the panels on any other inner tab. For example, this
-opens TERM > CHAT with the panels selected:
+The panels are `term:<name>` for each terminal, and the built-in panels, by the inner
+tab that shows them:
 
-```json
-{ "pages": [{ "tab": "TERM", "label": "CHAT", "focus": "panels" }] }
-```
-
-#### Running programs
-
-A program starts the first time its panel is shown. It keeps running while you
-are on other tabs. It stops when Pi exits, when the session changes, or when
-Pie-Boy reloads; it starts again the next time its panel is shown. When a program
-exits, its last screen stays; press Enter in the panel to start it again.
-
-#### Keys
-
-With the default keybindings: when the panels have the keys (see `focus` above, or
-press Alt+O), a selected terminal receives every key, including Esc, Ctrl+C, Tab
-and Pi's shortcuts, except Pie-Boy's keys that switch tabs and inner tabs (Alt+1–6,
-Alt+J/K/H/L) and Alt+O,
-which returns to the chat input. Press Alt+O before pressing Esc to stop the
-agent. Tab, which otherwise selects the next panel of an inner tab, also goes to
-the terminal, so while a terminal is selected, no key selects another panel of the
-same inner tab, though a click on another terminal panel selects it (see Mouse).
-Put each terminal on an inner tab of its own, with panels you do not need to
-select, or with other terminals you select with the mouse.
-
-#### Mouse
-
-A click in a terminal panel gives the terminal the keys. A program that turns the
-mouse on (lazygit, htop, vim with `mouse=a`, …) gets three kinds of mouse input in
-its panel:
-
-- clicks, each as a press and a release of the left button (Pi reads the back
-  button as the left one, so its clicks come as left clicks);
-- the wheel;
-- the pointer moving with no button held, if it asks for that, when Pi runs
-  outside tmux, GNU Screen and Zellij (inside them, Pi does not report it).
-
-Dragging selects text in the panel, as elsewhere in Pi, whatever the program. The
-program does not get drags or the right and middle buttons, nor the second or third
-click of a quick double or triple click when Pi takes it to select a word or a line,
-as it does elsewhere. Where the program does not get the wheel, the wheel scrolls
-as elsewhere in Pi.
-
-A program that asks only for presses (mode 9) gets each click as a press, and not
-the wheel. A program that uses the legacy encoding instead of the SGR encoding
-(mode 1006) gets nothing past column or row 223, and on Windows nothing past column
-or row 95 (ConPTY passes only UTF-8 text to the program). Modes 1005 and 1015 are
-not supported: a program that asks for one of them without mode 1006 gets the
-legacy encoding. A program that asks for the mouse in pixels (mode 1016) gets none
-of it, as if it did not turn the mouse on.
-
-#### Colors
-
-`"theme": "pie-boy"` (the default) maps the program's colors to Pi theme tokens.
-Red, green and yellow text use `error`, `success` and `warning`; blue, magenta and
-cyan text use `accent`; white text uses `text`, and black text uses `dim`. Bright
-colors map like their normal counterparts. Red and green backgrounds use
-`toolErrorBg` and `toolSuccessBg`; black backgrounds are left unpainted, and other
-colored backgrounds use `selectedBg`. 256-color and RGB colors map like the nearest
-of the 16 basic colors. `"native"` keeps the program's own colors. With either
-setting, text without a color uses the Pi theme's text color.
-
-#### node-pty
-
-Terminals use [node-pty](https://github.com/microsoft/node-pty) 1.2.0-beta.19, an
-optional dependency, set up on Windows as VS Code sets it up (with node-pty's own
-ConPTY). It includes prebuilt binaries for Windows, macOS and Linux (x64 and
-arm64); elsewhere, npm compiles it during installation, which needs a C++
-toolchain. Windows versions without ConPTY are not supported (this node-pty has
-no winpty). Without node-pty, terminal panels show why they cannot start.
-
-A bare `command` is looked up on `PATH` before it starts; one that is not there
-fails with "command not found". On Windows the lookup uses `PATHEXT`, so `"bash"`
-may find WSL's `bash.exe` before Git Bash; use a full path to choose one, or leave
-`command` out for your shell.
+| Inner tab | Panels |
+| --- | --- |
+| TERM > CHAT | `transcript`, `thinking`, `toollog`, `tools` (narrow form) |
+| TERM > LOG | `toollog` |
+| STAT > STATUS | `vitals` |
+| STAT > DETAIL | `context`, `usage`, `history` |
+| INV > PROMPT | `promptparts`, `prompttext` |
+| INV > TOOLS | `toollist`, `tooldetail` |
+| INV > SKILLS | `skilllist`, `skilltext` |
+| DATA > QUEST | `questlist`, `questdetail` |
+| DATA > GIT | `gitfiles`, `gitdiff`, `gitlog`, `git` (narrow form) |
+| DATA > MODELS | `modellist`, `modeldetail` |
+| DATA > EXTENSIONS | `extensions` |
+| MAP > TREE | `tree`, `location` |
+| MAP > SESSIONS | `sessions` |
+| RADIO | `stations`, `radiosearch`, `radiooutput`, `nowplaying` |
 
 ### STAT images
 

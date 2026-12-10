@@ -28,10 +28,27 @@ export default async function () {
 
   assert.deepEqual(Object.keys(schema.properties).sort(), ['$schema', ...Object.keys(DEFAULT_CONFIG)].sort());
   for (const [name, part] of Object.entries(schema.properties)) {
-    if (part.type !== 'object' || !part.properties) continue;
+    if (part.type !== 'object' || !part.properties || name === 'keybindings') continue;
     assert.deepEqual(Object.keys(part.properties).sort(), Object.keys(DEFAULT_CONFIG[name]).sort(), name);
   }
   assert.deepEqual(schema.properties.keybindings.propertyNames.enum, Object.keys(PIE_BOY_BINDINGS));
+  // Each action tells what it does and its default keys, for the editor to show.
+  for (const [action, { defaultKeys }] of Object.entries(PIE_BOY_BINDINGS)) {
+    const part = schema.properties.keybindings.properties[action];
+    assert.ok(part?.description, action);
+    assert.deepEqual(part.default, defaultKeys, action);
+  }
+  assert.deepEqual(Object.keys(schema.properties.keybindings.properties), Object.keys(PIE_BOY_BINDINGS));
+  // Every key of a terminal, an inner tab and a layout tells what it is, for the editor to show.
+  const described = {
+    terminal: schema.properties.terminals.additionalProperties.properties,
+    page: schema.properties.pages.items.properties,
+    split: schema.$defs.arrangement.anyOf[1].properties,
+    ...Object.fromEntries(schema.$defs.node.anyOf.slice(1).map((part, index) => ['node' + index, part.properties])),
+  };
+  for (const [where, properties] of Object.entries(described)) {
+    for (const [key, part] of Object.entries(properties)) assert.ok(part.description, where + '.' + key);
+  }
   assert.deepEqual(schema.$defs.panel.anyOf[0].enum.slice().sort(), ['transcript', ...builtIn].sort());
   assert.deepEqual(Object.keys(schema.properties.pages.items.properties).sort(), ['focus', 'label', 'layout', 'primary', 'tab']);
   // primary: a panel id or a non-empty list of them, in the schema and to pie-boy.
