@@ -232,7 +232,7 @@ export default async function () {
   assert.equal(createTabs(settings({ pages: [{ tab: 'MAP', label: 'TREE', layout: 'tree' }] })).find((tab) => tab.label === 'MAP').pages[0].layout, 'tree');
 
   // --- keys
-  const legacy = { applicationCursorKeys: false, bracketedPaste: false, kittyFlags: 0 };
+  const legacy = { applicationCursorKeys: false, bracketedPaste: false, kittyFlags: 0, win32InputMode: false };
   const app = { ...legacy, applicationCursorKeys: true };
   const keyCases = [
     ['a', 'a'], ['日本', '日本'], ['\x1b[97:65;2u', 'A'], ['\x1b[228u', 'ä'], ['\x1b[27;2;65~', 'A'],
@@ -247,10 +247,13 @@ export default async function () {
   for (const [input, expected] of keyCases) assert.equal(encodeKey(input, legacy), expected, JSON.stringify(input));
   assert.equal(encodeKey('\x1b[A', app), '\x1bOA');
   assert.equal(encodeKey('\x1b[1;5A', app), '\x1b[1;5A');
+  // A paste is typed text: line breaks are the Enter key's CR, other control characters but Tab go.
   assert.equal(encodeKey('\x1b[200~hi\x1b[201~', legacy), 'hi');
   assert.equal(encodeKey('\x1b[200~hi\x1b[201~', { ...legacy, bracketedPaste: true }), '\x1b[200~hi\x1b[201~');
-  assert.equal(encodeKey('\x1b[200~a\x1b[201~rm\r\x1b[201~', { ...legacy, bracketedPaste: true }), '\x1b[200~arm\r\x1b[201~', 'pasted end markers cannot end the paste early');
-  assert.equal(encodeKey('\x1b[200~ls \x1b[20\x1b[201~1~; echo x\r\x1b[201~', { ...legacy, bracketedPaste: true }), '\x1b[200~ls ; echo x\r\x1b[201~', 'nor markers that taking one out would form');
+  assert.equal(encodeKey('\x1b[200~a\r\nb\nc\rd\x1b[201~', legacy), 'a\rb\rc\rd', 'CR LF, LF and CR are each the Enter key');
+  assert.equal(encodeKey('\x1b[200~a\tb\x03c\x7fd\x85e\x1b[31mf\x1b[201~', legacy), 'a\tbcde[31mf', 'C0, DEL and C1 go; Tab stays');
+  assert.equal(encodeKey('\x1b[200~a\x1b[201~rm\r\x1b[201~', { ...legacy, bracketedPaste: true }), '\x1b[200~a[201~rm\r\x1b[201~', 'a pasted end marker loses its ESC and cannot end the paste early');
+  assert.equal(encodeKey('\x1b[200~a\r\nb\x1b[201~', { ...legacy, bracketedPaste: true, win32InputMode: true, kittyFlags: 1 }), '\x1b[200~a\rb\x1b[201~', 'in every key protocol');
   const kitty = { ...legacy, kittyFlags: 1 };
   for (const [input, expected] of [
     ['a', 'a'], ['\x1b[27u', '\x1b[27u'], ['\x1b[99;5u', '\x1b[99;5u'], ['\x1b[97;4u', '\x1b[97;4u'], ['\r', '\r'], ['\x1b[13;5u', '\x1b[13;5u'],
@@ -262,6 +265,24 @@ export default async function () {
   assert.equal(encodeKey('\x1b[A', { ...all, applicationCursorKeys: true }), '\x1b[A');
   assert.equal(encodeKey('a', { ...legacy, kittyFlags: 8 }), '\x1b[97u', 'flag 8 alone');
   assert.equal(encodeKey('\x1b[27u', { ...legacy, kittyFlags: 8 }), '\x1b[27u');
+  // win32-input-mode (ConPTY's console host asks for it): a key is a Windows key event, pressed and released;
+  // text goes as text. Kitty's protocol, which the program itself asked for, comes first.
+  const win32 = { ...legacy, win32InputMode: true };
+  const w32 = (vk, sc, ch, state) => `\x1b[${vk};${sc};${ch};1;${state};1_\x1b[${vk};${sc};${ch};0;${state};1_`;
+  for (const [input, expected] of [
+    ['a', 'a'], ['日本', '日本'], ['\x1b[97:65;2u', 'A'],
+    ['\r', w32(13, 28, 13, 0)], ['\x1b', w32(27, 1, 27, 0)], ['\x1b[27u', w32(27, 1, 27, 0)], ['\t', w32(9, 15, 9, 0)], ['\x1b[Z', w32(9, 15, 9, 0x10)],
+    ['\x7f', w32(8, 14, 8, 0)], ['\x1b[127;5u', w32(8, 14, 0x7f, 8)], ['\x1b[13;5u', w32(13, 28, 10, 8)], ['\x1b[13;2u', w32(13, 28, 13, 0x10)],
+    ['\x1b[99;5u', w32(0x43, 0x2e, 3, 8)], ['\x03', w32(0x43, 0x2e, 3, 8)], ['\x1b[97;6u', w32(0x41, 0x1e, 1, 0x18)],
+    ['\x1b[108;3u', w32(0x4c, 0x26, 108, 2)], ['\x1bl', w32(0x4c, 0x26, 108, 2)], ['\x1b[97;7u', w32(0x41, 0x1e, 0, 0x0a)], ['\x1b[49;7u', w32(0x31, 2, 0, 0x0a)],
+    ['\x1b[32;5u', w32(0x20, 0x39, 0x20, 8)], ['\x1b[49;5u', w32(0x31, 2, 0x31, 8)], ['\x1b[45;5u', w32(0xbd, 0x0c, 0x2d, 8)],
+    ['\x1b[A', w32(0x26, 0x48, 0, 0x100)], ['\x1b[1;5D', w32(0x25, 0x4b, 0, 0x108)], ['\x1b[3~', w32(0x2e, 0x53, 0, 0x100)],
+    ['\x1bOP', w32(0x70, 0x3b, 0, 0)], ['\x1b[15~', w32(0x74, 0x3f, 0, 0)], ['\x1b[24;3~', w32(0x7b, 0x58, 0, 2)],
+    ['\x1b[107;9u', undefined],
+  ]) assert.equal(encodeKey(input, win32), expected, 'win32 ' + JSON.stringify(input));
+  assert.equal(encodeKey('\x1b[A', { ...win32, applicationCursorKeys: true }), w32(0x26, 0x48, 0, 0x100), 'the console host writes the cursor keys in the mode it tracks');
+  assert.equal(encodeKey('\x1b[99;5u', { ...win32, kittyFlags: 1 }), '\x1b[99;5u', 'Kitty\'s protocol first');
+  assert.equal(encodeKey('a', { ...win32, kittyFlags: 1 | 8 }), '\x1b[97u');
 
   // --- colours: every ANSI colour, as foreground and background
   const screen = new xterm.Terminal({ cols: 40, rows: 4, allowProposedApi: true });
@@ -479,6 +500,32 @@ export default async function () {
     assert.equal(pty.writes.at(-1), '\x1b[27u');
     pty.data('\x1b[<u');
     await until(() => session.keyModes().kittyFlags === 0, 'the program pops the flags');
+    // ConPTY's console host asks for win32-input-mode: keys go as Windows key events, text as text.
+    pty.data('\x1b[?9001h');
+    await until(() => session.keyModes().win32InputMode, 'win32-input-mode');
+    session.input('\r'); session.input('x');
+    assert.deepEqual(pty.writes.slice(-2), ['\x1b[13;28;13;1;0;1_\x1b[13;28;13;0;0;1_', 'x']);
+    pty.data('\x1b[?9001l');
+    await until(() => !session.keyModes().win32InputMode, 'win32-input-mode off');
+    // Focus reports: none until the program asks; then where the panel stands, and each change.
+    const beforeFocus = pty.writes.length;
+    session.focus(true);
+    assert.equal(pty.writes.length, beforeFocus, 'not asked for, nothing');
+    pty.data('\x1b[?1004h');
+    await until(() => pty.writes.length === beforeFocus + 1, 'asking, the program hears where the panel stands');
+    assert.equal(pty.writes.at(-1), '\x1b[I');
+    session.focus(true);
+    session.focus(false);
+    session.focus(false);
+    assert.deepEqual(pty.writes.slice(beforeFocus), ['\x1b[I', '\x1b[O'], 'each change once');
+    pty.data('\x1b[?1004l\x1b[?1004h');
+    await write(session.term, '');
+    assert.deepEqual(pty.writes.slice(beforeFocus), ['\x1b[I', '\x1b[O'], 'asking again within one output, no new report');
+    pty.data('\x1b[?1004l');
+    await write(session.term, '');
+    session.focus(true);
+    assert.equal(pty.writes.length, beforeFocus + 2, 'no longer asked for, nothing');
+    session.focus(false);
     // The mouse: nothing until the program asks for it, then in the form it asked for
     // (the emulator's mouse service, a private field of @xterm/headless).
     const mouse = (action, col, row, mods = {}) => session.mouse({ action, col, row, shift: false, alt: false, ctrl: false, ...mods });
@@ -648,6 +695,27 @@ export default async function () {
     assert.equal(process.listenerCount('exit'), exitListeners, 'the exit hook removes itself');
   }
 
+  // --- focus reports across a restart: the new program hears where the panel stands when it asks
+  {
+    const loader = fakeLoader();
+    const session = new TerminalSession({ command: 'prog', args: [], theme: 'pie-boy' }, loader.load, () => 'C:/work', () => {});
+    session.resize(40, 10); await tick();
+    session.focus(true);
+    const first = loader.spawned[0].pty;
+    first.data('\x1b[?1004h');
+    await until(() => first.writes.at(-1) === '\x1b[I', 'the program hears that the panel has the keys');
+    first.exit({ exitCode: 0 });
+    await until(() => session.status.kind === 'exited', 'it exits');
+    session.focus(false); session.focus(true);
+    assert.deepEqual(first.writes, ['\x1b[I'], 'a program that exited hears nothing');
+    session.input('\r'); await tick();
+    const second = loader.spawned[1].pty;
+    assert.deepEqual(second.writes, [], 'the new program did not ask yet');
+    second.data('\x1b[?1004h');
+    await until(() => second.writes.at(-1) === '\x1b[I', 'asking, the new program hears where the panel stands');
+    session.dispose();
+  }
+
   // --- the panels in a real shell: start on first draw, keys, editor border, paste, status rows, shutdown
   await shellIntegration({ load, tui, theme, themes, plain, setupTerminals, registerTerminalPanels, fakeLoader, until, tick, renderLayoutFrame });
 }
@@ -744,6 +812,22 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   assert.equal(git.pty.writes.at(-1), 'raw paste', 'a paste from the keyboard goes to the terminal');
   editor.handleInput('\x1b[200~pasted\x1b[201~');
   assert.equal(git.pty.writes.at(-1), 'pasted', 'a paste handed to the editor goes to the terminal');
+  // Focus reports follow the keys: the panel has them, then the editor, then another page.
+  git.pty.data('\x1b[?1004h');
+  await until(() => git.pty.writes.at(-1) === '\x1b[I', 'asking for focus reports, the program hears that its panel has the keys');
+  shell.setPanelMode(false); frame();
+  assert.equal(git.pty.writes.at(-1), '\x1b[O', 'the editor has the keys');
+  shell.setPanelMode(true); frame();
+  assert.equal(git.pty.writes.at(-1), '\x1b[I');
+  screen.setFocus(new tui.Text('a Pi dialog')); frame();
+  assert.equal(git.pty.writes.at(-1), '\x1b[O', 'a Pi dialog has the keys');
+  screen.setFocus(editor); frame();
+  assert.equal(git.pty.writes.at(-1), '\x1b[I');
+  shell.selectTab(0);
+  assert.equal(git.pty.writes.at(-1), '\x1b[O', 'off screen, the panel does not have the keys');
+  shell.selectTab(1); frame();
+  assert.equal(git.pty.writes.at(-1), '\x1b[I', 'back on screen with the keys');
+  git.pty.data('\x1b[?1004l');
   // The cursor is drawn while the panel has the keys.
   const drawn = () => renderLayoutFrame(shell.handleFor('term:git').component, 120, 12, () => {}).lines;
   drawn();

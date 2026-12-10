@@ -4,10 +4,12 @@
  * instance.
  *
  * A session starts its program when its panel is first drawn, and the program keeps
- * running while the panel is off screen. Every program is killed when the instance
- * shuts down (a session switch or /reload makes a new instance, whose panels start
- * their programs afresh) or Pi exits. What a program draws asks Pi to draw the screen
- * again, at most once per frame, while its panel is on screen.
+ * running while the panel is off screen. A panel on screen tells its session whether
+ * it has the keys as it draws (panels/terminal.ts); one off screen has not. Every
+ * program is killed when the instance shuts down (a session switch or /reload makes a
+ * new instance, whose panels start their programs afresh) or Pi exits. What a program
+ * draws asks Pi to draw the screen again, at most once per frame, while its panel is
+ * on screen.
  *
  * node-pty is loaded the first time a program starts (features/node-pty.ts).
  */
@@ -51,6 +53,9 @@ export function setupTerminals(pi: ExtensionAPI, env: FeatureEnv, terminals: Rea
     }));
   }
   sessions.set(env.state, own);
+  env.onShownChange(() => {
+    for (const [name, session] of own) if (!env.shows(terminalPanelId(name))) session.focus(false);
+  });
 
   const stop = () => {
     if (timer) clearTimeout(timer);

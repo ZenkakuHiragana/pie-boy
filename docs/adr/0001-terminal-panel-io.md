@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-12-11
-- Code: `state/terminal.ts`, `state/terminal-keys.ts`
+- Code: `state/terminal.ts`, `state/terminal-keys.ts`, `panels/terminal.ts`,
+  `features/terminals.ts`
 
 A terminal panel sits between two terminals: Pi's own terminal above it, and a
 program below it. This record sets the rule for what the panel writes to the
@@ -79,18 +80,23 @@ From this:
    is no branch on the operating system: on Linux nothing asks for
    win32-input-mode. In win32-input-mode a key is sent pressed and then released,
    as conhost does when it turns a control character into a key, since Pi does
-   not always report releases.
+   not always report releases. A key that types text (without Ctrl or Alt) is
+   written as the text, but in Kitty's protocol with every key as an escape code:
+   conhost makes of text the keys that type it on the user's keyboard layout,
+   which the panel does not know.
 2. **A paste is text the user typed**, not keys and not bytes, and is written as a
    terminal writes typed text:
    - every line break (CR LF, LF or CR) is the Enter key, so CR;
-   - other control characters (C0 and C1) but Tab are dropped: written, each would
-     be a key, and an ESC could end a bracketed paste early;
+   - other control characters (C0, DEL and C1) but Tab are dropped: written, each
+     would be a key, and an ESC could end a bracketed paste early;
    - the text is wrapped in `ESC[200~` … `ESC[201~` when the other end asked for
      bracketed paste.
 3. **Mouse** reports are written in the mouse tracking mode and encoding the other
    end asked for.
 4. **Focus**: when the panel gains or loses the keys, `ESC[I` or `ESC[O` is
-   written if the other end asked for focus reports.
+   written if the other end asked for focus reports. Pi's own terminal gaining or
+   losing the focus on the desktop is not told: pi-tui takes those reports before
+   an extension sees them.
 5. **Queries** (device attributes, cursor position and the like) are answered by
    the panel's emulator, not by Pi's terminal.
 6. **Output** is parsed by the panel's emulator and drawn from its screen. Nothing
@@ -158,15 +164,24 @@ Enter, Esc and `:w`; a paste with CR line breaks arrived clean among them.
 
 ## Consequences
 
-Where the code stands against the rules on 2026-12-11:
+Following the rules took three changes on 2026-12-11:
 
-| | Now | By the rules |
-|---|---|---|
-| Keys on Linux | as the rules say | — |
-| Keys on Windows | conhost's `ESC[?9001h` is ignored, so conhost guesses keys from bytes | turn on `vtExtensions.win32InputMode` and write win32-input-mode in `state/terminal-keys.ts` (@xterm/headless tracks the mode but has no encoder) |
-| Paste | the text as it came, with paste markers taken out until none is left | line breaks to CR, control characters dropped, then wrapped; with ESC dropped no marker can form, and the loop goes |
-| Focus | not written | written as rule 4 says |
-| Mouse, queries, output | as the rules say | — |
+- Keys on Windows: conhost's `ESC[?9001h` was ignored, so conhost guessed keys
+  from bytes. The panel's emulator now tracks win32-input-mode
+  (`vtExtensions.win32InputMode`), and `state/terminal-keys.ts` writes keys in it;
+  @xterm/headless tracks the mode but has no encoder.
+- Paste: the text went as it came, with paste markers taken out until none was
+  left. It is now written as rule 2 says; with ESC dropped no marker can form.
+- Focus: none was written. `TerminalSession.focus` hears whether the panel has the
+  keys from the panel as it draws (`panels/terminal.ts`), and from
+  `features/terminals.ts` when the panel leaves the screen.
+
+Tried after them with node-pty's conhost: a paste with CR LF and LF line breaks
+reached Neovim (started from bash, with Kitty flags 3) as clean lines; in
+PowerShell, Backspace, Ctrl+Backspace, Ctrl+C and Enter did what PSReadLine does
+with them; and Neovim got FocusGained and FocusLost as the panel gained and lost
+the keys. `tests/live/terminal-live.mjs` checks that keys, a paste and focus reports
+reach a program as the same bytes on Windows, through conhost, as on Linux.
 
 To watch:
 

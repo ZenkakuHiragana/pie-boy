@@ -1,7 +1,8 @@
 // Terminal sessions on the real node-pty (an optional native dependency), on Windows
 // and Linux: what pie-boy does to node-pty there (features/node-pty.ts) still finds
 // node-pty's fields, programs start, exit, restart, get killed and take keys without
-// leaving processes or handles behind, and mouse reports reach them. Not part of
+// leaving processes or handles behind, and mouse reports, keys, pastes and focus
+// reports reach them as a terminal sends them. Not part of
 // tests/run.mjs, which runs without native dependencies; run it after changing
 // node-pty or its version:
 //   PI_SCRATCHPAD=<dir> node tests/live/terminal-live.mjs
@@ -164,6 +165,43 @@ const session = (command, args) => new TerminalSession({ command, args, theme: '
   await wait(500);
   assert.equal(received(legacy), legacyReports, 'and nothing else');
   legacy.dispose();
+}
+
+// Keys, a paste and focus reports reach the program as a terminal sends them: the
+// same bytes on Windows, where they go through ConPTY's console host in
+// win32-input-mode, as on Linux.
+{
+  const program = join(mkdtempSync(join(process.env.PI_SCRATCHPAD, 'terminal-live-')), 'keys.js');
+  writeFileSync(program, [
+    "process.stdout.write('\\x1b[?2004h\\x1b[?1004hREADY\\r\\n');",
+    'process.stdin.setRawMode(true);',
+    "process.stdin.on('data', (data) => process.stdout.write('IN:' + data.toString('hex') + '\\r\\n'));",
+  ].join('\n'));
+  const s = session(process.execPath, [program]);
+  s.resize(200, 40);
+  const lines = () => Array.from({ length: 40 }, (_, y) => s.term.buffer.active.getLine(y)?.translateToString(true) ?? '');
+  const received = () => lines().filter((line) => line.startsWith('IN:')).map((line) => line.slice(3)).join('');
+  const hex = (bytes) => Buffer.from(bytes, 'latin1').toString('hex');
+  await until(() => lines().some((line) => line.includes('READY')) && s.term.modes.bracketedPasteMode && s.term.modes.sendFocusMode, 'the program asks for bracketed paste and focus reports');
+  assert.equal(s.keyModes().win32InputMode, windows, 'the console host asks for win32-input-mode; nothing does on Linux');
+  // Where the panel stood when the program asked (on Linux the panel tells it; on Windows the console host may not).
+  await wait(1000);
+  const before = received();
+  let expected = before;
+  const reaches = async (what, act, bytes) => {
+    act();
+    expected += hex(bytes);
+    await until(() => received() === expected, () => what + ' reaches the program as ' + JSON.stringify(bytes) + ': ' + received().slice(before.length));
+  };
+  for (const [input, bytes] of [
+    ['x', 'x'], ['\r', '\r'], ['\x1b', '\x1b'], ['\x1b[A', '\x1b[A'], ['\x1b[99;5u', '\x03'], ['\x1b[97;7u', '\x1b\x01'],
+    ['\x1b[200~a\r\nb\nc\x1b[201~', '\x1b[200~a\rb\rc\x1b[201~'],
+  ]) await reaches(JSON.stringify(input), () => s.input(input), bytes);
+  await reaches('the panel gaining the keys', () => s.focus(true), '\x1b[I');
+  await reaches('the panel losing the keys', () => s.focus(false), '\x1b[O');
+  await wait(500);
+  assert.equal(received(), expected, 'and nothing else');
+  s.dispose();
 }
 
 console.log('terminal live assertions passed (' + process.platform + ')');

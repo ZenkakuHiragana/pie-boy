@@ -4,10 +4,12 @@
  *
  * The title rule says the terminal's name, then the window title the program set,
  * or what became of it (STARTING, EXITED, FAILED). The panel draws the screen of
- * its emulator, row for row, with the cursor while it has the keys. When the program
- * exits, the panel keeps its last screen, and its last row says so instead; Enter
- * in the panel starts the program again. A program that could not start gets the
- * same row with why, and Enter tries again.
+ * its emulator, row for row, with the cursor while it has the keys, and tells the
+ * session as it draws whether it has them (TerminalSession.focus; off screen it has
+ * not, features/terminals.ts). When the program exits, the panel keeps its last
+ * screen, and its last row says so instead; Enter in the panel starts the program
+ * again. A program that could not start gets the same row with why, and Enter tries
+ * again.
  *
  * In panel mode the selected terminal panel takes every key but pie-boy's keys that
  * switch tabs and the focus-toggle key (shell/input.ts), Esc and ctrl+c among them.
@@ -74,6 +76,8 @@ class TerminalView implements Component {
     const height = this.sized && this.sized.viewportHeight > 0 ? this.sized.viewportHeight : 0;
     if (this.sized) this.sized.drawnFor = height;
     const session = this.session;
+    const focused = this.env.focused(this.id);
+    session?.focus(focused);
     if (height === 0) {
       // The first frame of a page draws the panel before the layout has given it a
       // height, and nothing may draw again until a key is pressed; the program
@@ -92,7 +96,6 @@ class TerminalView implements Component {
     if (session.holding() && last && last.width === width && last.height === height) return last.lines;
     const t = this.env.theme();
     const buffer = term.buffer.active;
-    const focused = this.env.focused(this.id);
     // The emulator keeps no lines above the screen, so the screen is rows 0 to height - 1.
     const cursorShown = focused && session.status.kind === "running" && term.modes.showCursor;
     const scratch = buffer.getNullCell();

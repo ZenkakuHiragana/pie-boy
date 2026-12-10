@@ -15,11 +15,14 @@
  * Mouse events go to the program only while it asked for them (mouse tracking), in
  * the form it asked for; the emulator decides both (TerminalSession.mouse).
  *
- * What the panel writes to the program (keys, pastes, mouse reports, answers to its
- * queries) and what it does with the program's output follow one rule: the panel is
- * the terminal of whatever is on the other end of the pty, the program itself or, on
- * Windows, ConPTY's console host. docs/adr/0001-terminal-panel-io.md has the rule,
- * why, and where the code does not follow it yet.
+ * The program hears whether the panel has the keys while it asked for focus reports
+ * (TerminalSession.focus); on Windows ConPTY's console host always asks.
+ *
+ * What the panel writes to the program (keys, pastes, mouse reports, focus reports,
+ * answers to its queries) and what it does with the program's output follow one rule:
+ * the panel is the terminal of whatever is on the other end of the pty, the program
+ * itself or, on Windows, ConPTY's console host. docs/adr/0001-terminal-panel-io.md
+ * has the rule and why.
  */
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -246,6 +249,8 @@ interface Run {
   /** When the program started holding its screen (synchronized output), while it holds it. */
   holdingSince?: number;
   holdTimer?: ReturnType<typeof setTimeout>;
+  /** Whether the program asked for focus reports, as last parsed. */
+  focusReports: boolean;
   listeners: Array<{ dispose(): void }>;
 }
 
@@ -258,6 +263,8 @@ export class TerminalSession {
   private cols = 80;
   private rows = 24;
   private sized = false;
+  /** Whether the panel has the keys (see focus). */
+  private focused = false;
   private disposed = false;
   /** Starts of this session, so that a spawn finishing after a newer start or dispose is dropped. */
   private generation = 0;
@@ -304,11 +311,22 @@ export class TerminalSession {
     return this.status.kind === "running" && since !== undefined && Date.now() - since < SYNC_TIMEOUT_MS;
   }
 
-  /** What the program asked its terminal for, which decides the bytes of a key. */
+  /** What the other end of the pty asked its terminal for, which decides the bytes of a key. */
   keyModes(): KeyModes {
     const term = this.run.term;
     const modes = term.modes;
-    return { applicationCursorKeys: modes.applicationCursorKeysMode, bracketedPaste: modes.bracketedPasteMode, kittyFlags: kittyFlags(term) };
+    return { applicationCursorKeys: modes.applicationCursorKeysMode, bracketedPaste: modes.bracketedPasteMode, kittyFlags: kittyFlags(term), win32InputMode: modes.win32InputMode };
+  }
+
+  /**
+   * Whether the panel has the keys. A program that asked for focus reports hears of
+   * each change, and where the panel stands when it asks, as a terminal tells it of
+   * its window.
+   */
+  focus(focused: boolean): void {
+    if (focused === this.focused) return;
+    this.focused = focused;
+    this.reportFocus(this.run);
   }
 
   /**
@@ -368,12 +386,15 @@ export class TerminalSession {
 
   /** A fresh emulator at the panel's size, listened to for this run only. */
   private newRun(): Run {
-    const term = new Terminal({ cols: this.cols, rows: this.rows, scrollback: 0, allowProposedApi: true, vtExtensions: { kittyKeyboard: true } });
-    const run: Run = { term, unparsed: 0, paused: false, listeners: [] };
+    const term = new Terminal({ cols: this.cols, rows: this.rows, scrollback: 0, allowProposedApi: true, vtExtensions: { kittyKeyboard: true, win32InputMode: true } });
+    const run: Run = { term, unparsed: 0, paused: false, focusReports: false, listeners: [] };
     run.listeners.push(
       // Answers the program asks its terminal for (cursor position, device attributes).
       term.onData((data) => run.pty?.write(data)),
       term.onWriteParsed(() => {
+        const asked = term.modes.sendFocusMode && !run.focusReports;
+        run.focusReports = term.modes.sendFocusMode;
+        if (asked) this.reportFocus(run);
         if (term.modes.synchronizedOutputMode) {
           // A program updating its screen in one piece is drawn when it is done, or
           // after SYNC_TIMEOUT_MS if it never says so.
@@ -396,6 +417,11 @@ export class TerminalSession {
       }),
     );
     return run;
+  }
+
+  /** Tell the run's program whether the panel has the keys, if it is the current run and its program asked for focus reports. */
+  private reportFocus(run: Run): void {
+    if (run === this.run && this.status.kind === "running" && run.term.modes.sendFocusMode) run.pty?.write(this.focused ? "\x1b[I" : "\x1b[O");
   }
 
   /** Kill the run's program if it runs (its exit is not reported), and let its screen go. */
