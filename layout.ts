@@ -210,7 +210,8 @@ const tabs: TabDef[] = [
 function applyPages(tabs: TabDef[], pages: readonly PageConfig[], terminals: Readonly<Record<string, unknown>>, off: readonly string[], problems: string[]): TabDef[] {
   /** The entry used for each inner tab, by tab and label: the first. */
   const used = new Map<string, number>();
-  return pages.reduce((current, page, index) => {
+  return pages.reduce((current, page) => {
+    const { index } = page;
     const skip = (why: string) => {
       problems.push(`pages[${index}]${why}; this inner tab is not used`);
       return current;

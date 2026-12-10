@@ -168,7 +168,7 @@ export default async function () {
       assert.equal(read(dir, 'config.json'), added.replace('"45%"', '"33.5%"'));
       const { config, warnings } = await readConfig(dir);
       assert.deepEqual(warnings, []);
-      assert.deepEqual(config.pages[1], { tab: 'STAT', label: 'DETAIL', layout: { minWidth: 120, wide: { column: [{ row: ['context', { panel: 'usage', size: '33.5%' }], size: '40%' }, 'history'] }, narrow: 'history' } });
+      assert.deepEqual(config.pages[1], { tab: 'STAT', label: 'DETAIL', index: 1, layout: { minWidth: 120, wide: { column: [{ row: ['context', { panel: 'usage', size: '33.5%' }], size: '40%' }, 'history'] }, narrow: 'history' } });
       assert.deepEqual(page.layout, detail().layout, 'the layout the page was built from is not changed');
     }
     // An entry without a layout gets the one on screen, in JSON and in YAML.
@@ -176,7 +176,7 @@ export default async function () {
       const dir = agent({ 'config.json': '{ "pages": [{ "tab": "STAT", "label": "DETAIL", "focus": "panels" }] }' });
       await createSizeStore(dir).resized('STAT', detail(), ['wide', 'column', 0], '40%');
       const { config } = await readConfig(dir);
-      assert.deepEqual(config.pages, [{ tab: 'STAT', label: 'DETAIL', focus: 'panels', layout: { ...detail().layout, wide: { column: [{ row: ['context', { panel: 'usage', size: '45%' }], size: '40%' }, 'history'] } } }]);
+      assert.deepEqual(config.pages, [{ tab: 'STAT', label: 'DETAIL', index: 0, focus: 'panels', layout: { ...detail().layout, wide: { column: [{ row: ['context', { panel: 'usage', size: '45%' }], size: '40%' }, 'history'] } } }]);
       const yaml = agent({ 'config.yaml': '# keep\npages:\n  - tab: STAT # here\n    label: DETAIL\n    layout: history\n' });
       await createSizeStore(yaml).resized('STAT', detail(), ['wide', 'column', 0], '40%');
       assert.ok(read(yaml, 'config.yaml').startsWith('# keep\npages:\n  - tab: STAT # here\n'), read(yaml, 'config.yaml'));

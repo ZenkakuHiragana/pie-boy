@@ -32,6 +32,8 @@ export interface PageConfig {
   layout?: Arrangement;
   focus?: PageFocus;
   primary?: string | string[];
+  /** Where the entry is in the file's `pages`, as problems name it. */
+  index: number;
 }
 
 export interface PieBoyConfig {
@@ -182,7 +184,7 @@ function arrangement(value: unknown, path: string, problems: string[]): Arrangem
 function page(value: unknown, index: number, problems: string[]): PageConfig {
   const path = "pages[" + index + "]";
   const entry = entryObject(value, path);
-  const result: PageConfig = { tab: text(entry.tab, path + ".tab"), label: text(entry.label, path + ".label") };
+  const result: PageConfig = { tab: text(entry.tab, path + ".tab"), label: text(entry.label, path + ".label"), index };
   ignoreOthers(entry, path, ["tab", "label", "layout", "focus", "primary"], problems);
   if (Object.hasOwn(entry, "layout")) result.layout = arrangement(entry.layout, path + ".layout", problems);
   if (Object.hasOwn(entry, "focus")) {

@@ -122,7 +122,7 @@ export default async function () {
   ]) {
     const { config: read, problems } = parseConfig({ pages: [{ tab: 'DATA', label: 'X', ...written }] });
     assert.deepEqual(problems, [problem], JSON.stringify(written));
-    assert.deepEqual(read.pages, [{ tab: 'DATA', label: 'X', ...(layout === undefined ? {} : { layout }) }], JSON.stringify(written));
+    assert.deepEqual(read.pages, [{ tab: 'DATA', label: 'X', index: 0, ...(layout === undefined ? {} : { layout }) }], JSON.stringify(written));
   }
   // Parts without a size are not a mistake: in a row or column of only sized parts the
   // last takes the rest, and parts without one share it.
@@ -175,6 +175,20 @@ export default async function () {
     const off = tabsOf({ radio: { enabled: false }, pages: [{ tab: 'RADIO', label: 'X', layout: 'git' }] });
     assert.deepEqual(off.problems, []);
     assert.equal(JSON.stringify(off.tabs), JSON.stringify(createTabs(settings({ radio: { enabled: false } }))));
+  }
+  // The problems name each entry by its place in the file, also after an entry that names no inner tab is not read.
+  {
+    const { config: read } = parseConfig({ pages: [{ tab: 'DATA' }, { tab: 'NOPE', label: 'X', layout: 'git' }, { tab: 'MAP', label: 'GIT', layout: 'git' }, { tab: 'MAP', label: 'GIT', layout: 'gitlog' }, { tab: 'DATA', label: 'NEW' }, { tab: 'DATA', label: 'Z', layout: 'gitt', primary: 'nope' }] });
+    const problems = [];
+    const got = createTabs(read, problems);
+    assert.deepEqual(problems, [
+      'pages[1].tab: no tab "NOPE" (tabs: TERM, STAT, INV, DATA, MAP, RADIO); this inner tab is not used',
+      'pages[3]: MAP > GIT is set by pages[2] already; this inner tab is not used',
+      'pages[4].layout: a new inner tab "NEW" needs a layout; shown as LAYOUT ERROR',
+      'pages[5].layout: no panel "gitt"; shown as NO PANEL',
+      'pages[5].primary: no panel "nope"; ignored',
+    ]);
+    assert.equal(got.find((tab) => tab.label === 'DATA').pages.find((page) => page.label === 'NEW').layout.error, 'LAYOUT ERROR: pages[4]: a new inner tab "NEW" needs a layout');
   }
   // An entry without a layout keeps the layout of the inner tab it replaces; a new inner tab needs one.
   {
