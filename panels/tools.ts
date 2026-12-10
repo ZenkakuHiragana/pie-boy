@@ -107,6 +107,10 @@ class ToolLogView implements Component {
       // (renderers may then preview, e.g. edit reads the file for its diff); a
       // finished call only gets its result, as when Pi rebuilds the transcript.
       if (!item.result || item.partial) {
+        // The component is made when the log is first drawn, which may be long
+        // after the call started; Pi's renderers start their clock (startToolTimer)
+        // at the first render unless the state already holds a start time.
+        if (item.startedAt !== undefined) rendererState(component).startedAt = item.startedAt;
         component.markExecutionStarted();
         component.setArgsComplete();
       }
@@ -121,4 +125,9 @@ class ToolLogView implements Component {
     }
     return entry.component;
   }
+}
+
+/** The state Pi passes to the call's renderers (private in Pi's types). */
+function rendererState(component: ToolExecutionComponent): { startedAt?: number } {
+  return (component as unknown as { rendererState: { startedAt?: number } }).rendererState;
 }

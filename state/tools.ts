@@ -49,6 +49,8 @@ export interface LogItem {
   expanded: boolean;
   /** Changes whenever `result` or `expanded` changes. */
   version: number;
+  /** When the call started (Date.now()), for a call seen starting in this session. */
+  startedAt?: number;
 }
 
 export interface ToolData {
@@ -348,9 +350,9 @@ function countTool(data: ToolData, entry: ToolEntry, sign: 1 | -1): void {
   else if (entry.status === "error") data.failed += sign;
 }
 
-export function pushLog(data: ToolData, id: string, name: string, args: unknown): void {
+export function pushLog(data: ToolData, id: string, name: string, args: unknown, startedAt = Date.now()): void {
   const budget = clipBudget();
-  data.log.push({ id, name, args: clipValue(args, budget), partial: false, cut: budget.cut, expanded: false, version: 0 });
+  data.log.push({ id, name, args: clipValue(args, budget), partial: false, cut: budget.cut, expanded: false, version: 0, startedAt });
   if (data.log.length > MAX_TOOLS) {
     data.log.splice(0, data.log.length - MAX_TOOLS);
     data.logTrimmed = true;
