@@ -17,12 +17,13 @@ export default async function () {
   const listing = spawnSync(process.execPath, ['--input-type=module', '-e', `
     const { load } = await import(${JSON.stringify(pathToFileURL(join(root, 'tests/support.mjs')).href)});
     const { parseConfig } = await load('config.ts');
-    await (await load('panels/index.ts')).loadPanels(parseConfig({ quest: { enabled: true } }));
+    await (await load('panels/index.ts')).loadPanels(parseConfig({ quest: { enabled: true } }).config);
     console.log(JSON.stringify([...(await load('panels/registry.ts')).PANELS.keys()]));
   `], { encoding: 'utf8', timeout: 60000 });
   assert.equal(listing.status, 0, listing.stderr);
   const builtIn = JSON.parse(listing.stdout.trim().split('\n').at(-1));
-  const accepts = (config) => { try { parseConfig(config); return true; } catch { return false; } };
+  // pie-boy uses a setting as written when it tells no problem with it.
+  const accepts = (config) => parseConfig(config).problems.length === 0;
   const matches = (pattern, value) => new RegExp(pattern, 'u').test(value);
 
   assert.deepEqual(Object.keys(schema.properties).sort(), ['$schema', ...Object.keys(DEFAULT_CONFIG)].sort());
@@ -69,6 +70,8 @@ export default async function () {
   }
   const keyPattern = schema.$defs.key.pattern;
   for (const key of ['x', 'alt+o', 'ctrl++', 'ctrl+shift+alt+super+pageUp', 'f12', '\\', '+', 'shift+tab', 'hyper+x', 'ctrl+', 'X', 'f13', 'alt+ctrl+x', 'escape', 'esc', 'ctrl+ctrl+x', 'shift+ctrl+shift+x', 'alt+alt++', 'super+shift+alt+ctrl+x']) {
-    assert.equal(matches(keyPattern, key), accepts({ keybindings: { 'pieBoy.panel.up': key } }), 'key ' + key);
+    // Only how the key is written: two actions on one key is told apart (keybindings: ...), and no schema can see it.
+    const written = !parseConfig({ keybindings: { 'pieBoy.panel.up': key } }).problems.some((problem) => problem.startsWith('keybindings.pieBoy.panel.up:'));
+    assert.equal(matches(keyPattern, key), written, 'key ' + key);
   }
 }

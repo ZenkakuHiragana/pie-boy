@@ -33,7 +33,12 @@ async function worker() {
   h.ctx.model.id='gpt-test';await h.emit('model_select');h.context.contextData(h.state);const afterCold=nativeCalls;assert.ok(afterCold>beforeFallback);
   for(let i=0;i<3;i++){await h.emit('turn_end');h.context.contextData(h.state);}
   assert.equal(nativeCalls,afterCold,'invalidating the view does not re-tokenize unchanged GPT input');
-  h.entries[1].message.content=body+'x';await h.emit('turn_end');h.context.contextData(h.state);assert.equal(nativeCalls,afterCold+1);
+  h.entries[1]={...h.entries[1],message:{...h.entries[1].message,content:body+'x'}};await h.emit('turn_end');h.context.contextData(h.state);assert.equal(nativeCalls,afterCold+1,'a changed message (a new object) is counted');
+  // A branch past the text memo's bound: a new message is the only one counted.
+  const long=await harness({messages:[system(),...Array.from({length:8300},(_,i)=>user('LONGBRANCH_'+i))]});
+  long.ctx.model={provider:'p',api:'a',id:'gpt-test',contextWindow:1000000};await long.emit('model_select');long.context.contextData(long.state);
+  // (The first count of the branch pushed the prompt out of the text memo: the first update counts it again.)
+  for(let i=0;i<3;i++){const before=nativeCalls;long.append(user('LONGBRANCH_new_'+i));await long.emit('message_end');long.context.contextData(long.state);if(i>0)assert.equal(nativeCalls,before+1,'only the new message is counted');}
   await h.emit('session_shutdown');
   assert.equal(core.mergeCache,undefined);assert.equal(core.bytePairStringRankEncoder.size,dictSize);
   console.log('private cache, numeric memo, fallback cost and warm invalidation assertions passed');

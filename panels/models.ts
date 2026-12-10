@@ -17,7 +17,7 @@ class ModelSelection extends Selection {
     super(
       () => shownModels(models(env.state)).map((item) => item.key),
       (index) => pickModel(env.state, shownModels(models(env.state))[index]?.key),
-      () => models(env.state).picked,
+      () => shownModel(models(env.state)),
     );
   }
 
@@ -69,7 +69,7 @@ function modelLines(env: PanelEnv, selection: Selection, width: number): string[
   }
   return shown.map((item, index) => {
     selection.place(index, index, 1);
-    const pick = data.picked === item.key ? t.fg("accent", "◆") : " ";
+    const pick = shownModel(data) === item.key ? t.fg("accent", "◆") : " ";
     const inUse = item.key === data.current;
     const dot = inUse ? t.fg("success", "●") : t.fg("dim", "○");
     const name = `${t.fg("dim", `${item.provider}/`)}${inUse ? t.fg("accent", t.bold(item.id)) : t.fg("text", item.id)}`;
@@ -93,11 +93,16 @@ registerPanel("modeldetail", (env) =>
   ),
 );
 
-/** The picked model, else the one in use. */
+/** The model the list selects and the detail shows: the pick, else the one in use, else the first listed. */
+function shownModel(data: ReturnType<typeof models>): string | undefined {
+  if (data.picked !== undefined) return data.picked;
+  const shown = shownModels(data);
+  return shown.some((item) => item.key === data.current) ? data.current : shown[0]?.key;
+}
+
 function detailItem(env: PanelEnv): ModelItem | undefined {
-  const data = models(env.state);
-  const key = data.picked ?? data.current;
-  return data.available.find((item) => item.key === key) ?? data.scoped.find((item) => item.key === key);
+  const key = shownModel(models(env.state));
+  return shownModels(models(env.state)).find((item) => item.key === key);
 }
 
 function money(value: number): string {
@@ -108,7 +113,7 @@ function modelDetail(env: PanelEnv, width: number): string[] {
   const t = env.theme();
   const data = models(env.state);
   const item = detailItem(env);
-  if (!item) return [t.fg("dim", " -- pick a model from the list, or click one --")];
+  if (!item) return [];
   const inUse = item.key === data.current;
   const field = (label: string, value: string) => ` ${t.fg("muted", label.padEnd(9))}${t.fg("text", value)}`;
   const activate = bindingText(panelKeys(env), "pieBoy.panel.activate");

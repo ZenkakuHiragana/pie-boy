@@ -58,7 +58,18 @@ export default async function () {
   // --- config
   assert.deepEqual(DEFAULT_CONFIG.terminals, {});
   assert.deepEqual(DEFAULT_CONFIG.pages, []);
-  const config = parseConfig({
+  /** The config of a value with no problem in it. */
+  const settings = (value) => {
+    const { config, problems } = parseConfig(value);
+    assert.deepEqual(problems, [], JSON.stringify(value));
+    return config;
+  };
+  /** The tabs of a config with the problems createTabs tells. */
+  const tabsOf = (value) => {
+    const problems = [];
+    return { tabs: createTabs(settings(value), problems), problems };
+  };
+  const config = settings({
     terminals: { lazygit: { command: 'lazygit' }, bash: { command: 'bash', args: ['-l'], theme: 'native' } },
     pages: [
       { tab: 'DATA', label: 'GIT', layout: 'term:lazygit' },
@@ -79,7 +90,7 @@ export default async function () {
     [{ terminals: { x: { command: 'x', theme: 'dark' } } }, /terminals\.x\.theme/],
     [{ terminals: { x: { command: 'x', cwd: '.' } } }, /terminals\.x\.cwd/],
     [{ terminals: [] }, /terminals/],
-    [{ pages: {} }, /pages must be an array/],
+    [{ pages: {} }, /pages: must be an array/],
     [{ pages: [{ tab: 'DATA', label: 'X', focus: 'terminal' }] }, /pages\[0\]\.focus/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: [{ panel: 'git', size: '50%' }, { panel: 'gitlog', size: '50%' }] } }] }, /pages\[0\]\.layout\.row: a row needs exactly one part without "size".*\(it has 0\)/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { minWidth: 100, wide: 'git', narrow: { column: ['git', 'gitlog'] } } }] }, /pages\[0\]\.layout\.narrow\.column: a column needs exactly one part.*\(it has 2\)/],
@@ -92,15 +103,29 @@ export default async function () {
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'gitlog', size: '150%' }] } }] }, /between 0% and 100%/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { minWidth: 0, wide: 'git', narrow: 'git' } }] }, /minWidth/],
     [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git'], column: ['git'] } }] }, /column/],
-  ]) assert.throws(() => parseConfig(bad), pattern, JSON.stringify(bad));
+  ]) {
+    // A terminal or an inner tab with anything not right is not used, and the problem names it.
+    const { config: read, problems } = parseConfig(bad);
+    assert.equal(problems.length, 1, JSON.stringify(bad));
+    assert.match(problems[0], pattern, JSON.stringify(bad));
+    assert.match(problems[0], /no (terminal|inner tab) is|this (terminal|inner tab) is not used/);
+    assert.deepEqual([read.terminals, read.pages], [{}, []], JSON.stringify(bad));
+  }
+  {
+    // The others are used.
+    const { config: read, problems } = parseConfig({ terminals: { ok: { command: 'x' }, bad: {} }, pages: [{ tab: 'DATA', label: 'X', focus: 'no' }, { tab: 'DATA', label: 'Y', layout: 'git' }] });
+    assert.deepEqual(problems, ['terminals.bad.command: must be a non-empty string; this terminal is not used', 'pages[0].focus: must be "editor" or "panels"; this inner tab is not used']);
+    assert.deepEqual(Object.keys(read.terminals), ['ok']);
+    assert.deepEqual(read.pages.map((page) => page.label), ['Y']);
+  }
 
   // --- pages: replace, append, errors; the defaults are untouched
   const builtInLabels = [['TERM', ['CHAT', 'LOG']], ['STAT', ['STATUS', 'DETAIL']], ['INV', ['PROMPT', 'TOOLS', 'SKILLS']], ['DATA', ['GIT', 'MODELS', 'EXTENSIONS']], ['MAP', ['TREE', 'SESSIONS']], ['RADIO', ['STATIONS', 'SEARCH', 'OUTPUT']]];
   const labelsOf = (tabs) => tabs.map((tab) => [tab.label, tab.pages.map((page) => page.label)]);
   const defaults = JSON.stringify(createTabs(DEFAULT_CONFIG));
-  assert.deepEqual(labelsOf(createTabs(parseConfig({}))), builtInLabels);
+  assert.deepEqual(labelsOf(createTabs(settings({}))), builtInLabels);
   const { loadPanels } = await load('panels/index.ts');
-  await loadPanels(parseConfig({ terminals: { fromconfig: { command: 'x' } } }));
+  await loadPanels(settings({ terminals: { fromconfig: { command: 'x' } } }));
   assert.ok(PANELS.has('term:fromconfig'), 'loading the panels registers the config\'s terminals');
   registerTerminalPanels(config.terminals);
   registerTerminalPanels(config.terminals); // an earlier instance's registration stays
@@ -112,21 +137,35 @@ export default async function () {
   assert.equal(data.pages[0].primary, undefined);
   assert.deepEqual(tabs.find((tab) => tab.label === 'TERM').pages.map((page) => page.label), ['CHAT', 'LOG', 'BASH']);
   assert.equal(JSON.stringify(createTabs(DEFAULT_CONFIG)), defaults, 'pages change no default tab');
-  assert.throws(() => createTabs(parseConfig({ radio: { enabled: false }, pages: [{ tab: 'RADIO', label: 'X', layout: 'git' }] })), /pages\[0\]\.tab: no tab "RADIO"/);
-  assert.throws(() => createTabs(parseConfig({ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'term:nope', size: '30%' }] } }] })), /unknown panel "term:nope"/);
-  assert.throws(() => createTabs(parseConfig({ pages: [{ tab: 'DATA', label: 'X', layout: { minWidth: 100, wide: 'git', narrow: 'gitt' } }] })), /unknown panel "gitt"/);
-  // term:lazygit is registered (above), but this config has no such terminal.
-  assert.throws(() => createTabs(parseConfig({ pages: [{ tab: 'DATA', label: 'X', layout: 'term:lazygit' }] })), /unknown panel "term:lazygit"/);
+  // An inner tab naming a tab or a panel that is not there is not used, and createTabs tells why; the other entries are used.
+  const radioOff = createTabs(settings({ radio: { enabled: false } }));
+  for (const [value, problem] of [
+    [{ radio: { enabled: false }, pages: [{ tab: 'RADIO', label: 'X', layout: 'git' }] }, /^pages\[0\]\.tab: no tab "RADIO" \(tabs: TERM, STAT, INV, DATA, MAP\); this inner tab is not used$/],
+    [{ pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'term:nope', size: '30%' }] } }] }, /^pages\[0\]\.layout: no panel "term:nope"; this inner tab is not used$/],
+    [{ pages: [{ tab: 'DATA', label: 'X', layout: { minWidth: 100, wide: 'git', narrow: 'gitt' } }] }, /no panel "gitt"/],
+    // term:lazygit is registered (above), but this config has no such terminal.
+    [{ pages: [{ tab: 'DATA', label: 'X', layout: 'term:lazygit' }] }, /no panel "term:lazygit"/],
+  ]) {
+    const { tabs: got, problems } = tabsOf(value);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], problem);
+    assert.equal(JSON.stringify(got), JSON.stringify(value.radio ? radioOff : createTabs(DEFAULT_CONFIG)));
+  }
+  {
+    const { tabs: got, problems } = tabsOf({ pages: [{ tab: 'NOPE', label: 'X', layout: 'git' }, { tab: 'MAP', label: 'GIT', layout: 'git' }] });
+    assert.equal(problems.length, 1);
+    assert.deepEqual(got.find((tab) => tab.label === 'MAP').pages.map((page) => page.label), ['TREE', 'SESSIONS', 'GIT']);
+  }
   // An entry without a layout keeps the layout of the inner tab it replaces; a new inner tab needs one.
   {
-    const chat = createTabs(parseConfig({ pages: [{ tab: 'TERM', label: 'CHAT', focus: 'panels' }] })).find((tab) => tab.label === 'TERM').pages[0];
+    const chat = createTabs(settings({ pages: [{ tab: 'TERM', label: 'CHAT', focus: 'panels' }] })).find((tab) => tab.label === 'TERM').pages[0];
     const plainChat = createTabs(DEFAULT_CONFIG).find((tab) => tab.label === 'TERM').pages[0];
     assert.deepEqual(chat, { ...plainChat, focus: 'panels' });
-    assert.throws(() => createTabs(parseConfig({ pages: [{ tab: 'DATA', label: 'NEW', focus: 'panels' }] })), /pages\[0\]\.layout: a new inner tab "NEW" needs a layout/);
-    assert.equal(parseConfig({ $schema: 'https://example/config.schema.json' }).pages.length, 0, '$schema is allowed and ignored');
+    assert.deepEqual(tabsOf({ pages: [{ tab: 'DATA', label: 'NEW', focus: 'panels' }] }).problems, ['pages[0].layout: a new inner tab "NEW" needs a layout; this inner tab is not used']);
+    assert.equal(settings({ $schema: 'https://example/config.schema.json' }).pages.length, 0, '$schema is allowed and ignored');
   }
   // Built-in panels can be rearranged with the same grammar.
-  assert.equal(createTabs(parseConfig({ pages: [{ tab: 'MAP', label: 'TREE', layout: 'tree' }] })).find((tab) => tab.label === 'MAP').pages[0].layout, 'tree');
+  assert.equal(createTabs(settings({ pages: [{ tab: 'MAP', label: 'TREE', layout: 'tree' }] })).find((tab) => tab.label === 'MAP').pages[0].layout, 'tree');
 
   // --- keys
   const legacy = { applicationCursorKeys: false, bracketedPaste: false, kittyFlags: 0 };

@@ -36,8 +36,11 @@ assert.equal(part({contextParts:measure({...msg,model:'other'})},'THINKING'),0);
 assert.equal(part({contextParts:measure(msg,undefined)},'THINKING'),9);
 const call=assistant('',{content:[{type:'toolCall',id:'same',name:'call',arguments:{text:'x'}}]});
 const before=part({contextParts:measure(call)},'TOOL CALLS');
+const bigger=assistant('',{content:[{type:'toolCall',id:'same',name:'call',arguments:{text:'x'.repeat(400)}}]});
+assert.ok(part({contextParts:measure(bigger)},'TOOL CALLS')>before,'argument size changes estimate');
+// A message is measured once: Pi does not change a message in the session (a changed one is a new object).
 call.content[0].arguments.text='x'.repeat(400);
-assert.ok(part({contextParts:measure(call)},'TOOL CALLS')>before,'argument size changes estimate');
+assert.equal(part({contextParts:measure(call)},'TOOL CALLS'),before,'a message is measured once');
 assert.equal(toolTokens(tool()),textTokens('call: description\n'+JSON.stringify(tool().parameters)));
 const bash={role:'bashExecution',command:'echo hi',output:'hi',excludeFromContext:false,timestamp:3,exitCode:0,cancelled:false,truncated:false};
 assert.equal(part({contextParts:measure(bash)},'BASH'),api.estimateTokens(api.convertToLlm([bash])[0]));

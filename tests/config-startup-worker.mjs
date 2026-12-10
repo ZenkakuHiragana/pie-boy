@@ -25,13 +25,40 @@ if (scenario === 'autoNoKitty' || scenario === 'default') {
   restoreArt = () => { exports.createStatusArt = original; };
 }
 const factory = (await load('index.ts')).default;
-if (scenario === 'invalid' || scenario === 'badPage') {
-  await assert.rejects(factory(pi), scenario === 'badPage' ? /unknown panel "term:none"/ : undefined);
-  assert.equal(handlers.size, 0);
-  assert.equal(shortcuts.length, 0);
-} else {
-  try { await factory(pi); }
-  finally { restoreArt?.(); }
+try { await factory(pi); }
+finally { restoreArt?.(); }
+if (scenario === 'invalidPrint') {
+  // Without a UI, the warning goes to stderr, once.
+  const tell = handlers.get('session_start').find(fn => fn.toString().includes('piKeyProblems'));
+  const written = [];
+  const write = process.stderr.write;
+  process.stderr.write = (text) => { written.push(String(text)); return true; };
+  try {
+    await tell({}, { mode: 'print', hasUI: false, ui: { notify() { throw new Error('no UI'); } } });
+    await tell({}, { mode: 'print', hasUI: false, ui: {} });
+  } finally { process.stderr.write = write; }
+  assert.equal(written.length, 1);
+  assert.match(written[0], /^pie-boy: some settings are not used as written\n- .*config\.json: radio\.enabled: must be true or false; the default, true, is used\n$/);
+}
+if (scenario === 'badPage') {
+  // An inner tab naming a panel that is not there is not used, and the first session is told.
+  const tell = handlers.get('session_start').find(fn => fn.toString().includes('piKeyProblems'));
+  const notes = [];
+  await tell({}, { mode: 'print', hasUI: true, ui: { notify: (message) => notes.push(message) } });
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /config\.json: pages\[0\]\.layout: no panel "term:none"; this inner tab is not used/);
+}
+if (scenario === 'invalid') {
+  // A setting that is not right does not stop Pi: it keeps its default, and the first
+  // session with a UI is told, once.
+  const tell = handlers.get('session_start').find(fn => fn.toString().includes('piKeyProblems'));
+  const notes = [];
+  const ui = { notify: (message, type) => notes.push([message, type]) };
+  await tell({}, { mode: 'tui', hasUI: true, ui });
+  await tell({}, { mode: 'tui', hasUI: true, ui });
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0][1], 'warning');
+  assert.match(notes[0][0], /^pie-boy: some settings are not used as written\n- .*config\.json: radio\.enabled: must be true or false; the default, true, is used$/);
 }
 if (scenario === 'autoNoKitty' || scenario === 'default') {
   assert.equal(artCalls.length, 1);
@@ -48,11 +75,9 @@ const files = Object.keys(jiti.cache).map(p => p.replaceAll('\\', '/'));
 const loaded = path => files.some(p => p.endsWith('/' + path));
 const expectLoaded = (paths, yes) => paths.forEach(path => assert.equal(loaded(path), yes, `${scenario}: ${path}, loaded=${loaded(path)}`));
 const optional = ['features/terminals.ts', 'panels/terminal.ts', 'state/terminal.ts', 'features/logo.ts', 'panels/status-art.ts', 'pixel-art.ts', 'features/radio.ts', 'panels/radio.ts', 'panels/thinking.ts', 'panels/tool-list.ts', 'features/quests.ts', 'panels/quests.ts', 'state/quests.ts'];
-if (scenario === 'invalid') {
-  expectLoaded(['layout.ts', 'features/tools.ts', 'panels/index.ts', ...optional], false);
-} else if (scenario === 'badPage') {
-  // createTabs throws before the shell registers anything.
-  expectLoaded(['panels/terminal.ts', 'features/terminals.ts'], false);
+if (scenario === 'invalid' || scenario === 'invalidPrint') {
+  // radio.enabled was not right: RADIO is on, as by default.
+  expectLoaded(['layout.ts', 'features/tools.ts', 'panels/index.ts', 'features/radio.ts', 'panels/radio.ts'], true);
 } else {
   expectLoaded(['features/tools.ts', 'state/tools.ts', 'panels/tools.ts', 'panels/status.ts'], true);
   assert.equal(tools.length, 0);

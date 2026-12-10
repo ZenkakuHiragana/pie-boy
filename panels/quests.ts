@@ -69,11 +69,12 @@ registerPanel("questdetail", (env) => {
         if (this.keys().length) this.select(Math.min(this.lastIndex, this.keys().length - 1));
       }
       const current = super.index;
-      if (current >= 0) { this.lastIndex = current; return current; }
-      if (!this.keys().length) return -1;
-      const next = Math.min(this.lastIndex, this.keys().length - 1);
-      this.select(next);
-      return next;
+      if (current >= 0) this.lastIndex = current;
+      return current;
+    }
+    /** The default, once the selected subgoal went: the one now at its place, or the last. */
+    protected override unselected(): number {
+      return Math.min(this.lastIndex, this.keys().length - 1);
     }
     key(data: string): boolean {
       if (!keys.matches(data, "pieBoy.quest.complete")) return false;

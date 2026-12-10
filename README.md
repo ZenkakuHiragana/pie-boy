@@ -8,6 +8,10 @@ A Pip-Boy-style terminal UI for Pi Coding Agent.
 pi install git:github.com/ZenkakuHiragana/pie-boy
 ```
 
+The tabs need Pi's full-screen mode and a terminal of at least 80 columns and
+14 rows. In a smaller terminal Pi's own screen is shown, and the tabs come back when
+the terminal is larger.
+
 ## Controls (defaults)
 
 - Alt+O: Switch focus between the panels and chat input.
@@ -82,7 +86,9 @@ Play music from YouTube, powered by [distubejs/ytdl-core](https://github.com/dis
 ### Configuration
 
 Create `pie-boy/config.json` in Pi's agent directory (`~/.pi/agent` by default),
-then run `/reload`. For example, this enables QUEST and renders STAT images as text:
+then run `/reload`. `config.jsonc` (with comments and trailing commas),
+`config.yaml` and `config.yml` are read as well; with more than one, the first in that order
+is used. For example, this enables QUEST and renders STAT images as text:
 
 ```json
 {
@@ -100,6 +106,10 @@ complete its keys as you type, add the schema:
 }
 ```
 
+In `config.yaml`, editors with the YAML language server read the schema from a
+first-line comment:
+`# yaml-language-server: $schema=https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/config.schema.json`.
+
 | Setting | Default | Description |
 | --- | --- | --- |
 | `stat.art` | `"auto"` | [Custom images](#stat-images) with a built-in logo fallback. Use `"pixel-art"` for the built-in logo only, or `"off"` to hide the logo. |
@@ -112,7 +122,14 @@ complete its keys as you type, add the schema:
 | `pages` | `[]` | Inner tabs to add or replace. See [terminal panels](#terminal-panels). |
 
 Disabled features skip loading and initializing their dedicated modules.
-Invalid settings prevent Pie-Boy from loading.
+
+A setting that is not right keeps its default, and the others are used. Pi starts
+anyway, and Pie-Boy shows a warning naming the file and what was not used: an
+unknown setting, a wrong value, a key written twice in one object (the later one is
+used), a file that cannot be parsed (then all defaults are used; the warning gives the
+line and column), keys that cannot work as written (below), or a terminal or an inner
+tab in `pages` that is not right (it is left out). Without a UI (print mode), the
+warning goes to stderr.
 
 ### QUEST
 
@@ -137,6 +154,11 @@ The format follows Pi's `keybindings.json`: a key string or array replaces an
 action's default keys, and `[]` removes its keyboard shortcuts. Omitted actions
 keep their defaults. See [keybindings.ts](keybindings.ts) for all action IDs and
 default keys.
+
+The warning also tells keys that cannot work as written: two actions on one key where
+both are read (only one of them runs), a tab or focus key that types a character (the
+editor could not type it), a tab or focus key that is also one of Pi's, and a panel
+key that Pi takes before the panels (such as `escape` or Pi's scrolling keys).
 
 Pi's own bindings, such as scrolling and text editing, still use Pi's
 `keybindings.json`.
@@ -187,7 +209,8 @@ exactly one part has no `size`; it takes the rest. A panel appears at most once
 in a layout (`wide` and `narrow` may both have it). The panels of a feature that
 is turned off (QUEST, RADIO, THINKING, the tool log) are not there to place. An
 entry that replaces an inner tab may leave `layout` out to keep that inner tab's
-layout.
+layout. An entry with anything not right, or one naming a tab or a panel that is not
+there, is left out, and the warning says why; the other entries are used.
 
 `focus` says who has the keys when you switch to the inner tab: `"editor"` (the
 chat input) or `"panels"`. Without it, the chat input has them on an inner tab that
@@ -245,6 +268,8 @@ may find WSL's `bash.exe` before Git Bash; use a full path to choose one.
 
 Place animated GIF or WebP files in `pie-boy/assets` in Pi's agent directory to
 customize the STAT logo. These files are used when `stat.art` is `"auto"`.
+pie-boy looks at the folder when STATUS comes on screen and every second while it
+is shown, so added, replaced and removed files show without `/reload`.
 
 - `logo.*`: Fallback image.
 - `logo-standby.*`: Idle.

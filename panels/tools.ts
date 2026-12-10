@@ -8,7 +8,12 @@ import { Selection, withCursor } from "./common.ts";
 import { type PanelEnv, registerPanel } from "./registry.ts";
 
 registerPanel("toollog", (env) => {
-  const selection = new Selection(
+  const selection = new (class extends Selection {
+    /** The default is the newest call, the last. */
+    protected override unselected(): number {
+      return this.keys().length - 1;
+    }
+  })(
     // A call keeps its id when the log is built again (a move in the tree).
     () => toolData(env.state).log.map((item) => item.id),
     (index) => {
@@ -44,7 +49,7 @@ registerPanel("toollog", (env) => {
  * ToolExecutionComponent with the renderers the transcript would have used, so
  * the log looks like Pi's transcript. The calls hold clipped arguments and
  * results (state/tools.ts) and draw no images; while the tabs are shown,
- * shell/controller.ts turns them off in the transcript too, unless it cannot find
+ * shell/tool-images.ts turns them off in the transcript too, unless it cannot find
  * the transcript's tool blocks. Enter, or a click, expands a call.
  */
 class ToolLogView implements Component {
@@ -77,7 +82,7 @@ class ToolLogView implements Component {
 
   /** A click on a call expands or collapses it, as Enter does. */
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (event.type !== "press" || event.button !== "left") return undefined;
+    if (event.type !== "click" || event.button !== "left") return undefined;
     const { selection, env } = this;
     const index = selection.itemAtLine(event.y);
     const item = index < 0 ? undefined : toolData(env.state).log[index];

@@ -1,10 +1,11 @@
-import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { Worker } from "node:worker_threads";
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { allocateImageId, getCapabilities, getCellDimensions, renderImage } from "@earendil-works/pi-tui";
 import { type PieBoyState, sanitize, type Versioned } from "../state/core.ts";
 import type { FeatureEnv } from "./env.ts";
+import { VITALS_PANEL } from "./vitals.ts";
 
 /**
  * The folder where logo.* is put: pie-boy/assets in Pi's agent directory, beside
@@ -56,6 +57,11 @@ const COLUMNS = 40;
 const ROWS = 20;
 const SCENES = ["standby", "thinking", "tool", "error", "done"] as const;
 export type LogoScene = (typeof SCENES)[number];
+/**
+ * How often the assets folder is looked at while STATUS shows the logo. Looking at
+ * the folder, rather than watching it, sees it made, removed or made again too.
+ */
+const LOGO_REFRESH_MS = 1000;
 /** A logo.* file in the assets folder: logo.png, logo.jpg, logo.webp, …, or logo-<scene>.* for one scene. */
 const LOGO_FILE = new RegExp(`^logo(?:-(${SCENES.join("|")}))?\\..+$`, "i");
 
@@ -73,51 +79,74 @@ export function setupLogo(pi: ExtensionAPI, env: FeatureEnv): void {
   const data: LogoData = { version: 0, art: new Map(), scenes: new Map(), errors: new Map() };
   features.set(env.state, { data, env });
   const directory = assetsFolder();
-  let watcher: FSWatcher | undefined;
-  let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  /** The stamp of the logo files (logoStamp) that the latest read started from; none before this session's first read. */
+  let readStamp: string | undefined;
   let generation = 0;
+  /** The worker of the read in progress; a newer read, or the session's end, stops it. */
+  let reader: Worker | undefined;
+
+  /**
+   * The logo files read in a worker (features/logo-reader.mjs, plain JavaScript that
+   * Node runs as it is), so that decoding and comparing frames (nearly two seconds for
+   * five animations of a hundred frames) does not hold Pi's thread. Each file's result
+   * is in the order of `files`.
+   */
+  const readFiles = (files: string[]): Promise<{ results: ReadResult[]; images: { width: number; height: number; bitmap: Uint8ClampedArray }[] }> => {
+    const worker = new Worker(new URL("./logo-reader.mjs", import.meta.url), { workerData: { files } });
+    reader = worker;
+    return new Promise((resolve, reject) => {
+      worker.once("message", (read) => {
+        resolve(read);
+        void worker.terminate();
+      });
+      worker.once("error", reject);
+      worker.once("exit", (code) => {
+        if (reader === worker) reader = undefined;
+        reject(new Error(`the logo reader stopped (${code})`));
+      });
+    });
+  };
 
   /** Read all logo files again after an addition, replacement or removal. */
   async function readLogo(): Promise<void> {
     const current = ++generation;
+    // The read in progress is of no use now.
+    void reader?.terminate();
     const scenes = new Map<LogoScene, Frame[]>();
     const errors = new Map<LogoScene, string>();
     let image: Frame[] | undefined;
     let error: string | undefined;
     try {
       const names = readNames(directory).filter((name) => LOGO_FILE.test(name)).sort();
-      if (names.length) {
-        const { Animation } = await import("imagescript");
-        // Hashes narrow the candidates; a byte comparison makes equality exact.
-        const unique = new Map<string, { key: string; pixels: Uint8Array; image: Image }[]>();
-        let nextKey = 0;
-        const load = async (name: string): Promise<Frame[]> => {
-          const animation = await Animation.decode(readFileSync(join(directory, name)));
-          return animation.frames.map((frame) => {
-            const pixels = Uint8Array.from(frame.bitmap);
-            for (let i = 0; i < pixels.length; i += 4) if (!pixels[i + 3]) pixels.fill(0, i, i + 3);
-            const hash = `${frame.width}x${frame.height}:${createHash("sha256").update(pixels).digest("hex")}`;
-            const candidates = unique.get(hash) ?? [];
-            let match = candidates.find((item) => item.pixels.every((byte, i) => byte === pixels[i]));
-            if (!match) {
-              match = { key: String(nextKey++), pixels, image: frame };
-              candidates.push(match);
-              unique.set(hash, candidates);
-            }
-            return { key: match.key, image: match.image, duration: frame.duration };
-          });
+      // logo.* for every scene, and each scene's logo-<scene>.*.
+      const files = [undefined, ...SCENES].flatMap((scene) => {
+        const pattern = new RegExp(`^logo${scene ? `-${scene}` : ""}\\..+$`, "i");
+        const name = names.find((name) => pattern.test(name));
+        return name ? [{ scene, name }] : [];
+      });
+      if (files.length) {
+        const read = await readFiles(files.map(({ name }) => join(directory, name)));
+        const { Image } = await import("imagescript");
+        const pictures = read.images.map(({ width, height, bitmap }) => {
+          const picture = new Image(width, height);
+          picture.bitmap = bitmap;
+          return picture;
+        });
+        const framesOf = (result: ReadResult): Frame[] => {
+          if (result.error !== undefined) throw new Error(result.error);
+          return result.frames.map((frame) => ({ key: String(frame.image), image: pictures[frame.image]!, duration: frame.duration }));
         };
-        const fallback = names.find((name) => /^logo\..+$/i.test(name));
-        if (fallback) {
-          try { image = await load(fallback); }
-          catch (e) { error = `logo: cannot read image (${reason(e)})`; }
-        }
-        for (const scene of SCENES) {
-          const name = names.find((name) => new RegExp(`^logo-${scene}\\..+$`, "i").test(name));
-          if (!name) continue;
-          try { scenes.set(scene, await load(name)); }
-          catch (e) { errors.set(scene, `logo-${scene}: cannot read image (${reason(e)})`); }
-        }
+        files.forEach(({ scene }, index) => {
+          try {
+            const frames = framesOf(read.results[index]!);
+            if (scene) scenes.set(scene, frames);
+            else image = frames;
+          } catch (e) {
+            if (scene) errors.set(scene, `logo-${scene}: cannot read image (${reason(e)})`);
+            else error = `logo: cannot read image (${reason(e)})`;
+          }
+        });
       }
     } catch (e) {
       error = `logo: cannot read image (${reason(e)})`;
@@ -132,52 +161,35 @@ export function setupLogo(pi: ExtensionAPI, env: FeatureEnv): void {
     env.changed(data);
   }
 
-  const scheduleRead = () => {
-    if (reloadTimer) clearTimeout(reloadTimer);
-    reloadTimer = setTimeout(() => { reloadTimer = undefined; void readLogo(); }, 50);
+  /** Read the logo files again if they changed since the latest read started. */
+  const look = () => {
+    const stamp = logoStamp(directory);
+    if (stamp === readStamp) return;
+    readStamp = stamp;
+    void readLogo();
   };
-  /** Watch the folder if it is there; without it, a later session_start tries again. */
-  const startWatching = () => {
-    const watched = folderId(directory);
-    if (watched === undefined) return;
-    try {
-      const current: FSWatcher = watch(directory, { persistent: false }, (_event, name) => {
-        // Removing the folder on Windows brings no error but a flood of events named
-        // after the folder, and a folder made again at once is another folder: either
-        // way the first event watches again whatever is there now.
-        if (folderId(directory) !== watched) return rewatch(current);
-        if (name && !LOGO_FILE.test(name.toString())) return;
-        scheduleRead();
-      });
-      current.on("error", () => rewatch(current));
-      watcher = current;
-    } catch {
-      watcher = undefined;
-    }
-  };
-  /**
-   * The watched folder went or was replaced: watch the one there now, and read it.
-   * Only for the watcher in use, so that an event late from one closed (by an earlier
-   * rewatch or session_shutdown) does not watch again.
-   */
-  const rewatch = (from: FSWatcher) => {
-    if (from !== watcher) return;
-    watcher.close();
-    watcher = undefined;
-    startWatching();
-    scheduleRead();
-  };
+  /** STATUS, which shows the logo, is on screen. */
+  const showsLogo = () => env.shows(VITALS_PANEL);
+
+  env.onShownChange(() => {
+    if (timer && showsLogo()) look();
+  });
 
   pi.on("session_start", (_event, ctx) => {
-    if (ctx.mode !== "tui" || !ctx.hasUI || watcher) return;
-    startWatching();
-    void readLogo();
+    // The timer runs only for a session on screen; it looks at the folder only while
+    // STATUS is shown at the current width, which the width alone can change. The
+    // logo is read once now, to be ready when STATUS is first shown.
+    if (ctx.mode !== "tui" || !ctx.hasUI || timer) return;
+    timer = setInterval(() => { if (showsLogo()) look(); }, LOGO_REFRESH_MS);
+    timer.unref?.();
+    look();
   });
   pi.on("session_shutdown", () => {
     generation++;
-    if (reloadTimer) clearTimeout(reloadTimer);
-    watcher?.close();
-    watcher = undefined;
+    void reader?.terminate();
+    if (timer) clearInterval(timer);
+    timer = undefined;
+    readStamp = undefined;
     data.image = undefined;
     data.scenes.clear();
     data.art.clear();
@@ -185,14 +197,32 @@ export function setupLogo(pi: ExtensionAPI, env: FeatureEnv): void {
   });
 }
 
-/** Which folder is at `path` now, to tell one made again from the one watched; undefined when there is none. */
-function folderId(path: string): string | undefined {
+/** What features/logo-reader.mjs posts for one file. */
+type ReadResult = { frames: { image: number; duration: number }[]; error?: undefined } | { error: string };
+
+/**
+ * A stamp of the logo files in `directory` now, by name, size, modification time and
+ * change time (making a file readable changes only that), to tell when they changed:
+ * "" without the folder or without logo files (no logo either way). It never throws:
+ * what cannot be read is for readLogo to report.
+ */
+function logoStamp(directory: string): string {
+  let names: string[];
   try {
-    const stats = statSync(path, { bigint: true });
-    return stats.isDirectory() ? `${stats.dev}:${stats.ino}` : undefined;
-  } catch {
-    return undefined;
+    names = readNames(directory).filter((name) => LOGO_FILE.test(name)).sort();
+  } catch (e) {
+    // The folder cannot be read: readLogo says why, once until the reason changes.
+    return `unreadable: ${reason(e)}`;
   }
+  return names.map((name) => {
+    try {
+      const stats = statSync(join(directory, name));
+      return `${name} ${stats.size} ${stats.mtimeMs} ${stats.ctimeMs}`;
+    } catch {
+      // Gone since the folder was read, or not to be read: readLogo tells which.
+      return name;
+    }
+  }).join("\n");
 }
 
 /** The names in `directory`; none when it does not exist. Other errors are thrown. */
@@ -260,17 +290,23 @@ export function logoPicture(state: PieBoyState, width: number, accent: readonly 
     // Every picture of the scene is made before any is shown, so that an animation
     // does not switch between Kitty images and octants while its pictures are made.
     const frames = data.scenes.get(scene) ?? data.image ?? [];
-    for (const each of frames) {
-      if (kitty.pictures.has(each.key)) continue;
-      kitty.pictures.set(each.key, undefined);
-      void kittyPicture(each.image, columns, accent).then((picture) => {
-        if (data.kitty !== kitty) return;
-        kitty.pictures.set(each.key, picture);
-        env.changed(data);
-      }).catch((error: unknown) => {
+    // Each picture once: frames that look the same share one.
+    const missing = [...new Map(frames.filter((each) => !kitty.pictures.has(each.key)).map((each) => [each.key, each])).values()];
+    for (const each of missing) kitty.pictures.set(each.key, undefined);
+    // One at a time, a turn of the event loop apart: an animation's pictures, made at
+    // once, would hold Pi's thread for as long as all of them take.
+    if (missing.length) void (async () => {
+      try {
+        for (const each of missing) {
+          await new Promise((resolve) => setImmediate(resolve));
+          if (data.kitty !== kitty) return;
+          kitty.pictures.set(each.key, await kittyPicture(each.image, columns, accent));
+        }
+        if (data.kitty === kitty) env.changed(data);
+      } catch (error) {
         if (data.kitty === kitty) dropImage(data, env, scene, error);
-      });
-    }
+      }
+    })();
     if (frames.some((each) => kitty.pictures.get(each.key) === undefined)) return undefined;
     return kitty.pictures.get(frame.key);
   } catch (error) {

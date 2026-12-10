@@ -23,6 +23,7 @@ import {
   pickOutput,
   type Playlist,
   playedSeconds,
+  PLAYLIST_LIMIT,
   playsOn,
   playsPlaylist,
   playsSong,
@@ -32,6 +33,7 @@ import {
   type RadioData,
   radioData,
   removeStation,
+  SEARCH_LIMIT,
   type SearchData,
   searchSongs,
   type Station,
@@ -65,13 +67,6 @@ class RadioSelection extends Selection {
     private readonly onKey: (data: string) => boolean,
   ) {
     super(keys, onActivate);
-  }
-
-  /** Before an item was selected, select the first, so that Enter works on it before an arrow key or j/k. */
-  protected override unselected(): number {
-    if (!this.keys().length) return -1;
-    this.select(0);
-    return 0;
   }
 
   key(data: string): boolean {
@@ -317,7 +312,9 @@ function searchLines(env: PanelEnv, selection: Selection, input: Input, typing: 
     const label = item.kind === "playlist" ? "PLAYLISTS" : "SONGS";
     if (label !== heading) {
       heading = label;
-      lines.push(` ${t.fg("dim", label)}`);
+      // A kind that filled the search's limit may have more.
+      const full = item.kind === "playlist" ? search.playlists.length >= PLAYLIST_LIMIT : search.results.length >= SEARCH_LIMIT;
+      lines.push(` ${t.fg("dim", full ? `${label}  first ${item.kind === "playlist" ? PLAYLIST_LIMIT : SEARCH_LIMIT}` : label)}`);
     }
     selection.place(index, lines.length, 2);
     if (item.kind === "playlist") {

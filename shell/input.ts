@@ -1,7 +1,7 @@
 /** The tab shortcuts and the keys routed to the selected panel. */
-import { getKeybindings, isKeyRelease, type KeyId, matchesKey } from "@earendil-works/pi-tui";
+import { getKeybindings, isKeyRelease, type Keybinding, type KeyId, matchesKey } from "@earendil-works/pi-tui";
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { bindingHint, createKeybindings, type PieBoyAction, type PieBoyKeys } from "../keybindings.ts";
+import { actionsInUse, bindingHint, canonicalKey, createKeybindings, type KeyFeatures, type PieBoyAction, type PieBoyKeys } from "../keybindings.ts";
 import { typedText } from "../state/typed-text.ts";
 import { type ListControl, type TerminalControl, VIEWPORT_KEYS } from "../panels/registry.ts";
 import type { ThemeRef } from "../screen/lines.ts";
@@ -207,4 +207,37 @@ export function setupInput(pi: ExtensionAPI, shell: Shell): void {
     shell.setPanelMode(!shell.panelMode());
     shell.requestRender();
   });
+}
+
+/**
+ * pie-boy's keys that Pi takes first, by Pi's keybindings as they are now: any on Pi's
+ * full-screen search key (Pi takes it before extensions see it) or on one of Pi's
+ * scrolling keys (the panels scroll with them, scrollPanel), a global action on another
+ * of Pi's keys, a panel's key that always goes on to Pi (PASS_THROUGH), a text field's
+ * that does (ctrl+c).
+ */
+export function piKeyProblems(keys: PieBoyKeys, features: KeyFeatures): string[] {
+  const pi = getKeybindings();
+  const { global, panel, own, field } = actionsInUse(features);
+  const problems = new Set<string>();
+  const check = (actions: readonly PieBoyAction[], piKeys: (readonly [string, string])[]) => {
+    for (const action of actions) {
+      for (const key of keys.getKeys(action)) {
+        for (const [piKey, why] of piKeys) if (piKey === canonicalKey(key)) problems.add("keybindings." + action + ": " + key + why);
+      }
+    }
+  };
+  const keysOf = (ids: readonly Keybinding[], why: (id: string) => string) =>
+    ids.flatMap((id) => pi.getKeys(id).map((key) => [canonicalKey(key), why(id)] as const));
+  const first = [
+    ...keysOf(["tui.altScreen.search"], (id) => " is Pi's " + id + ", which Pi's full screen takes first; the action does not run"),
+    ...keysOf(VIEWPORT_KEYS.flatMap(({ keys: ids }) => ids), (id) => " is Pi's " + id + ", which scrolls Pi or the panels; the action does not run"),
+  ];
+  const taken = new Set(first.map(([key]) => key));
+  check([...global, ...panel, ...Object.values(own).flat(), ...field], first);
+  check(global, Object.entries(pi.getResolvedBindings()).flatMap(([id, bound]) => [bound ?? []].flat().map((key) =>
+    [canonicalKey(key), " is also Pi's " + id + "; Pi runs its own when it keeps the key for itself, else pie-boy's runs (Pi says which as it starts)"] as const)).filter(([key]) => !taken.has(key)));
+  check([...panel, ...Object.values(own).flat()], PASS_THROUGH.map((key) => [canonicalKey(key), " always goes on to Pi; the action does not run"] as const));
+  check(field, [[canonicalKey("ctrl+c"), " always goes on to Pi; the action does not run"]]);
+  return [...problems];
 }

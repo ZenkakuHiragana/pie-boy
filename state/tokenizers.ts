@@ -6,7 +6,11 @@ import { CTOK_FAMILIES, ctokContentTokens, ctokFamily, type CtokFamily } from ".
 import type { ModelIdentity } from "./context.ts";
 
 export const chars4 = Object.freeze({ id: "chars4" as const, count: (text: string) => Math.ceil(text.length / 4) });
-/** Above the distinct texts of a long branch: a full rescan of more would evict every entry before its reuse. */
+/**
+ * Texts counted again and again: the prompt, the tool declarations, and the messages Pi
+ * makes anew for each projection (ContextMeter keeps the branch's other messages). Far
+ * more than a branch has of those; past it, they would be counted again each time.
+ */
 const MAX_COUNTS = 8192;
 /** A bounded memo keyed by a SHA-256 of the exact UTF-16 input: it keeps numbers, never the text. */
 function memoized(count: (text: string) => number): (text: string) => number {

@@ -25,7 +25,6 @@ import {
   toolsVersion,
   version,
 } from "../features/inv.ts";
-import { bindingText, panelKeys } from "../keybindings.ts";
 import { framed } from "../screen/frame.ts";
 import { Lines, type ThemeRef } from "../screen/lines.ts";
 import { alignedRow, compactNumber, ListLines, originNote, Selection, textCounterRows, withCursor } from "./common.ts";
@@ -181,6 +180,15 @@ function toolTree(env: PanelEnv): ToolTree {
   return tree;
 }
 
+/** The row the tool list selects and the detail shows: the pick, else the first row. */
+function shownTool(env: PanelEnv): { tool?: string; toolGroup?: string } {
+  // The pick is dropped when its row goes (features/inv.ts).
+  const { tool, toolGroup } = picks(env.state);
+  if (tool !== undefined || toolGroup !== undefined) return { tool, toolGroup };
+  const first = toolRows(env)[0];
+  return first?.heading ? { toolGroup: first.heading.group.name } : { tool: first?.tool.name };
+}
+
 /** Rows of each tree, with the expanded namespaces they were made for. */
 const rowLists = new WeakMap<ToolTree, { expanded: ReadonlySet<string>; rows: ToolRow[] }>();
 
@@ -227,7 +235,7 @@ class ToolSelection extends Selection {
         else pickTool(env.state, item?.tool.name);
       },
       () => {
-        const { tool, toolGroup } = picks(env.state);
+        const { tool, toolGroup } = shownTool(env);
         return toolGroup === undefined ? tool : toolTree(env).headings.find((item) => item.group.name === toolGroup)?.group;
       },
     );
@@ -257,7 +265,7 @@ registerPanel("toollist", (env) => {
       const rows = toolRows(env);
       const info = textCounterRows(contextData(env.state).counter.id, width, t);
       if (!rows.length) return [...info, t.fg("dim", " -- no tools --")];
-      const { tool, toolGroup } = picks(env.state);
+      const { tool, toolGroup } = shownTool(env);
       const { expanded } = folds(env.state);
       return [...info, ...rows.map((item, index) => {
         selection.place(index, info.length + index, 1);
@@ -313,20 +321,20 @@ registerPanel("tooldetail", (env) =>
     env,
     "tooldetail",
     () => {
-      const { tool, toolGroup } = picks(env.state);
+      const { tool, toolGroup } = shownTool(env);
       if (toolGroup === undefined) return `TOOL  ${tool ?? ""}`;
       const group = toolTree(env).headings.find((item) => item.group.name === toolGroup)?.group;
       return `NAMESPACE  ${group?.label ?? toolGroup}`;
     },
     (width) => {
       const t = env.theme();
-      const { tool: name, toolGroup } = picks(env.state);
+      const { tool: name, toolGroup } = shownTool(env);
       if (toolGroup !== undefined) {
         const heading = toolTree(env).headings.find((item) => item.group.name === toolGroup);
         if (heading) return groupDetail(env, heading, width);
       }
       const item = tools(env.state).find((tool) => tool.name === name);
-      if (!item) return [t.fg("dim", ` -- pick a tool: ${bindingText(panelKeys(env), "pieBoy.panel.activate") ? `${bindingText(panelKeys(env), "pieBoy.panel.activate")} or a click` : "a click"} --`)];
+      if (!item) return [];
       const state = item.active ? t.fg("success", "active") : t.fg("dim", "not active");
       const cost = item.active
         ? item.origin === "built"
@@ -359,6 +367,13 @@ registerPanel("tooldetail", (env) =>
 
 /* ---------------------------------------------------------------- SKILLS */
 
+/** The skill the list selects and the text shows: the pick, else the first. */
+function shownSkill(env: PanelEnv): string | undefined {
+  const { items } = skills(env.state);
+  const name = picks(env.state).skill;
+  return items.some((item) => item.name === name) ? name : items[0]?.name;
+}
+
 /**
  * A skill's row cells: the tokens its block adds to the request's prompt (`?` while no
  * prompt of a run is known, `user` when only the user may load it, else `0` for a prompt
@@ -376,7 +391,7 @@ registerPanel("skilllist", (env) => {
   const selection = new Selection(
     () => skills(env.state).items.map((skill) => skill.name),
     (index) => pickSkill(env.state, skills(env.state).items[index]?.name),
-    () => picks(env.state).skill,
+    () => shownSkill(env),
   );
   return listPanel(
     env,
@@ -398,7 +413,7 @@ registerPanel("skilllist", (env) => {
       const info = textCounterRows(contextData(env.state).counter.id, width, t);
       if (!known) return [...info, t.fg("dim", " -- skills are read when the session starts --")];
       if (!items.length) return [...info, t.fg("dim", " -- no skills --")];
-      const { skill } = picks(env.state);
+      const skill = shownSkill(env);
       // Two right-aligned columns under a header: tokens the skill's entry adds to the prompt's list, and when loaded.
       const cells = items.map(skillCells);
       const reqWidth = Math.max(3, ...cells.map((cell) => cell.req.length));
@@ -421,12 +436,12 @@ registerPanel("skilltext", (env) =>
   textPanel(
     env,
     "skilltext",
-    () => `SKILL  ${picks(env.state).skill ?? ""}`,
+    () => `SKILL  ${shownSkill(env) ?? ""}`,
     (width) => {
       const t = env.theme();
-      const name = picks(env.state).skill;
+      const name = shownSkill(env);
       const item = skills(env.state).items.find((skill) => skill.name === name);
-      if (!item) return [t.fg("dim", ` -- pick a skill: ${bindingText(panelKeys(env), "pieBoy.panel.activate") ? `${bindingText(panelKeys(env), "pieBoy.panel.activate")} or a click` : "a click"} --`)];
+      if (!item) return [];
       const lines = [` ${t.fg("dim", item.filePath)}`, ...wrap(item.description, width, (line) => t.fg("muted", line)), ""];
       if (item.bodyError) lines.push(` ${t.fg("error", item.bodyError)}`);
       else if (item.body === undefined) lines.push(t.fg("dim", " -- reading --"));
@@ -437,7 +452,7 @@ registerPanel("skilltext", (env) =>
       return lines;
     },
     () => {
-      const name = picks(env.state).skill;
+      const name = shownSkill(env);
       return [version(env.state), skills(env.state).items.find((skill) => skill.name === name)?.version];
     },
   ),

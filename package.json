@@ -1,20 +1,45 @@
 {
   "name": "pie-boy",
-  "private": true,
+  "version": "0.1.0",
+  "keywords": [
+    "pi-package"
+  ],
+  "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "files": [
+    "*.ts",
+    "features/",
+    "panels/",
+    "screen/",
+    "shell/",
+    "state/",
+    "vendor/ctok/*.json",
+    "themes/",
+    "scripts/postinstall.mjs",
+    "radio.default.json",
+    "config.schema.json",
+    "THIRD_PARTY_NOTICES.md"
+  ],
   "scripts": {
     "postinstall": "node scripts/postinstall.mjs",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@discordjs/opus": "0.11.0",
     "@distube/ytdl-core": "5.2.0",
-    "@kmamal/sdl": "0.11.13",
     "@xterm/headless": "6.1.0-beta.338",
     "gpt-tokenizer": "4.1.2",
     "imagescript": "3.13.1",
     "prism-media": "1.3.5",
-    "quota-axi": "0.1.69"
+    "quota-axi": "0.1.69",
+    "yaml": "2.9.0"
+  },
+  "optionalDependencies": {
+    "@discordjs/opus": "0.11.0",
+    "@kmamal/sdl": "0.11.13",
+    "node-pty": "1.2.0-beta.19"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "^1.5.2",
@@ -42,8 +67,5 @@
   "pi": {
     "extensions": ["./index.ts"],
     "themes": ["./themes/*.json"]
-  },
-  "optionalDependencies": {
-    "node-pty": "1.2.0-beta.19"
   }
 }

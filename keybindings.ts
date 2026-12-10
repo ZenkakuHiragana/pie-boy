@@ -53,43 +53,162 @@ const specialKeys = new Set([
 const symbols = new Set(Array.from("`-=[]\\;',./!@#$%^&*()_+|~{}:<>?"));
 const modifiers = new Set(["ctrl", "shift", "alt", "super"]);
 
-function validKey(value: string): boolean {
+/** A key's modifiers and the key itself, as Pi's KeyId grammar reads them: ctrl++ is ctrl and +. */
+function splitKey(value: string): { modifiers: string[]; base: string } {
+  const found: string[] = [];
   let rest = value;
-  const seen = new Set<string>();
-  while (true) {
+  for (;;) {
     const separator = rest.indexOf("+");
-    if (separator < 0) break;
-    const modifier = rest.slice(0, separator);
-    if (!modifiers.has(modifier)) break;
-    if (seen.has(modifier)) return false;
-    seen.add(modifier);
+    if (separator <= 0 || !modifiers.has(rest.slice(0, separator))) break;
+    found.push(rest.slice(0, separator));
     rest = rest.slice(separator + 1);
   }
-  return /^[a-z0-9]$/.test(rest) || symbols.has(rest) || specialKeys.has(rest);
+  return { modifiers: found, base: rest };
 }
 
-/** Validate the untrusted config boundary; returned values are safe for Pi's manager. */
-export function parseKeybindings(value: unknown): KeybindingsConfig {
+function validKey(value: string): boolean {
+  const { modifiers: found, base } = splitKey(value);
+  return new Set(found).size === found.length && (/^[a-z0-9]$/.test(base) || symbols.has(base) || specialKeys.has(base));
+}
+
+
+/**
+ * Read the keybindings of the config, an untrusted boundary: the values returned are safe
+ * for Pi's manager. An entry that is not right is left out (its action keeps its default
+ * keys), and `problems` says why.
+ */
+export function parseKeybindings(value: unknown, problems: string[]): KeybindingsConfig {
+  const result: KeybindingsConfig = {};
   if (typeof value !== "object" || value === null || Array.isArray(value) ||
       (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) {
-    throw new Error("keybindings must be an object");
+    problems.push("keybindings: must be an object of actions and keys; every action keeps its default keys");
+    return result;
   }
-  if (Reflect.ownKeys(value).some((key) => typeof key !== "string" || !Object.prototype.propertyIsEnumerable.call(value, key))) {
-    throw new Error("Invalid keybindings property");
-  }
-  const result: KeybindingsConfig = {};
-  for (const [action, binding] of Object.entries(value)) {
-    if (!Object.hasOwn(PIE_BOY_BINDINGS, action)) throw new Error(`Unknown keybinding: ${action}`);
-    const list = Array.isArray(binding) ? binding : [binding];
-    if (Array.from(list).some((key) => typeof key !== "string" || !validKey(key))) {
-      throw new Error(`Invalid keybinding for ${action}`);
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key !== "string" || !Object.prototype.propertyIsEnumerable.call(value, key)) continue;
+    const action = key;
+    const binding = (value as Record<string, unknown>)[action];
+    // $schema names the schema for an editor, as in Pi's keybindings.json.
+    if (action === "$schema") continue;
+    if (!Object.hasOwn(PIE_BOY_BINDINGS, action)) {
+      problems.push("keybindings." + action + ": no such action; ignored");
+      continue;
+    }
+    // Array.from reads a hole of a sparse array as undefined, which is not a key.
+    const list: unknown[] = Array.isArray(binding) ? Array.from(binding) : [binding];
+    const bad = list.findIndex((key) => typeof key !== "string" || !validKey(key));
+    if (bad >= 0) {
+      const wrong = list[bad];
+      problems.push("keybindings." + action + ": " + (typeof wrong === "string" ? JSON.stringify(wrong) + " is not a key" : "must be a key or a list of keys") + "; its default keys are used");
+      continue;
     }
     result[action as PieBoyAction] = (Array.isArray(binding) ? [...list] : binding) as KeyId | KeyId[];
   }
   return result;
 }
 
-/** Overrides have already been validated by parseConfig. */
+/** The features whose keys are read: RADIO's and QUEST's are not while they are off. */
+export interface KeyFeatures {
+  radio: boolean;
+  quest: boolean;
+}
+
+const RADIO_KEYS: readonly PieBoyAction[] = ["pieBoy.radio.next", "pieBoy.radio.volumeUp", "pieBoy.radio.volumeDown"];
+
+/**
+ * The actions read, by where (shell/input.ts): `global` are Pi shortcuts, read while the
+ * editor or the panels have the keys; `panel` are read while the panels have the keys,
+ * after the global ones and before a panel's own, `own` (by panel); `field` while a
+ * panel's text field is typed into, after the focus toggle.
+ */
+export function actionsInUse(features: KeyFeatures): {
+  global: PieBoyAction[];
+  panel: PieBoyAction[];
+  own: Record<string, readonly PieBoyAction[]>;
+  field: PieBoyAction[];
+} {
+  const tabs = ["term", "stat", "inv", "data", "map", ...(features.radio ? ["radio"] : [])].map((tab) => ("pieBoy.tab." + tab) as PieBoyAction);
+  return {
+    global: [...tabs, "pieBoy.tab.next", "pieBoy.tab.previous", "pieBoy.page.next", "pieBoy.page.previous", "pieBoy.focus.toggle"],
+    panel: ["pieBoy.panel.down", "pieBoy.panel.up", "pieBoy.panel.start", "pieBoy.panel.end", "pieBoy.panel.next",
+      "pieBoy.panel.previous", "pieBoy.panel.activate", "pieBoy.panel.maximize"],
+    own: {
+      ...(features.radio ? {
+        "RADIO › STATIONS": [...RADIO_KEYS, "pieBoy.radio.deleteStation"],
+        "RADIO › SEARCH": [...RADIO_KEYS, "pieBoy.radio.addPlaylist"],
+        "RADIO › OUTPUT": RADIO_KEYS,
+        "RADIO › NOW PLAYING": RADIO_KEYS,
+      } : {}),
+      "DATA › MODELS": ["pieBoy.models.toggleScope"],
+      "MAP › TREE": ["pieBoy.tree.help", "pieBoy.tree.previousBranch", "pieBoy.tree.nextBranch", "pieBoy.tree.here"],
+      ...(features.quest ? { "DATA › QUEST": ["pieBoy.quest.complete"] } : {}),
+    },
+    field: ["pieBoy.field.cancel"],
+  };
+}
+
+const PANEL_WIDE = "while the panels have the keys";
+const MODIFIER_ORDER = ["ctrl", "shift", "alt", "super"];
+const KEY_ALIASES: Record<string, string> = { esc: "escape", return: "enter" };
+
+/** A key as one form, so that the same key written two ways is seen as one: ctrl+shift+x, escape, enter. */
+export function canonicalKey(key: string): string {
+  const { modifiers: found, base } = splitKey(key);
+  const sorted = [...found].sort((a, b) => MODIFIER_ORDER.indexOf(a) - MODIFIER_ORDER.indexOf(b));
+  return [...sorted, KEY_ALIASES[base] ?? base].join("+");
+}
+
+/** Whether a key types a character: no modifier but Shift, and a character or space. */
+function typesText(key: string): boolean {
+  const { modifiers: found, base } = splitKey(key);
+  return found.every((modifier) => modifier === "shift") && (base.length === 1 || base === "space");
+}
+
+/**
+ * What in the keys keeps an action from working: two actions with one key where both
+ * are read (only one of them runs); a global action on a key that types a character
+ * (Pi's editor cannot type it then), and the same for a text field's.
+ */
+export function keyProblems(keys: PieBoyKeys, features: KeyFeatures): string[] {
+  const problems: string[] = [];
+  const { global, panel, own, field } = actionsInUse(features);
+  const scopes: [string, readonly PieBoyAction[]][] = [
+    ["", global],
+    [PANEL_WIDE, [...global, ...panel]],
+    ...Object.entries(own).map(([where, actions]): [string, readonly PieBoyAction[]] => ["on " + where, [...global, ...panel, ...actions]]),
+    ["while a text field is typed into", ["pieBoy.focus.toggle", ...field]],
+  ];
+  // Each pair of actions on one key, with the places where both are read.
+  const pairs = new Map<string, string[]>();
+  for (const [where, actions] of scopes) {
+    const byKey = new Map<string, PieBoyAction>();
+    for (const action of actions) {
+      for (const key of new Set(keys.getKeys(action).map(canonicalKey))) {
+        const other = byKey.get(key);
+        const pair = other + " and " + action + " both use " + key;
+        if (other === undefined) byKey.set(key, action);
+        else pairs.set(pair, [...(pairs.get(pair) ?? []), where]);
+      }
+    }
+  }
+  for (const [pair, wheres] of pairs) {
+    // Everywhere when global actions meet; while the panels have the keys when a panel-wide
+    // action is one of them; else on the panels where both are read.
+    const where = wheres.includes("") ? "" : " " + (wheres.includes(PANEL_WIDE) ? PANEL_WIDE : wheres.join(", "));
+    problems.push("keybindings: " + pair + where + "; only one of them works");
+  }
+  for (const [actions, there] of [[global, "in Pi's editor it runs the action"], [field, "in a text field it runs the action"]] as const) {
+    for (const action of actions) {
+      for (const key of keys.getKeys(action)) {
+        if (typesText(key)) problems.push("keybindings." + action + ": " + key + " types a character; " + there + " instead");
+      }
+    }
+  }
+  return problems;
+}
+
+
+/** Overrides have already been checked by parseKeybindings. */
 export function createKeybindings(overrides: KeybindingsConfig = {}): PieBoyKeys {
   return new KeybindingsManager(PIE_BOY_BINDINGS, overrides);
 }

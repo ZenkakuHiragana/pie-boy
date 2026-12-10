@@ -1,7 +1,7 @@
 /** Capture only numeric quantities; measure still-available branch text on demand. */
 import type { Tool } from "@earendil-works/pi-ai";
 import { convertToLlm, estimateTokens } from "@earendil-works/pi-coding-agent";
-import { chars4, counted, counterForModel, TEXT_COUNTERS, type TextCounter, type TokenCounts } from "./tokenizers.ts";
+import { chars4, counted, type CounterId, counterForModel, TEXT_COUNTERS, type TextCounter, type TokenCounts } from "./tokenizers.ts";
 import type { RequestMessage } from "./request-context.ts";
 
 export interface ContextPart { label: string; tokens: number }
@@ -86,6 +86,18 @@ function measureSource(source: MessageSource, counter: TextCounter): MeasuredMes
     ...(contribution.thinking ? { thinking: { model: contribution.thinking.model, tokens: counted(contribution.thinking.tokens, counter) } } : {}) };
 }
 export class ContextMeter {
+  /**
+   * Each message's measure, by counter. Pi gives a session's messages as the same
+   * objects each time it projects the branch (session-manager.js,
+   * sessionEntryToContextMessages), and a message does not change once it is in the
+   * session, so the branch is measured again by adding up, counting only messages not
+   * measured yet. A message Pi makes anew for each projection (a summary, a custom or
+   * edited message) is measured again, its texts through the counters' memo (up to
+   * MAX_COUNTS of them in state/tokenizers.ts). Only numbers are kept, and only while Pi
+   * keeps the message.
+   */
+  private readonly measured = new WeakMap<RequestMessage, Map<CounterId, MeasuredMessage>>();
+
   measure(messages: readonly RequestMessage[], prompt: string, tools: readonly Tool[], model: ModelIdentity | undefined): ContextPart[] {
     return this.measureSources(messages.map((message) => ({ message })), prompt, tools, model);
   }
@@ -98,11 +110,19 @@ export class ContextMeter {
     add("SYSTEM", textTokens(prompt, counter));
     add("TOOLS", tools.reduce((sum, tool) => sum + toolTokens(tool, counter), 0));
     for (const source of sources) {
-      const contribution = measureSource(source, counter);
+      const contribution = "message" in source ? this.measureMessage(source.message, counter) : measureSource(source, counter);
       for (const part of contribution.parts) add(part.label, part.tokens);
       const thought = contribution.thinking;
       if (thought && (!model || (thought.model.provider === model.provider && thought.model.api === model.api && thought.model.id === model.id))) add("THINKING", thought.tokens);
     }
     return [...totals].filter(([, tokens]) => tokens > 0).map(([label, tokens]) => ({ label, tokens })).sort((a, b) => b.tokens - a.tokens);
+  }
+
+  private measureMessage(message: RequestMessage, counter: TextCounter): MeasuredMessage {
+    let byCounter = this.measured.get(message);
+    if (!byCounter) this.measured.set(message, (byCounter = new Map()));
+    let result = byCounter.get(counter.id);
+    if (!result) byCounter.set(counter.id, (result = measureSource({ message }, counter)));
+    return result;
   }
 }

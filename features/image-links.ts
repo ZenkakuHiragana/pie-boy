@@ -49,8 +49,12 @@ const STANDALONE_IMAGE_RE =
  */
 const ZERO_WIDTH = "\u200b";
 
-/** Opening or closing fence of a code block. */
-const FENCE_RE = /^[ \t]*(```+|~~~+)/;
+/**
+ * A fence of a code block: its run of three or more ` or ~, and what follows on the line.
+ * Any indentation is taken, unlike CommonMark's three spaces at most: the lines of a
+ * list item are indented, and its fences with them.
+ */
+const FENCE_RE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
 
 export interface ImageLinkOptions {
   /** Columns available for the image. */
@@ -124,13 +128,18 @@ export function replaceImageLinks(markdown: string, options: ImageLinkOptions): 
     const hasCr = line.endsWith("\r");
     const body = hasCr ? line.slice(0, -1) : line;
     const fenceMatch = FENCE_RE.exec(body);
-    if (fenceMatch) {
-      const marker = fenceMatch[1]!;
-      if (fence === undefined) fence = marker[0];
-      else if (marker[0] === fence) fence = undefined;
+    if (fence !== undefined) {
+      // As marked (Pi's markdown) closes a code block: a run of the opening's character, at
+      // least as long, with no info string after it (marked also takes more ` or ~).
+      const [, run, rest] = fenceMatch ?? [];
+      if (run && run[0] === fence[0] && run.length >= fence.length && /^[`~]*\s*$/.test(rest!)) fence = undefined;
       continue;
     }
-    if (fence !== undefined) continue;
+    // A backtick fence's info string has no backtick; a line with one is not a fence.
+    if (fenceMatch && !(fenceMatch[1]![0] === "`" && fenceMatch[2]!.includes("`"))) {
+      fence = fenceMatch[1]!;
+      continue;
+    }
     const match = STANDALONE_IMAGE_RE.exec(body);
     if (!match) continue;
     const path = localImageTarget(match[2]!, options.cwd);
