@@ -237,9 +237,9 @@ Alt+J/K/H/L) and Alt+O,
 which returns to the chat input. Press Alt+O before pressing Esc to stop the
 agent. Tab, which otherwise selects the next panel of an inner tab, also goes to
 the terminal, so while a terminal is selected, no key selects another panel of the
-same inner tab; a click selects another terminal panel, but no other panel (see
-Mouse). Put each terminal on an inner tab of its own, with panels you do not need
-to select, or with other terminals you select with the mouse.
+same inner tab, though a click on another terminal panel selects it (see Mouse).
+Put each terminal on an inner tab of its own, with panels you do not need to
+select, or with other terminals you select with the mouse.
 
 #### Mouse
 
@@ -251,7 +251,7 @@ its panel:
   button as the left one, so its clicks come as left clicks);
 - the wheel;
 - the pointer moving with no button held, if it asks for that, when Pi runs
-  outside tmux, screen and Zellij (inside them, Pi does not report it).
+  outside tmux, GNU Screen and Zellij (inside them, Pi does not report it).
 
 Dragging selects text in the panel, as elsewhere in Pi, whatever the program. The
 program does not get drags or the right and middle buttons, nor the second or third
