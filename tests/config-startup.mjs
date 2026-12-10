@@ -10,10 +10,15 @@ export default async function () {
   const scratch = mkdtempSync(join(process.env.PI_SCRATCHPAD, 'config-startup-'));
   const worker = fileURLToPath(new URL('./config-startup-worker.mjs', import.meta.url));
   const off = { stat: { art: 'off' }, radio: { enabled: false } };
+  // What sizes.json keeps after a boundary of INV > PROMPT was moved.
+  const builtIn = (await load('layout.ts')).createTabs().find((tab) => tab.label === 'INV').pages.find((page) => page.label === 'PROMPT').builtIn;
+  const moved = structuredClone(builtIn);
+  moved.wide.row[0].size = '40%';
   try {
     for (const [name, config] of Object.entries({ off, pixel: { ...off, stat: { art: 'pixel-art' } }, autoNoKitty: { ...off, stat: { art: 'auto', kitty: false } }, default: null, quest: { ...off, quest: { enabled: true } }, terminal: { ...off, terminals: { sh: { command: 'sh' } }, pages: [{ tab: 'DATA', label: 'SH', layout: 'term:sh' }] }, badPage: { pages: [{ tab: 'DATA', label: 'X', layout: 'term:none' }] }, movedKey: { keybindings: { 'pieBoy.models.toggleScope': 'j' }, pages: [{ tab: 'TERM', label: 'M', layout: 'modellist' }] }, invalid: { radio: { enabled: 'no' } }, invalidPrint: { radio: { enabled: 'no' } } })) {
       const agent = join(scratch, name); mkdirSync(join(agent, 'pie-boy'), { recursive: true });
       if (config) writeFileSync(join(agent, 'pie-boy', 'config.json'), JSON.stringify(config));
+      if (name === 'default') writeFileSync(join(agent, 'pie-boy', 'sizes.json'), JSON.stringify({ INV: { PROMPT: { builtIn, layout: moved } } }));
       const child = spawnSync(process.execPath, [worker, name], { env: { ...process.env, PI_CODING_AGENT_DIR: agent }, encoding: 'utf8', timeout: 45000 });
       assert.equal(child.status, 0, `${name}: ${child.error ?? ''}\n${child.stdout}\n${child.stderr}`);
     }

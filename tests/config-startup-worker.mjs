@@ -41,6 +41,8 @@ finally { restoreArt?.(); restoreShell?.(); }
 if (scenario === 'default') {
   assert.equal(shellCalls.length, 1);
   assert.equal(typeof shellCalls[0][4]?.resized, 'function', 'the shell gets a size store');
+  const prompt = shellCalls[0][1].find((tab) => tab.label === 'INV').pages.find((page) => page.label === 'PROMPT');
+  assert.equal(prompt.layout.wide.row[0].size, '40%', 'a built-in layout is shown with the sizes kept for it');
 }
 if (scenario === 'invalidPrint') {
   // Without a UI, the warning goes to stderr, once.

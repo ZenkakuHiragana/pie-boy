@@ -190,6 +190,20 @@ export default async function () {
     ]);
     assert.equal(got.find((tab) => tab.label === 'DATA').pages.find((page) => page.label === 'NEW').layout.error, 'LAYOUT ERROR: pages[4]: a new inner tab "NEW" needs a layout');
   }
+  // Each built-in inner tab has its built-in layout and shows what is kept for it (layout-sizes.ts); an entry
+  // without a layout keeps both, and one with a layout replaces the layout and has no built-in one.
+  {
+    const plain = createTabs(settings({ quest: { enabled: true } }));
+    for (const tab of plain) for (const page of tab.pages) assert.equal(page.builtIn, page.layout, tab.label + ' > ' + page.label);
+    const kept = (tab, label) => (label === 'PROMPT' || label === 'GIT' ? 'history' : undefined);
+    const got = createTabs(settings({ pages: [{ tab: 'INV', label: 'PROMPT', focus: 'panels' }, { tab: 'DATA', label: 'GIT', layout: 'git' }, { tab: 'DATA', label: 'NEW', layout: 'git' }] }), [], kept);
+    const pageOf = (tabs, tab, label) => tabs.find((other) => other.label === tab).pages.find((page) => page.label === label);
+    const prompt = pageOf(got, 'INV', 'PROMPT');
+    assert.deepEqual([prompt.layout, prompt.focus, prompt.builtIn], ['history', 'panels', pageOf(plain, 'INV', 'PROMPT').layout]);
+    assert.deepEqual(pageOf(got, 'DATA', 'GIT'), { label: 'GIT', layout: 'git', primary: ['gitdiff', 'git'] });
+    assert.deepEqual(pageOf(got, 'DATA', 'NEW'), { label: 'NEW', layout: 'git' });
+    assert.equal(pageOf(got, 'INV', 'TOOLS').layout, pageOf(got, 'INV', 'TOOLS').builtIn);
+  }
   // An entry without a layout keeps the layout of the inner tab it replaces; a new inner tab needs one.
   {
     const chat = createTabs(settings({ pages: [{ tab: 'TERM', label: 'CHAT', focus: 'panels' }] })).find((tab) => tab.label === 'TERM').pages[0];

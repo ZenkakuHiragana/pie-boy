@@ -28,7 +28,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   }
   const keys = bindings.createKeybindings(config.keybindings);
   const pageProblems: string[] = [];
-  const tabs = layout.createTabs(config, pageProblems);
+  const tabs = layout.createTabs(config, pageProblems, sizes.keptLayouts());
   // Which actions are read where follows the tabs as the config left them.
   const keyUse = bindings.keyUse(tabs, registry.panelActions);
   const keyProblems = bindings.keyProblems(keys, keyUse);

@@ -1,30 +1,35 @@
 /**
- * Moved boundaries, kept in the config file (config.ts reads it). Releasing a dragged
- * boundary (screen/layout.ts) gives parts new sizes, and this writes them to the
- * inner tab's entry of `pages`: the first with its tab and label, the one layout.ts
- * uses. An entry is used as written, its mistakes shown where they are, so the layout
- * on screen is the entry's. An entry without a layout gets the one on screen, and so
- * does one whose layout has not all of those parts (changed since pie-boy read it). An
- * inner tab without an entry (a built-in one) is added at the end of `pages` with its
- * layout, keeping the rest of the built-in one (`focus`, `primary`), in a config.json
- * made when there is no config file; from then on its layout no longer follows the
- * built-in one.
+ * Moved boundaries, kept for the next time pie-boy starts. Releasing a dragged boundary
+ * (screen/layout.ts) gives parts new sizes, and this writes them where the layout on
+ * screen came from.
  *
- * The file is read again for each moved boundary, whose sizes are written together, and
- * the last saved wins: another Pi's sizes stay unless they are of the same parts. A size
- * replaces the old one in the text, as do what jsonc-parser adds and replaces in JSON and
- * JSONC; in YAML, giving a size to a part that had none, or adding or replacing a layout,
- * writes the whole file again (comments stay). What is written is read back before the
- * file is: a file with a key written twice (the reader takes the later key, the editors
- * the earlier one), or one that would not read back as written (YAML's merge keys, for
- * one), is not written. The file is written in place, so that a link stays a link.
+ * A built-in layout (a page with `builtIn`, layout.ts) is written as it is on screen to
+ * sizes.json next to the config file, with the built-in layout it was made on. layout.ts
+ * shows it while pie-boy has that built-in layout, so a layout that an update to pie-boy
+ * changes is shown as the update has it, and the config file keeps only what the user
+ * wrote.
+ *
+ * A layout of the config's `pages` gets them in its entry of the config file (config.ts
+ * reads it): the first with its tab and label, the one layout.ts uses. An entry is used
+ * as written, its mistakes shown where they are, so the layout on screen is the entry's;
+ * a layout without all of those parts (changed since pie-boy read it) is replaced by the
+ * one on screen. The file is read again for each moved boundary, whose sizes are written
+ * together, and the last saved wins: another Pi's sizes stay unless they are of the same
+ * parts. A size replaces the old one in the text, as do what jsonc-parser adds and
+ * replaces in JSON and JSONC; in YAML, giving a size to a part that had none, or
+ * replacing a layout, writes the whole file again (comments stay). What is written is
+ * read back before the file is: a file with a key written twice (the reader takes the
+ * later key, the editors the earlier one), or one that would not read back as written
+ * (YAML's merge keys, for one), is not written. The file is written in place, so that a
+ * link stays a link.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { extname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { applyEdits, findNodeAtLocation, type FormattingOptions, modify, parseTree } from "jsonc-parser";
+import { applyEdits, type FormattingOptions, modify } from "jsonc-parser";
 import { configFiles, parseText } from "./config.ts";
+import type { KeptLayout } from "./layout.ts";
 import { type Arrangement, type LayoutNode, type LayoutPath, mapArrangement, type Share } from "./screen/layout-rules.ts";
 import type { PageDef, PartSize, SizeStore } from "./screen/layout.ts";
 
@@ -32,8 +37,6 @@ import type { PageDef, PartSize, SizeStore } from "./screen/layout.ts";
 interface ConfigText {
   /** The text with `item` at `path`, made or replaced. */
   set(path: LayoutPath, item: unknown): string;
-  /** The text with `item` after the last item of the array at `path`, or with `key`, after the last key of the object there. */
-  append(path: LayoutPath, item: unknown, key?: string): string;
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -65,37 +68,21 @@ function setSize(layout: Arrangement, path: LayoutPath, size: Share): void {
 }
 
 /** How the file indents and ends its lines, for what is written in it. */
-function formatting(text: string): FormattingOptions & { tabSize: number; eol: string } {
+function formatting(text: string): FormattingOptions {
   const indent = /^[ \t]+(?=\S)/m.exec(text)?.[0] ?? "  ";
   const tabs = indent.includes("\t");
   return { insertSpaces: !tabs, tabSize: tabs ? 1 : indent.length, eol: text.includes("\r\n") ? "\r\n" : "\n" };
 }
 
-/**
- * jsonc-parser formats the whole lines an edit touches, so what is appended is written
- * here, after the last item on a line of its own, and what shares a line with that item
- * is left alone. A size replaces the old one as it is.
- */
+/** JSON and JSONC: a size replaces the old one as it is, and what else jsonc-parser writes is indented as the file is. */
 function jsonText(text: string): ConfigText {
   const formattingOptions = formatting(text);
-  const set = (path: LayoutPath, item: unknown) => applyEdits(text, modify(text, path, item, typeof item === "object" ? { formattingOptions } : {}));
-  return {
-    set,
-    append: (path, item, key) => {
-      const last = findNodeAtLocation(parseTree(text)!, path)!.children?.at(-1);
-      if (!last) return key === undefined ? set(path, [item]) : set([...path, key], item);
-      const end = last.offset + last.length;
-      const indent = /^[ \t]*/.exec(text.slice(text.lastIndexOf("\n", last.offset - 1) + 1, last.offset))![0];
-      const { eol, insertSpaces, tabSize } = formattingOptions;
-      const lines = JSON.stringify(item, null, insertSpaces ? " ".repeat(tabSize) : "\t").split("\n");
-      return text.slice(0, end) + "," + eol + indent + (key === undefined ? "" : JSON.stringify(key) + ": ") + lines.join(eol + indent) + text.slice(end);
-    },
-  };
+  return { set: (path, item) => applyEdits(text, modify(text, path, item, typeof item === "object" ? { formattingOptions } : {})) };
 }
 
 /** YAML that config.ts has read. */
 async function yamlText(text: string): Promise<ConfigText> {
-  const { isScalar, isSeq, parseDocument } = await import("yaml");
+  const { isScalar, parseDocument } = await import("yaml");
   const document = parseDocument(text, { uniqueKeys: false });
   const whole = () => document.toString({ lineWidth: 0 });
   return {
@@ -109,31 +96,39 @@ async function yamlText(text: string): Promise<ConfigText> {
       document.setIn(path, item);
       return whole();
     },
-    append: (path, item, key) => {
-      const node = document.getIn(path, true);
-      if (key !== undefined) document.setIn([...path, key], item);
-      // An empty list is written again as a block, not in brackets.
-      else if (isSeq(node) && node.items.length) document.addIn(path, item);
-      else document.setIn(path, [item]);
-      return whole();
-    },
   };
 }
 
-/** Write the `sizes` of `page` of `tab`, whose layout on screen is `layout`, to the config file in `folder`; throws with why they are not written. */
-async function save(folder: string, tab: string, page: PageDef, layout: Arrangement, sizes: readonly PartSize[]): Promise<void> {
-  const entry = { tab, label: page.label, layout: written(layout) };
-  const file = configFiles(folder)[0];
-  if (file === undefined) {
-    const made = join(folder, "config.json");
-    try {
-      mkdirSync(folder, { recursive: true });
-      writeFileSync(made, JSON.stringify({ pages: [entry] }, null, 2) + "\n", { flag: "wx" });
-    } catch (error) {
-      throw new Error(made + ": cannot be made (" + message(error) + ")");
-    }
-    return;
+/** What sizes.json in `folder` keeps, by tab and label: nothing before pie-boy first writes it. */
+function readKept(folder: string): Record<string, unknown> {
+  try {
+    return JSON.parse(readFileSync(join(folder, "sizes.json"), "utf8"));
+  } catch {
+    return {};
   }
+}
+
+/** The layouts sizes.json in pie-boy/ in `agentDir` keeps, for layout.ts. */
+export function keptLayouts(agentDir = getAgentDir()): KeptLayout {
+  const kept = readKept(join(agentDir, "pie-boy"));
+  return (tab, label, builtIn) => {
+    const entry = at(kept, [tab, label]) as { builtIn: Arrangement; layout: Arrangement } | undefined;
+    return entry && isDeepStrictEqual(entry.builtIn, builtIn) ? entry.layout : undefined;
+  };
+}
+
+/** Keep `layout`, the built-in layout `builtIn` of `label` of `tab` with the sizes moved, in sizes.json in `folder`. */
+function keep(folder: string, tab: string, label: string, builtIn: Arrangement, layout: Arrangement): void {
+  const kept = readKept(folder);
+  kept[tab] = { ...(kept[tab] as object | undefined), [label]: { builtIn, layout } };
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "sizes.json"), JSON.stringify(kept));
+}
+
+/** Write the `sizes` of `page` of `tab`, whose layout on screen is `layout`, to its entry in the config file in `folder`; throws with why they are not written. */
+async function save(folder: string, tab: string, page: PageDef, layout: Arrangement, sizes: readonly PartSize[]): Promise<void> {
+  const file = configFiles(folder)[0];
+  if (file === undefined) throw new Error(folder + ": no config file");
   const fail = (why: string) => new Error(file + ": " + why);
   let raw: string;
   try {
@@ -158,27 +153,20 @@ async function save(folder: string, tab: string, page: PageDef, layout: Arrangem
   const pages = value.pages;
   if (pages !== undefined && !Array.isArray(pages)) throw fail("pages: must be an array");
   const index = (pages ?? []).findIndex((item: unknown) => isObject(item) && item.tab === tab && item.label === page.label);
+  if (index < 0) throw fail("pages: no entry for " + tab + " > " + page.label);
   const json = [".json", ".jsonc"].includes(extname(file));
+  const parts = sizes.map(({ path, size }): [LayoutPath, unknown] | undefined => {
+    const part = ["pages", index, "layout", ...path];
+    const node = at(value, part);
+    if (isObject(node)) return [[...part, "size"], size];
+    if (typeof node === "string") return [part, { panel: node, size }];
+    return undefined;
+  });
   /** Where each change goes, and what is there then. */
-  let changes: Array<[LayoutPath, unknown]>;
-  if (index < 0) changes = [[["pages", pages === undefined ? 0 : pages.length], entry]];
-  else {
-    const parts = sizes.map(({ path, size }): [LayoutPath, unknown] | undefined => {
-      const part = ["pages", index, "layout", ...path];
-      const node = at(value, part);
-      if (isObject(node)) return [[...part, "size"], size];
-      if (typeof node === "string") return [part, { panel: node, size }];
-      return undefined;
-    });
-    changes = parts.every((change): change is [LayoutPath, unknown] => change !== undefined) ? parts : [[["pages", index, "layout"], entry.layout]];
-  }
+  const changes = parts.every((change): change is [LayoutPath, unknown] => change !== undefined) ? parts : [[["pages", index, "layout"], written(layout)] as [LayoutPath, unknown]];
   let next = text;
   try {
-    for (const change of changes) {
-      const config = json ? jsonText(next) : await yamlText(next);
-      if (index >= 0) next = config.set(...change);
-      else next = pages === undefined ? config.append([], [entry], "pages") : config.append(["pages"], entry);
-    }
+    for (const change of changes) next = (json ? jsonText(next) : await yamlText(next)).set(...change);
     const back = await parseText(file, next, () => {});
     if (changes.some(([path, item]) => !isDeepStrictEqual(at(back, path), item))) throw new Error("it would not read back as written");
   } catch (error) {
@@ -192,8 +180,8 @@ async function save(folder: string, tab: string, page: PageDef, layout: Arrangem
 }
 
 /**
- * Keep each moved boundary in the config file in pie-boy/ in `agentDir`. Sizes are
- * written one after another, in the order the boundaries were moved.
+ * Keep each moved boundary in pie-boy/ in `agentDir`, where its layout came from. Sizes
+ * are written one after another, in the order the boundaries were moved.
  */
 export function createSizeStore(agentDir = getAgentDir()): SizeStore {
   const folder = join(agentDir, "pie-boy");
@@ -206,7 +194,8 @@ export function createSizeStore(agentDir = getAgentDir()): SizeStore {
       if (!layout) shown.set(page, (layout = structuredClone(page.layout)));
       for (const { path, size } of sizes) setSize(layout, path, size);
       const own = layout;
-      const run = queue.then(() => save(folder, tab, page, own, sizes));
+      const { builtIn } = page;
+      const run = queue.then(() => (builtIn ? keep(folder, tab, page.label, builtIn, own) : save(folder, tab, page, own, sizes)));
       queue = run.catch(() => {});
       return run;
     },

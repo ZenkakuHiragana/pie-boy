@@ -31,6 +31,8 @@ export interface PageDef {
   primary?: string | string[];
   /** Who has the keys when the user switches to the page (PageFocus). */
   focus?: PageFocus;
+  /** The built-in layout (layout.ts) that `layout` is, with the sizes moved on it; none when the config's `pages` give the layout. */
+  builtIn?: Arrangement;
 }
 
 /** The new `size` of the node at `path` in an arrangement. */

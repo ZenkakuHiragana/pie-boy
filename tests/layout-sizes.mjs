@@ -1,18 +1,19 @@
 // Moved boundaries: the share a drag gives (shortestShare), which part a drag moves and
-// where in the layout it is (screen/layout.ts), and how layout-sizes.ts writes it to the
-// config file: one value in place in JSON, JSONC and YAML, an inner tab without an entry
-// added to `pages`, the first entry for an inner tab written, the last size saved
-// winning, and a file whose keys are written twice left alone. The files are real, in a
-// scratch folder.
+// where in the layout it is (screen/layout.ts), and how layout-sizes.ts keeps them: in the
+// config file, one value in place in JSON, JSONC and YAML, the first entry for an inner tab
+// written, the last size saved winning, and a file whose keys are written twice left
+// alone; for a built-in layout, in sizes.json while pie-boy has that layout. The files are
+// real, in a scratch folder.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { load, theme } from './support.mjs';
 
 export default async function () {
   const { shortestShare, shareFraction } = await load('screen/layout-rules.ts');
   const { buildArrangement, setTopTitle, TitleLine } = await load('screen/layout.ts');
-  const { createSizeStore } = await load('layout-sizes.ts');
+  const { createSizeStore, keptLayouts } = await load('layout-sizes.ts');
+  const { createTabs } = await load('layout.ts');
   const { readConfig } = await load('config.ts');
 
   // --- the share: the fewest decimals that give the part its cells again
@@ -165,32 +166,6 @@ export default async function () {
       assert.ok(read(yaml, 'config.yaml').startsWith('# keep\n'), read(yaml, 'config.yaml'));
       assert.deepEqual((await readConfig(yaml)).config.pages[0].layout, layout);
     }
-    // An entry is added as the file writes its lines: CRLF, four spaces.
-    {
-      const before = '{\r\n    "pages": [\r\n        { "tab": "DATA", "label": "GIT", "layout": "git" }\r\n    ]\r\n}\r\n';
-      const dir = agent({ 'config.json': before });
-      await createSizeStore(dir).resized('STAT', detail(), [{ path: ['wide', 'column', 0], size: '40%' }]);
-      const after = read(dir, 'config.json');
-      assert.ok(after.startsWith(before.slice(0, before.indexOf('}\r\n    ]') + 1) + ',\r\n        {\r\n            "tab": "STAT"'), JSON.stringify(after));
-      assert.ok(!after.replaceAll('\r\n', '').includes('\n'), 'no bare LF');
-    }
-    // An inner tab without an entry: added at the end of pages with its layout as on
-    // screen (its focus and primary are kept from the built-in one); from then on its sizes change there.
-    {
-      const before = '{\n\t"quest": { "enabled": true },\n\t"pages": [\n\t\t{ "tab": "DATA", "label": "GIT", "layout": "term:lazygit" }\n\t]\n}\n';
-      const dir = agent({ 'config.json': before });
-      const store = createSizeStore(dir);
-      const page = detail();
-      await store.resized('STAT', page, [{ path: ['wide', 'column', 0], size: '40%' }]);
-      const added = read(dir, 'config.json');
-      assert.ok(added.startsWith(before.slice(0, before.indexOf('}\n\t]') + 1) + ',\n\t\t{\n\t\t\t"tab": "STAT"'), 'the entry before is left as it is; the new one is indented as the file is');
-      await store.resized('STAT', page, [{ path: ['wide', 'column', 0, 'row', 1], size: '33.5%' }]);
-      assert.equal(read(dir, 'config.json'), added.replace('"45%"', '"33.5%"'));
-      const { config, warnings } = await readConfig(dir);
-      assert.deepEqual(warnings, []);
-      assert.deepEqual(config.pages[1], { tab: 'STAT', label: 'DETAIL', index: 1, layout: { minWidth: 120, wide: { column: [{ row: ['context', { panel: 'usage', size: '33.5%' }], size: '40%' }, 'history'] }, narrow: 'history' } });
-      assert.deepEqual(page.layout, detail().layout, 'the layout the page was built from is not changed');
-    }
     // An entry without a layout gets the one on screen, in JSON and in YAML.
     {
       const dir = agent({ 'config.json': '{ "pages": [{ "tab": "STAT", "label": "DETAIL", "focus": "panels" }] }' });
@@ -202,30 +177,67 @@ export default async function () {
       assert.ok(read(yaml, 'config.yaml').startsWith('# keep\npages:\n  - tab: STAT # here\n'), read(yaml, 'config.yaml'));
       assert.equal((await readConfig(yaml)).config.pages[0].layout.wide.column[0].size, '40%', 'a layout of another shape is replaced');
     }
-    // YAML with entries: the new one comes after them, and their comments stay.
+    // A built-in layout: as it is on screen, it goes to sizes.json with the built-in one, and the config is
+    // left as it was (an entry that sets only focus, no entry, empty pages, no config file, not even the folder).
     {
-      const dir = agent({ 'config.yaml': 'pages:\n  - tab: DATA # mine\n    label: GIT\n    layout: term:lazygit\n' });
-      await createSizeStore(dir).resized('STAT', detail(), [{ path: ['wide', 'column', 0], size: '40%' }]);
-      assert.ok(read(dir, 'config.yaml').startsWith('pages:\n  - tab: DATA # mine\n    label: GIT\n    layout: term:lazygit\n  - tab: STAT\n'), read(dir, 'config.yaml'));
-      const { config } = await readConfig(dir);
-      assert.deepEqual(config.pages.map((entry) => entry.label), ['GIT', 'DETAIL']);
+      const builtIn = detail().layout;
+      const moved = structuredClone(builtIn);
+      moved.wide.column[0].size = '42%';
+      moved.wide.column[0].row[1].size = '33.5%';
+      for (const [files, gone] of [
+        [{ 'config.json': '{ "pages": [{ "tab": "STAT", "label": "DETAIL", "focus": "panels" }] }' }],
+        [{ 'config.jsonc': '{\n  "quest": { "enabled": true } // on\n}\n' }],
+        [{ 'config.yaml': 'pages: [] # none yet\n' }],
+        [{}],
+        [{}, true],
+      ]) {
+        const dir = agent(files);
+        if (gone) rmSync(join(dir, 'pie-boy'), { recursive: true });
+        const store = createSizeStore(dir);
+        const page = { ...detail(), builtIn };
+        await store.resized('STAT', page, [{ path: ['wide', 'column', 0], size: '40%' }]);
+        await store.resized('STAT', page, [{ path: ['wide', 'column', 0, 'row', 1], size: '33.5%' }, { path: ['wide', 'column', 0], size: '42%' }]);
+        for (const [name, text] of Object.entries(files)) assert.equal(read(dir, name), text, 'the config is left as it was');
+        assert.deepEqual(readdirSync(join(dir, 'pie-boy')).sort(), [...Object.keys(files), 'sizes.json'].sort(), 'no config file is made');
+        assert.deepEqual(keptLayouts(dir)('STAT', 'DETAIL', builtIn), moved, 'the next start shows it');
+        assert.deepEqual(page.layout, builtIn, 'the layout the page was built from is not changed');
+      }
     }
-    // Without pages, or with none in them; no config file, or not even the folder.
-    for (const [name, before, kept] of [
-      ['config.jsonc', '{\n  "quest": { "enabled": true } // on\n}\n', '{\n  "quest": { "enabled": true },\n  "pages": [\n    {\n      "tab": "STAT",'],
-      ['config.json', '{}', undefined],
-      ['config.json', '{ "pages": [] }', undefined],
-      ['config.yaml', 'pages: [] # none yet\n', undefined],
-      ['config.yml', '# only this\nquest:\n  enabled: true\n', '# only this\nquest:\n  enabled: true\npages:\n'],
-      ['config.json', undefined, undefined],
-      ['config.json', null, undefined],
-    ]) {
-      const dir = agent(before ? { [name]: before } : {});
-      if (before === null) rmSync(join(dir, 'pie-boy'), { recursive: true });
-      await createSizeStore(dir).resized('STAT', detail(), [{ path: ['wide', 'column', 0], size: '40%' }]);
-      if (kept) assert.ok(read(dir, name).startsWith(kept), read(dir, name));
-      const { config, warnings, file } = await readConfig(dir);
-      assert.deepEqual([warnings, file, config.pages.length, config.pages[0].layout.wide.column[0].size], [[], join(dir, 'pie-boy', name), 1, '40%'], String(before));
+    // Kept on another built-in layout (before an update to pie-boy changed it): not used, and
+    // replaced by the next sizes; another inner tab's stays.
+    {
+      const builtIn = detail().layout;
+      const dir = agent({ 'sizes.json': JSON.stringify({ STAT: { DETAIL: { builtIn: 'history', layout: 'history' }, STATUS: { builtIn: 'vitals', layout: 'vitals' } } }) });
+      assert.equal(keptLayouts(dir)('STAT', 'DETAIL', builtIn), undefined);
+      assert.equal(keptLayouts(dir)('STAT', 'STATUS', 'vitals'), 'vitals');
+      await createSizeStore(dir).resized('STAT', { ...detail(), builtIn }, [{ path: ['wide', 'column', 0], size: '40%' }]);
+      const moved = structuredClone(builtIn);
+      moved.wide.column[0].size = '40%';
+      assert.deepEqual(JSON.parse(read(dir, 'sizes.json')), { STAT: { DETAIL: { builtIn, layout: moved }, STATUS: { builtIn: 'vitals', layout: 'vitals' } } });
+    }
+    // From a drag to the next start, and a drag after that start: layout.ts shows what was kept, and the
+    // size kept before stays when another boundary of the layout shown is moved.
+    {
+      const dir = agent();
+      const start = () => createTabs(undefined, [], keptLayouts(dir)).find((tab) => tab.label === 'INV').pages.find((page) => page.label === 'PROMPT');
+      const first = start();
+      await createSizeStore(dir).resized('INV', first, [{ path: ['wide', 'row', 0], size: '40%' }]);
+      const second = start();
+      assert.deepEqual([second.layout.wide.row[0].size, second.builtIn], ['40%', first.builtIn]);
+      await createSizeStore(dir).resized('INV', second, [{ path: ['narrow', 'column', 0], size: '30%' }]);
+      const third = start();
+      assert.deepEqual([third.layout.wide.row[0].size, third.layout.narrow.column[0].size], ['40%', '30%']);
+    }
+    // A layout of the config's whose entry, or config file, is gone since pie-boy read it is written nowhere.
+    {
+      const shown = { label: 'TEST', layout: { row: ['git', 'gitlog'] } };
+      const before = '{ "pages": [] }';
+      const dir = agent({ 'config.json': before });
+      await assert.rejects(createSizeStore(dir).resized('TERM', shown, [{ path: ['row', 0], size: '30%' }]), /config\.json: pages: no entry for TERM > TEST$/);
+      assert.deepEqual([read(dir, 'config.json'), readdirSync(join(dir, 'pie-boy'))], [before, ['config.json']]);
+      const none = agent();
+      await assert.rejects(createSizeStore(none).resized('TERM', shown, [{ path: ['row', 0], size: '30%' }]), /no config file$/);
+      assert.deepEqual(readdirSync(join(none, 'pie-boy')), []);
     }
     // The last size saved wins: another Pi's size of another boundary stays; a layout of
     // another shape is replaced by the one on screen, with what the file had where a part cannot be shown.
@@ -275,7 +287,7 @@ export default async function () {
       await assert.rejects(store.resized('STAT', page, [{ path: ['wide', 'column', 0], size: '40%' }]), (error) => error.message.startsWith(join(dir, 'pie-boy', 'config.json') + ': ') && why.test(error.message), text);
       assert.equal(read(dir, 'config.json'), text, 'left as it was');
       // A size that was not saved does not stop the next one, which writes the layout on screen with it.
-      writeFileSync(join(dir, 'pie-boy', 'config.json'), '{}');
+      writeFileSync(join(dir, 'pie-boy', 'config.json'), '{ "pages": [{ "tab": "STAT", "label": "DETAIL" }] }');
       await store.resized('STAT', page, [{ path: ['wide', 'column', 0, 'row', 1], size: '33%' }]);
       const column = (await readConfig(dir)).config.pages[0].layout.wide.column[0];
       assert.deepEqual([column.size, column.row[1].size], ['40%', '33%']);

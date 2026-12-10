@@ -72,12 +72,13 @@ repository's `node_modules`; `PIE_BOY_TEST_MODULES` does not apply to it.
 
 `layout-sizes.mjs` covers moved boundaries: the share a drag gives (as few decimals
 as give the same cells), which part a drag moves (parts without a size included) and
-where in a layout it is, and how the config file gets the new size: one value in
-place in JSON, JSONC (comments, CRLF and a byte order mark kept) and YAML, an inner
-tab without an entry added to `pages`, the first entry for an inner tab written, a
-config file made, the last size saved winning, and a file whose keys are written
-twice, or that would not read back as written (a YAML merge key), left as it was. It
-writes real files in a scratch folder. `terminal.mjs` reads mistakes in `pages`
+where in a layout it is, and where the new size is kept. For a layout of the config's
+`pages`, the config file gets it: one value in place in JSON, JSONC (comments, CRLF
+and a byte order mark kept) and YAML, the first entry for an inner tab written, the
+last size saved winning, and a file whose keys are written twice, or that would not
+read back as written (a YAML merge key), left as it was. For a built-in layout,
+`sizes.json` gets it, the config file is left alone, and the next start shows it
+while pie-boy has that built-in layout. It writes real files in a scratch folder. `terminal.mjs` reads mistakes in `pages`
 (shown where they are, also through the real shell), drags a rule in the real shell,
 and checks that a size that is not saved is told.
 

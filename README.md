@@ -24,8 +24,7 @@ the terminal is larger.
   - 4: DATA
   - 5: MAP
   - 6: RADIO
-- Drag the rule between two panels, or the title line of the lower one, to resize
-  them. The new size is saved in `pages` in the config file.
+- Drag the rule between two panels, or the title line of the lower one, to resize them.
 
 ## Features
 
@@ -112,14 +111,14 @@ In `config.yaml`, editors with the YAML language server read the schema from a
 first-line comment:
 `# yaml-language-server: $schema=https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/config.schema.json`.
 
-| Setting | Default | Description |
-| --- | --- | --- |
-| `stat.art` | `"auto"` | [Custom images](#stat-images) with a built-in logo fallback. Use `"pixel-art"` for the built-in logo only, or `"off"` to hide the logo. |
-| `stat.kitty` | `true` | Use Kitty graphics when supported. Set to `false` to render the same images with text characters. |
-| `radio.enabled` | `true` | Enable RADIO and audio playback. |
-| `quest.enabled` | `false` | Enable DATA > QUEST and the agent's TODO instructions. |
-| `terminals` | `{}` | Programs to run in [terminal panels](#terminal-panels). |
-| `pages` | `[]` | [Inner tabs](#inner-tabs) to add or replace. |
+| Setting         | Default  | Description                                                                                                                             |
+| --------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `stat.art`      | `"auto"` | [Custom images](#stat-images) with a built-in logo fallback. Use `"pixel-art"` for the built-in logo only, or `"off"` to hide the logo. |
+| `stat.kitty`    | `true`   | Use Kitty graphics when supported. Set to `false` to render the same images with text characters.                                       |
+| `radio.enabled` | `true`   | Enable RADIO and audio playback.                                                                                                        |
+| `quest.enabled` | `false`  | Enable DATA > QUEST and the agent's TODO instructions.                                                                                  |
+| `terminals`     | `{}`     | Programs to run in [terminal panels](#terminal-panels).                                                                                 |
+| `pages`         | `[]`     | [Inner tabs](#inner-tabs) to add or replace.                                                                                            |
 
 A mistake in the file does not stop Pi: Pie-Boy shows a warning saying what it did
 not use, and uses the defaults instead.
@@ -169,7 +168,9 @@ Pi's own keys, such as scrolling and text editing, are set in Pi's
       "label": "SHELL",
       "layout": {
         "minWidth": 160,
-        "wide": { "row": ["transcript", { "panel": "term:shell", "size": "45%" }] },
+        "wide": {
+          "row": ["transcript", { "panel": "term:shell", "size": "45%" }]
+        },
         "narrow": "term:shell"
       }
     }
@@ -195,13 +196,13 @@ Programs start in Pi's working directory.
 
 Each entry in `pages` sets up one inner tab:
 
-| Key | Meaning |
-| --- | --- |
-| `tab` | The tab it is on: TERM, STAT, INV, DATA, MAP or RADIO. |
-| `label` | Its name. An entry with the label of an existing inner tab replaces it; otherwise it adds one. |
-| `layout` | Which panels it shows, and where, as in the [example](#terminal-panels). |
-| `focus` | Who has the keys when you switch to it: `"editor"` (the chat input) or `"panels"`. By default, the chat input on an inner tab that shows the transcript, and the panels elsewhere. |
-| `primary` | The panel that Pi's scrolling keys (PageUp, PageDown and the rest) scroll while you type. |
+| Key       | Meaning                                                                                                                                                                            |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tab`     | The tab it is on: TERM, STAT, INV, DATA, MAP or RADIO.                                                                                                                             |
+| `label`   | Its name. An entry with the label of an existing inner tab replaces it; otherwise it adds one.                                                                                     |
+| `layout`  | Which panels it shows, and where, as in the [example](#terminal-panels).                                                                                                           |
+| `focus`   | Who has the keys when you switch to it: `"editor"` (the chat input) or `"panels"`. By default, the chat input on an inner tab that shows the transcript, and the panels elsewhere. |
+| `primary` | The panel that Pi's scrolling keys (PageUp, PageDown and the rest) scroll while you type.                                                                                          |
 
 An entry that replaces an inner tab keeps what it leaves out, so
 `{ "tab": "TERM", "label": "CHAT", "focus": "panels" }` changes only who has the keys.
@@ -209,22 +210,22 @@ An entry that replaces an inner tab keeps what it leaves out, so
 The panels are `term:<name>` for each terminal, and the built-in panels, by the inner
 tab that shows them:
 
-| Inner tab | Panels |
-| --- | --- |
-| TERM > CHAT | `transcript`, `thinking`, `toollog`, `tools` (narrow form) |
-| TERM > LOG | `toollog` |
-| STAT > STATUS | `vitals` |
-| STAT > DETAIL | `context`, `usage`, `history` |
-| INV > PROMPT | `promptparts`, `prompttext` |
-| INV > TOOLS | `toollist`, `tooldetail` |
-| INV > SKILLS | `skilllist`, `skilltext` |
-| DATA > QUEST | `questlist`, `questdetail` |
-| DATA > GIT | `gitfiles`, `gitdiff`, `gitlog`, `git` (narrow form) |
-| DATA > MODELS | `modellist`, `modeldetail` |
-| DATA > EXTENSIONS | `extensions` |
-| MAP > TREE | `tree`, `location` |
-| MAP > SESSIONS | `sessions` |
-| RADIO | `stations`, `radiosearch`, `radiooutput`, `nowplaying` |
+| Inner tab         | Panels                                                     |
+| ----------------- | ---------------------------------------------------------- |
+| TERM > CHAT       | `transcript`, `thinking`, `toollog`, `tools` (narrow form) |
+| TERM > LOG        | `toollog`                                                  |
+| STAT > STATUS     | `vitals`                                                   |
+| STAT > DETAIL     | `context`, `usage`, `history`                              |
+| INV > PROMPT      | `promptparts`, `prompttext`                                |
+| INV > TOOLS       | `toollist`, `tooldetail`                                   |
+| INV > SKILLS      | `skilllist`, `skilltext`                                   |
+| DATA > QUEST      | `questlist`, `questdetail`                                 |
+| DATA > GIT        | `gitfiles`, `gitdiff`, `gitlog`, `git` (narrow form)       |
+| DATA > MODELS     | `modellist`, `modeldetail`                                 |
+| DATA > EXTENSIONS | `extensions`                                               |
+| MAP > TREE        | `tree`, `location`                                         |
+| MAP > SESSIONS    | `sessions`                                                 |
+| RADIO             | `stations`, `radiosearch`, `radiooutput`, `nowplaying`     |
 
 ### STAT images
 

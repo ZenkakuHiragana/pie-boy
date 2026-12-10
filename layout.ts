@@ -19,8 +19,8 @@
  * without `size` share what the others leave equally; if every node has one, the
  * last takes the rest. A sized node shrinks when the screen is too small for it.
  * Moving a boundary with the mouse (a row's rule, or in a column the title of the
- * part below it) writes the new shares to the config's `pages`; the layout of a
- * built-in inner tab is copied there first (layout-sizes.ts).
+ * part below it) writes the new shares to the layout of the config's `pages` it came
+ * from, or keeps them for the built-in layout (layout-sizes.ts).
  * Each panel can appear at most once per layout node tree (`wide` and `narrow`
  * may both use it).
  *
@@ -51,7 +51,7 @@
  */
 import { DEFAULT_CONFIG, type PageConfig, type PieBoyConfig, terminalName } from "./config.ts";
 import { PANELS } from "./panels/registry.ts";
-import { mapArrangement } from "./screen/layout-rules.ts";
+import { type Arrangement, mapArrangement } from "./screen/layout-rules.ts";
 import type { PageDef, TabDef } from "./screen/layout.ts";
 
 const tabs: TabDef[] = [
@@ -205,7 +205,8 @@ const tabs: TabDef[] = [
  * first) is shown as NO PANEL in its place, and one in `primary` drops it. A new inner
  * tab without a layout shows LAYOUT ERROR. An entry for a tab that is not there and a
  * second entry for the same inner tab are not used. Each is told to `problems`, but
- * entries for the tabs `off` (features turned off) wait untold.
+ * entries for the tabs `off` (features turned off) wait untold. An inner tab whose
+ * layout an entry gives has no `builtIn`.
  */
 function applyPages(tabs: TabDef[], pages: readonly PageConfig[], terminals: Readonly<Record<string, unknown>>, off: readonly string[], problems: string[]): TabDef[] {
   /** The entry used for each inner tab, by tab and label: the first. */
@@ -258,17 +259,22 @@ function applyPages(tabs: TabDef[], pages: readonly PageConfig[], terminals: Rea
       ...(page.focus ? { focus: page.focus } : {}),
       ...(primary ? { primary } : {}),
     };
+    if (layout) delete added.builtIn;
     const pagesOfTab = existing ? tab.pages.map((other) => (other === existing ? added : other)) : [...tab.pages, added];
     return current.map((other, i) => (i === at ? { label: tab.label, pages: pagesOfTab } : other));
   }, tabs);
 }
 
+/** The layout kept for an inner tab with the sizes moved on its built-in layout `builtIn` (layout-sizes.ts), if any. */
+export type KeptLayout = (tab: string, label: string, builtIn: Arrangement) => Arrangement | undefined;
+
 /**
- * Select optional pages before the shell is constructed, then apply the config's pages;
+ * Select optional pages before the shell is constructed, each with its built-in layout
+ * (`builtIn`) and showing what `kept` has for it, then apply the config's pages;
  * `problems` is told of the config's inner tabs that are not used.
  */
-export function createTabs(config: PieBoyConfig = DEFAULT_CONFIG, problems: string[] = []): TabDef[] {
-  return applyPages(tabs.filter((tab) => config.radio.enabled || tab.label !== "RADIO").map((tab) => {
+export function createTabs(config: PieBoyConfig = DEFAULT_CONFIG, problems: string[] = [], kept?: KeptLayout): TabDef[] {
+  return applyPages(tabs.filter((tab) => config.radio.enabled || tab.label !== "RADIO").map((tab): TabDef => {
     if (tab.label === "DATA" && config.quest.enabled) return { ...tab, pages: [{
       label: "QUEST",
       layout: {
@@ -279,7 +285,10 @@ export function createTabs(config: PieBoyConfig = DEFAULT_CONFIG, problems: stri
       primary: "questdetail",
     }, ...tab.pages] };
     return tab;
-  }), config.pages, config.terminals, config.radio.enabled ? [] : ["RADIO"], problems);
+  }).map((tab) => ({
+    ...tab,
+    pages: tab.pages.map((page) => ({ ...page, layout: kept?.(tab.label, page.label, page.layout) ?? page.layout, builtIn: page.layout })),
+  })), config.pages, config.terminals, config.radio.enabled ? [] : ["RADIO"], problems);
 }
 
 export default tabs;
