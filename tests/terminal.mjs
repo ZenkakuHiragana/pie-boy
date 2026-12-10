@@ -370,7 +370,8 @@ export default async function () {
         for (const name of ['seven', 'five', 'here']) mkdirSync(join(shells, name));
         writeFileSync(join(shells, 'seven', 'pwsh.exe'), ''); writeFileSync(join(shells, 'five', 'powershell.exe'), ''); writeFileSync(join(shells, 'here', 'pwsh.exe'), '');
         process.chdir(join(shells, 'here'));
-        const env = (...dirs) => ({ Path: dirs.map((dir) => join(shells, dir)).join(';'), PATHEXT: '.COM;.EXE' });
+        // Lower case, as above, so that the files are found on a case-sensitive file system too.
+        const env = (...dirs) => ({ Path: dirs.map((dir) => join(shells, dir)).join(';'), PATHEXT: '.com;.exe' });
         const same = (actual, expected) => assert.equal(actual.toLowerCase(), expected.toLowerCase());
         same(defaultShell(env('five', 'seven'), 'win32', never), join(shells, 'seven', 'pwsh.exe'));
         same(defaultShell(env('five'), 'win32', never), join(shells, 'five', 'powershell.exe'));

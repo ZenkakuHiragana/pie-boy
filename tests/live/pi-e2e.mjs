@@ -40,7 +40,10 @@ writeFileSync(join(agent, 'pie-boy', 'config.json'), JSON.stringify({
 
 const COLS = 170, ROWS = 46;
 const term = new Terminal({ cols: COLS, rows: ROWS, allowProposedApi: true, vtExtensions: { kittyKeyboard: true } });
-const pi = pty.spawn(process.execPath, [cli, '--no-extensions', '-e', join(root, 'index.ts'), '--no-session'],
+// --no-approve: project resources Pi finds around the checkout are not loaded, and Pi
+// does not ask whether to trust it (from WSL, the Windows user's ~/.agents/skills is a
+// folder above the checkout, and Pi asks).
+const pi = pty.spawn(process.execPath, [cli, '--no-extensions', '--no-approve', '-e', join(root, 'index.ts'), '--no-session'],
   { name: 'xterm-256color', cols: COLS, rows: ROWS, cwd: root, env: { ...process.env, PI_CODING_AGENT_DIR: agent, TERM: 'xterm-256color', COLORTERM: 'truecolor' } });
 pi.onData((data) => term.write(data));
 term.onData((data) => pi.write(data));
@@ -68,7 +71,7 @@ const check = (name, ok) => {
 };
 
 try {
-  await until(() => has('STANDBY'), 30000);
+  assert.ok(await until(() => has('STANDBY'), 30000), 'Pi starts: ' + screen().filter((line) => line.trim()).join('\n'));
   // DATA: GIT, MODELS, EXTENSIONS, PAGER, NOPE; Alt+H goes back from GIT to the last one.
   await key(alt('4'), 300); await key(alt('h'), 300);
   check('a missing command says why', await until(() => has('FAILED: command not found: nope-xyz')));
