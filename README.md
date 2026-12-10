@@ -24,7 +24,7 @@ the terminal is larger.
   - 4: DATA
   - 5: MAP
   - 6: RADIO
-- Drag the rule between two panels, or the title line of the lower one, to resize them.
+- You can drag the rule with the mouse to resize the panels.
 
 ## Features
 
