@@ -53,7 +53,7 @@ registerPanel("questlist", (env) => {
   );
   selection.view = panel.scroll;
   return { ...panel, list: selection };
-});
+}, { own: ["pieBoy.quest.complete"] });
 
 registerPanel("questdetail", (env) => {
   const keys = panelKeys(env);
@@ -133,4 +133,4 @@ registerPanel("questdetail", (env) => {
   );
   selection.view = panel.scroll;
   return { ...panel, list: selection };
-});
+}, { own: ["pieBoy.quest.complete"] });

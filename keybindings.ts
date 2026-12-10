@@ -1,6 +1,8 @@
 /** Pie-boy's bindings are independent of Pi's global keybinding manager. */
 import { KeybindingsManager, type KeyId } from "@earendil-works/pi-tui";
 import { rawKeyHint } from "@earendil-works/pi-coding-agent";
+import type { TabDef } from "./screen/layout.ts";
+import { arrangementPanels } from "./screen/layout-rules.ts";
 
 export const PIE_BOY_BINDINGS = {
   "pieBoy.tab.term": { defaultKeys: "alt+1" },
@@ -79,21 +81,16 @@ function validKey(value: string): boolean {
  */
 export function parseKeybindings(value: unknown, problems: string[]): KeybindingsConfig {
   const result: KeybindingsConfig = {};
-  if (typeof value !== "object" || value === null || Array.isArray(value) ||
-      (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) {
+  if (typeof value !== "object" || value === null || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) {
     problems.push("keybindings: must be an object of actions and keys; every action keeps its default keys");
     return result;
   }
-  for (const key of Reflect.ownKeys(value)) {
-    if (typeof key !== "string" || !Object.prototype.propertyIsEnumerable.call(value, key)) continue;
-    const action = key;
-    const binding = (value as Record<string, unknown>)[action];
+  for (const [action, binding] of Object.entries(value)) {
     if (!Object.hasOwn(PIE_BOY_BINDINGS, action)) {
       problems.push("keybindings." + action + ": no such action; ignored");
       continue;
     }
-    // Array.from reads a hole of a sparse array as undefined, which is not a key.
-    const list: unknown[] = Array.isArray(binding) ? Array.from(binding) : [binding];
+    const list: unknown[] = Array.isArray(binding) ? binding : [binding];
     const bad = list.findIndex((key) => typeof key !== "string" || !validKey(key));
     if (bad >= 0) {
       const wrong = list[bad];
@@ -105,43 +102,55 @@ export function parseKeybindings(value: unknown, problems: string[]): Keybinding
   return result;
 }
 
-/** The features whose keys are read: RADIO's and QUEST's are not while they are off. */
-export interface KeyFeatures {
-  radio: boolean;
-  quest: boolean;
+/**
+ * The pie-boy actions a panel reads itself: `own` while it is selected, after the panel-wide
+ * ones; `field` while its text field is typed into.
+ */
+export interface PanelActions {
+  own: readonly PieBoyAction[];
+  field: readonly PieBoyAction[];
 }
 
-const RADIO_KEYS: readonly PieBoyAction[] = ["pieBoy.radio.next", "pieBoy.radio.volumeUp", "pieBoy.radio.volumeDown"];
-
 /**
- * The actions read, by where (shell/input.ts): `global` are Pi shortcuts, read while the
- * editor or the panels have the keys; `panel` are read while the panels have the keys,
- * after the global ones and before a panel's own, `own` (by panel); `field` while a
- * panel's text field is typed into, after the focus toggle.
+ * Where pie-boy's actions are read (shell/input.ts): `global` are Pi shortcuts, read while the
+ * editor or the panels have the keys; `panel` while the panels have the keys, after the global
+ * ones and before the selected panel's own, `own` (by the panel, named with where it is);
+ * `field` while a panel's text field is typed into, after the focus toggle.
  */
-export function actionsInUse(features: KeyFeatures): {
+export interface KeyUse {
   global: PieBoyAction[];
   panel: PieBoyAction[];
   own: Record<string, readonly PieBoyAction[]>;
-  field: PieBoyAction[];
-} {
-  const tabs = ["term", "stat", "inv", "data", "map", ...(features.radio ? ["radio"] : [])].map((tab) => ("pieBoy.tab." + tab) as PieBoyAction);
+  field: readonly PieBoyAction[];
+}
+
+/**
+ * The actions read on the screen of `tabs`: the key of each tab there (shell/input.ts registers
+ * those), and the actions of each panel placed on an inner tab (`panelActions`): its own, named by
+ * the panel's id and the inner tabs that show it, and its text field's.
+ */
+export function keyUse(tabs: readonly TabDef[], panelActions: (id: string) => PanelActions): KeyUse {
+  const tabKeys = tabs.map((tab) => "pieBoy.tab." + tab.label.toLowerCase()).filter((action): action is PieBoyAction => Object.hasOwn(PIE_BOY_BINDINGS, action));
+  const places = new Map<string, string[]>();
+  for (const tab of tabs) {
+    const pages = "pages" in tab ? tab.pages.map((page) => [tab.label + " › " + page.label, page.layout] as const) : [[tab.label, tab.layout] as const];
+    for (const [place, layout] of pages) {
+      for (const id of new Set(arrangementPanels(layout))) places.set(id, [...(places.get(id) ?? []), place]);
+    }
+  }
+  const own: Record<string, readonly PieBoyAction[]> = {};
+  const field = new Set<PieBoyAction>();
+  for (const [id, where] of places) {
+    const actions = panelActions(id);
+    if (actions.own.length) own["in " + id + " (" + where.join(", ") + ")"] = actions.own;
+    for (const action of actions.field) field.add(action);
+  }
   return {
-    global: [...tabs, "pieBoy.tab.next", "pieBoy.tab.previous", "pieBoy.page.next", "pieBoy.page.previous", "pieBoy.focus.toggle"],
+    global: [...tabKeys, "pieBoy.tab.next", "pieBoy.tab.previous", "pieBoy.page.next", "pieBoy.page.previous", "pieBoy.focus.toggle"],
     panel: ["pieBoy.panel.down", "pieBoy.panel.up", "pieBoy.panel.start", "pieBoy.panel.end", "pieBoy.panel.next",
       "pieBoy.panel.previous", "pieBoy.panel.activate", "pieBoy.panel.maximize"],
-    own: {
-      ...(features.radio ? {
-        "RADIO › STATIONS": [...RADIO_KEYS, "pieBoy.radio.deleteStation"],
-        "RADIO › SEARCH": [...RADIO_KEYS, "pieBoy.radio.addPlaylist"],
-        "RADIO › OUTPUT": RADIO_KEYS,
-        "RADIO › NOW PLAYING": RADIO_KEYS,
-      } : {}),
-      "DATA › MODELS": ["pieBoy.models.toggleScope"],
-      "MAP › TREE": ["pieBoy.tree.help", "pieBoy.tree.previousBranch", "pieBoy.tree.nextBranch", "pieBoy.tree.here"],
-      ...(features.quest ? { "DATA › QUEST": ["pieBoy.quest.complete"] } : {}),
-    },
-    field: ["pieBoy.field.cancel"],
+    own,
+    field: [...field],
   };
 }
 
@@ -167,13 +176,13 @@ function typesText(key: string): boolean {
  * are read (only one of them runs); a global action on a key that types a character
  * (Pi's editor cannot type it then), and the same for a text field's.
  */
-export function keyProblems(keys: PieBoyKeys, features: KeyFeatures): string[] {
+export function keyProblems(keys: PieBoyKeys, use: KeyUse): string[] {
   const problems: string[] = [];
-  const { global, panel, own, field } = actionsInUse(features);
+  const { global, panel, own, field } = use;
   const scopes: [string, readonly PieBoyAction[]][] = [
     ["", global],
     [PANEL_WIDE, [...global, ...panel]],
-    ...Object.entries(own).map(([where, actions]): [string, readonly PieBoyAction[]] => ["on " + where, [...global, ...panel, ...actions]]),
+    ...Object.entries(own).map(([where, actions]): [string, readonly PieBoyAction[]] => [where, [...global, ...panel, ...actions]]),
     ["while a text field is typed into", ["pieBoy.focus.toggle", ...field]],
   ];
   // Each pair of actions on one key, with the places where both are read.

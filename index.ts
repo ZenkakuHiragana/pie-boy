@@ -10,13 +10,13 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   // A config that is not right does not stop Pi: its problems are told as the UI starts.
   const { config, warnings, file } = await readConfig();
   const [layout, input, controller, panels, bindings, context, extensions, git, images,
-    inventory, models, sessions, tools, tree, usage, vitals] = await Promise.all([
+    inventory, models, sessions, tools, tree, usage, vitals, registry] = await Promise.all([
     import("./layout.ts"), import("./shell/input.ts"), import("./shell/controller.ts"),
     import("./panels/index.ts"), import("./keybindings.ts"), import("./features/context.ts"),
     import("./features/extensions.ts"), import("./features/git.ts"), import("./features/image.ts"),
     import("./features/inv.ts"), import("./features/models.ts"), import("./features/sessions.ts"),
     import("./features/tools.ts"), import("./features/tree.ts"), import("./features/usage.ts"),
-    import("./features/vitals.ts"),
+    import("./features/vitals.ts"), import("./panels/registry.ts"),
   ]);
   await panels.loadPanels(config);
   let art: import("./panels/status-art.ts").StatusArt | undefined;
@@ -28,7 +28,11 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   }
   const keys = bindings.createKeybindings(config.keybindings);
   const pageProblems: string[] = [];
-  const shell = controller.createShell(pi, layout.createTabs(config, pageProblems), art, keys);
+  const tabs = layout.createTabs(config, pageProblems);
+  // Which actions are read where follows the tabs as the config left them.
+  const keyUse = bindings.keyUse(tabs, registry.panelActions);
+  const keyProblems = bindings.keyProblems(keys, keyUse);
+  const shell = controller.createShell(pi, tabs, art, keys);
   input.setupInput(pi, shell);
   let told = false;
   pi.on("session_start", (_event, ctx) => {
@@ -36,8 +40,8 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     told = true;
     // Keys Pi takes first depend on Pi's keybindings, which Pi sets up for its full screen
     // only, where pie-boy's keys are used; the config's file is named when there is one.
-    const piKeys = ctx.mode === "tui" && ctx.hasUI ? input.piKeyProblems(keys, { radio: config.radio.enabled, quest: config.quest.enabled }) : [];
-    const problems = [...warnings, ...[...pageProblems, ...piKeys].map((problem) => (file ? file + ": " : "") + problem)];
+    const piKeys = ctx.mode === "tui" && ctx.hasUI ? input.piKeyProblems(keys, keyUse) : [];
+    const problems = [...warnings, ...[...pageProblems, ...keyProblems, ...piKeys].map((problem) => (file ? file + ": " : "") + problem)];
     if (!problems.length) return;
     const message = ["pie-boy: some settings are not used as written", ...problems.map((problem) => "- " + problem)].join("\n");
     // Without a UI (print mode), notify does nothing: stderr leaves stdout to Pi.

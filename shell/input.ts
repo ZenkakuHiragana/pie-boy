@@ -1,7 +1,7 @@
 /** The tab shortcuts and the keys routed to the selected panel. */
 import { getKeybindings, isKeyRelease, type Keybinding, type KeyId, matchesKey } from "@earendil-works/pi-tui";
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { actionsInUse, bindingHint, canonicalKey, createKeybindings, type KeyFeatures, type PieBoyAction, type PieBoyKeys } from "../keybindings.ts";
+import { bindingHint, canonicalKey, createKeybindings, type KeyUse, type PieBoyAction, type PieBoyKeys } from "../keybindings.ts";
 import { typedText } from "../state/typed-text.ts";
 import { type ListControl, type TerminalControl, VIEWPORT_KEYS } from "../panels/registry.ts";
 import type { ThemeRef } from "../screen/lines.ts";
@@ -216,9 +216,9 @@ export function setupInput(pi: ExtensionAPI, shell: Shell): void {
  * of Pi's keys, a panel's key that always goes on to Pi (PASS_THROUGH), a text field's
  * that does (ctrl+c).
  */
-export function piKeyProblems(keys: PieBoyKeys, features: KeyFeatures): string[] {
+export function piKeyProblems(keys: PieBoyKeys, use: KeyUse): string[] {
   const pi = getKeybindings();
-  const { global, panel, own, field } = actionsInUse(features);
+  const { global, panel, own, field } = use;
   const problems = new Set<string>();
   const check = (actions: readonly PieBoyAction[], piKeys: (readonly [string, string])[]) => {
     for (const action of actions) {

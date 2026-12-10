@@ -176,7 +176,7 @@ registerPanel(TREE_PANEL, (env) => {
   const panel = framed(env.theme, () => "TREE", view, "sized", () => env.focused(TREE_PANEL));
   view.sized = panel.scroll as SizedView;
   return { ...panel, list: view };
-});
+}, { own: ["pieBoy.tree.help", "pieBoy.tree.previousBranch", "pieBoy.tree.nextBranch", "pieBoy.tree.here"], field: ["pieBoy.field.cancel"] });
 
 registerPanel("location", (env) =>
   framed(

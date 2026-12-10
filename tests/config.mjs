@@ -5,8 +5,8 @@ import { load, plain, tui, theme, themes } from './support.mjs';
 
 export default async function () {
   themes.setThemeInstance(theme);
-  const { DEFAULT_CONFIG, parseConfig, readConfig, configFile } = await load('config.ts');
-  const { PIE_BOY_BINDINGS, createKeybindings, bindingHint, keyProblems } = await load('keybindings.ts');
+  const { DEFAULT_CONFIG, parseConfig, readConfig } = await load('config.ts');
+  const { PIE_BOY_BINDINGS, createKeybindings, bindingHint, keyProblems, keyUse } = await load('keybindings.ts');
   const { parseJsonText } = await load('jsonc.ts');
   const { piKeyProblems } = await load('shell/input.ts');
   assert.ok(process.env.PI_SCRATCHPAD, 'PI_SCRATCHPAD is required for config tests');
@@ -19,7 +19,6 @@ export default async function () {
   };
   try {
     // Settings, as before.
-    assert.equal(configFile(dir), join(dir, 'pie-boy', 'config.json'));
     assert.deepEqual(settings({}), DEFAULT_CONFIG);
     const fresh = settings({});
     fresh.chat.thinking = false;
@@ -53,7 +52,12 @@ export default async function () {
     const global = tui.getKeybindings();
     const defaults = createKeybindings();
     for (const [id, definition] of Object.entries(PIE_BOY_BINDINGS)) assert.deepEqual(defaults.getKeys(id), [].concat(definition.defaultKeys));
-    const all = { radio: true, quest: true };
+    // Where the keys are read: the tabs a config gives, with the actions the panels say they read.
+    await (await load('panels/index.ts')).loadPanels(parseConfig({ quest: { enabled: true } }).config);
+    const { panelActions } = await load('panels/registry.ts');
+    const { createTabs } = await load('layout.ts');
+    const useOf = (value) => keyUse(createTabs(parseConfig(value).config), panelActions);
+    const all = useOf({ quest: { enabled: true } });
     assert.deepEqual(keyProblems(defaults, all), [], 'the default keys have no problems');
     assert.equal(defaults.matches('\x1b1', 'pieBoy.tab.term'), true);
     assert.equal(defaults.matches('j', 'pieBoy.panel.down'), true);
@@ -98,25 +102,39 @@ export default async function () {
     assert.deepEqual(parseConfig({ keybindings: { unknown: 'x' } }).problems, ['keybindings.unknown: no such action; ignored']);
     assert.deepEqual(parseConfig({ keybindings: [] }).problems, ['keybindings: must be an object of actions and keys; every action keeps its default keys']);
     assert.deepEqual(parseConfig(parseJsonText('{"keybindings":{"__proto__":"x"}}', false)).problems, ['keybindings.__proto__: no such action; ignored']);
+    // YAML's tags give a Map, a Set or a Date for a mapping or a scalar; none of them is an object of settings.
+    const { parseDocument } = await import('yaml');
+    assert.deepEqual(parseConfig(parseDocument('keybindings: !!omap [pieBoy.panel.up: x]\nstat: !!set {art}\nchat: !!timestamp 2001-12-14').toJS()).problems, [
+      'stat: must be an object; its settings keep their defaults',
+      'chat: must be an object; its settings keep their defaults',
+      'keybindings: must be an object of actions and keys; every action keeps its default keys',
+    ]);
 
     // Keys two actions share where both are read, and global keys that type a character.
     const odd = createKeybindings({ 'pieBoy.tab.stat': 'a', 'pieBoy.radio.next': 'j', 'pieBoy.tab.term': 'alt+j', 'pieBoy.field.cancel': 'alt+o', 'pieBoy.models.toggleScope': 'n' });
     assert.deepEqual(keyProblems(odd, all), [
       'keybindings: pieBoy.tab.term and pieBoy.tab.next both use alt+j; only one of them works',
-      'keybindings: pieBoy.panel.down and pieBoy.radio.next both use j on RADIO › STATIONS, on RADIO › SEARCH, on RADIO › OUTPUT, on RADIO › NOW PLAYING; only one of them works',
-      'keybindings: pieBoy.tab.stat and pieBoy.radio.addPlaylist both use a on RADIO › SEARCH; only one of them works',
+      'keybindings: pieBoy.panel.down and pieBoy.radio.next both use j in stations (RADIO › STATIONS), in nowplaying (RADIO › STATIONS, RADIO › SEARCH, RADIO › OUTPUT), in radiosearch (RADIO › SEARCH), in radiooutput (RADIO › OUTPUT); only one of them works',
+      'keybindings: pieBoy.tab.stat and pieBoy.radio.addPlaylist both use a in radiosearch (RADIO › SEARCH); only one of them works',
       'keybindings: pieBoy.focus.toggle and pieBoy.field.cancel both use alt+o while a text field is typed into; only one of them works',
       'keybindings.pieBoy.tab.stat: a types a character; in Pi\'s editor it runs the action instead',
     ], 'n for MODELS and RADIO is no problem: they are read on different panels');
     assert.deepEqual(keyProblems(createKeybindings({ 'pieBoy.panel.up': 'esc', 'pieBoy.panel.down': 'escape' }), all).filter((p) => p.includes('panel.up')), ['keybindings: pieBoy.panel.down and pieBoy.panel.up both use escape while the panels have the keys; only one of them works']);
-    assert.deepEqual(parseConfig({ keybindings: { 'pieBoy.tab.stat': 'alt+1' } }).problems, ['keybindings: pieBoy.tab.term and pieBoy.tab.stat both use alt+1; only one of them works']);
+    assert.deepEqual(keyProblems(createKeybindings({ 'pieBoy.tab.stat': 'alt+1' }), all), ['keybindings: pieBoy.tab.term and pieBoy.tab.stat both use alt+1; only one of them works']);
+    // A panel's own keys are read where the panel is: on a config's inner tab too, and nowhere when no inner tab has it.
+    const scope = createKeybindings({ 'pieBoy.models.toggleScope': 'j' });
+    assert.deepEqual(keyProblems(scope, useOf({ pages: [{ tab: 'TERM', label: 'M', layout: 'modellist' }] })), ['keybindings: pieBoy.panel.down and pieBoy.models.toggleScope both use j in modellist (TERM › M, DATA › MODELS); only one of them works']);
+    assert.deepEqual(keyProblems(scope, useOf({ pages: [{ tab: 'DATA', label: 'MODELS', layout: 'git' }] })), []);
     // The same key written another way; keys that type a character, + among them; a text field's.
     assert.deepEqual(keyProblems(createKeybindings({ 'pieBoy.tab.term': 'alt+ctrl+x', 'pieBoy.tab.stat': 'ctrl+alt+x' }), all), ['keybindings: pieBoy.tab.term and pieBoy.tab.stat both use ctrl+alt+x; only one of them works']);
     for (const key of ['+', 'shift++', 'shift+a', 'space', '=']) assert.deepEqual(keyProblems(createKeybindings({ 'pieBoy.tab.term': key }), all).filter((p) => p.includes('types a character')), ['keybindings.pieBoy.tab.term: ' + key + ' types a character; in Pi\'s editor it runs the action instead'], key);
     assert.deepEqual(keyProblems(createKeybindings({ 'pieBoy.field.cancel': ['escape', 'q'] }), all), ['keybindings.pieBoy.field.cancel: q types a character; in a text field it runs the action instead']);
+    // The text fields are RADIO › SEARCH's and TREE's: without both, a text field's key is not read.
+    assert.deepEqual(keyProblems(createKeybindings({ 'pieBoy.field.cancel': 'q' }), useOf({ radio: { enabled: false }, pages: [{ tab: 'MAP', label: 'TREE', layout: 'sessions' }] })), []);
+    assert.deepEqual(keyProblems(createKeybindings({ 'pieBoy.field.cancel': 'q' }), useOf({ radio: { enabled: false } })), ['keybindings.pieBoy.field.cancel: q types a character; in a text field it runs the action instead']);
     // A feature that is off reads none of its keys.
-    assert.deepEqual(keyProblems(createKeybindings({ 'pieBoy.tab.radio': 'a', 'pieBoy.radio.next': 'j', 'pieBoy.quest.complete': 'k' }), { radio: false, quest: false }), []);
-    assert.deepEqual(parseConfig({ radio: { enabled: false }, keybindings: { 'pieBoy.tab.radio': 'alt+1' } }).problems, []);
+    assert.deepEqual(keyProblems(createKeybindings({ 'pieBoy.tab.radio': 'a', 'pieBoy.radio.next': 'j', 'pieBoy.quest.complete': 'k' }), useOf({ radio: { enabled: false } })), []);
+    assert.deepEqual(keyProblems(createKeybindings({ 'pieBoy.tab.radio': 'alt+1' }), useOf({ radio: { enabled: false } })), []);
     // $schema tells an editor the schema of the whole file, so it is only at the top.
     assert.deepEqual(parseConfig({ keybindings: { $schema: 'https://example.com/keybindings.json' } }).problems, ['keybindings.$schema: no such action; ignored']);
 
@@ -140,15 +158,18 @@ export default async function () {
     } finally { tui.setKeybindings(global); }
 
     // JSON and JSONC text: a key written twice, and where an error is.
-    assert.deepEqual(parseJsonText('{"a": [1, "x\\n", true, null], "b": {"c": -1.5e2}}', false), Object.assign(Object.create(null), { a: [1, 'x\n', true, null], b: Object.assign(Object.create(null), { c: -150 }) }));
+    assert.deepEqual(parseJsonText('{"a": [1, "x\\n", true, null], "b": {"c": -1.5e2}}', false), { a: [1, 'x\n', true, null], b: { c: -150 } });
+    assert.ok(Object.hasOwn(parseJsonText('{"__proto__": {}}', false), '__proto__'), '__proto__ is a key, as in JSON.parse');
     const notes = [];
     assert.equal(parseJsonText('{"a": 1,\n "a": 2}', false, (note) => notes.push(note)).a, 2, 'the later one, as JSON.parse');
     assert.deepEqual(notes, ['line 2, column 2: "a" is written twice; the later one is used']);
-    assert.throws(() => parseJsonText('{"a": 1,}', false), /line 1, column 9/);
-    assert.throws(() => parseJsonText('// x\n{}', false), /line 1, column 1/);
+    assert.throws(() => parseJsonText('{"a": 1,}', false), /^Error: line 1, column 9: property name expected$/);
+    assert.throws(() => parseJsonText('// x\n{}', false), /^Error: line 1, column 1: invalid comment token$/);
     assert.deepEqual({ ...parseJsonText('// x\n{"a": [1, /* y */ 2,],}\n', true) }, { a: [1, 2] });
-    assert.throws(() => parseJsonText('{"a": 1 /* open', true), /a comment is not closed/);
-    assert.throws(() => parseJsonText('{"a": 1} x', true), /line 1, column 10: more text after the value/);
+    assert.throws(() => parseJsonText('{"a": 1 /* open', true), /^Error: line 1, column 9: unexpected end of comment$/);
+    assert.throws(() => parseJsonText('{"a": 1} x', true), /^Error: line 1, column 10: invalid symbol$/);
+    assert.throws(() => parseJsonText('{"a": 1} {}', true), /^Error: line 1, column 10: end of file expected$/);
+    assert.throws(() => parseJsonText('', false), /^Error: line 1, column 1: value expected$/);
     assert.equal(parseJsonText('{"n": ' + '1'.repeat(70) + '}', false).n, Number('1'.repeat(70)), 'a number of any length');
 
     // Files: config.json, config.jsonc, config.yaml or config.yml; a BOM; the first of more.

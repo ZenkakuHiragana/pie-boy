@@ -43,12 +43,15 @@ import {
   toggleStation,
   type Track,
 } from "../features/radio.ts";
-import { bindingText, panelKeys } from "../keybindings.ts";
+import { bindingText, panelKeys, type PieBoyAction } from "../keybindings.ts";
 import { framed, type SizedView } from "../screen/frame.ts";
 import { Lines } from "../screen/lines.ts";
 import { noSignalLines } from "../screen/nosignal.ts";
 import { bar, ListLines, Selection, spinner, withCursor } from "./common.ts";
 import { type ListControl, type PanelEnv, registerPanel } from "./registry.ts";
+
+/** The actions every RADIO panel reads (radioKey). */
+const RADIO_ACTIONS: readonly PieBoyAction[] = ["pieBoy.radio.next", "pieBoy.radio.volumeUp", "pieBoy.radio.volumeDown"];
 
 /** The keys every RADIO panel shares; returns whether the key was one. */
 function radioKey(env: PanelEnv, data: string): boolean {
@@ -132,7 +135,7 @@ registerPanel("stations", (env) => {
   );
   selection.view = panel.scroll;
   return { ...panel, list: selection };
-});
+}, { own: [...RADIO_ACTIONS, "pieBoy.radio.deleteStation"] });
 
 /**
  * The keys of the stations, one object per station, kept while radio.json is read
@@ -276,7 +279,7 @@ registerPanel("radiosearch", (env) => {
   );
   selection.view = panel.scroll;
   return { ...panel, list };
-});
+}, { own: [...RADIO_ACTIONS, "pieBoy.radio.addPlaylist"], field: ["pieBoy.field.cancel"] });
 
 function searchLines(env: PanelEnv, selection: Selection, input: Input, typing: boolean, width: number): string[] {
   const t = env.theme();
@@ -379,7 +382,7 @@ registerPanel(RADIO_OUTPUT_PANEL, (env) => {
   );
   selection.view = panel.scroll;
   return { ...panel, list: selection };
-});
+}, { own: RADIO_ACTIONS });
 
 /**
  * A name like "Endpoint (Adapter)" (as WASAPI gives them) shows the adapter on the
@@ -444,7 +447,7 @@ registerPanel(NOW_PLAYING_PANEL, (env) => {
     key: (data) => radioKey(env, data),
   };
   return { ...panel, list };
-});
+}, { own: RADIO_ACTIONS });
 
 /** The station or song the music comes from. */
 function sourceLabel(data: Readonly<RadioData>): string {

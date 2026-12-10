@@ -2,7 +2,7 @@ import { lstatSync, readFileSync, statSync } from "node:fs";
 import { extname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { parseJsonText } from "./jsonc.ts";
-import { createKeybindings, keyProblems, parseKeybindings, type KeybindingsConfig } from "./keybindings.ts";
+import { parseKeybindings, type KeybindingsConfig } from "./keybindings.ts";
 import { type Arrangement, arrangementPanels, type LayoutNode, type PageFocus, type Share } from "./screen/layout-rules.ts";
 
 export type { PageFocus };
@@ -55,24 +55,19 @@ export const DEFAULT_CONFIG: PieBoyConfig = {
 /** The config's file names in pie-boy/ in Pi's agent directory, in the order one is taken when there are more. */
 export const CONFIG_FILES = ["config.json", "config.jsonc", "config.yaml", "config.yml"] as const;
 
-/** pie-boy/config.json; config.jsonc, config.yaml and config.yml are read as well (readConfig). */
-export function configFile(agentDir = getAgentDir()): string {
-  return join(agentDir, "pie-boy", "config.json");
-}
-
 /** A plain object (as JSON and YAML give), else undefined. */
 function plainObject(value: unknown): Record<string, unknown> | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null ? (value as Record<string, unknown>) : undefined;
+  return prototype === Object.prototype ? (value as Record<string, unknown>) : undefined;
 }
 
 /** An object of an entry of `terminals` or `pages`, whose keys are all in `allowed` (any keys without it); throws otherwise. */
 function entryObject(value: unknown, path: string, allowed?: readonly string[]): Record<string, unknown> {
   const object = plainObject(value);
   if (!object) throw new Error(path + ": must be an object");
-  for (const key of Reflect.ownKeys(object)) {
-    if (typeof key !== "string" || (allowed && !allowed.includes(key))) throw new Error(path + "." + String(key) + ": no such setting");
+  for (const key of Object.keys(object)) {
+    if (allowed && !allowed.includes(key)) throw new Error(path + "." + key + ": no such setting");
   }
   return object;
 }
@@ -178,8 +173,8 @@ export function parseConfig(value: unknown): { config: PieBoyConfig; problems: s
       problems.push(path ? path + ": must be an object; its settings keep their defaults" : "the file must hold an object; the defaults are used");
       return undefined;
     }
-    for (const key of Reflect.ownKeys(object)) {
-      if (typeof key === "string" && !allowed.includes(key)) problems.push((path ? path + "." : "") + key + ": no such setting; ignored");
+    for (const key of Object.keys(object)) {
+      if (!allowed.includes(key)) problems.push((path ? path + "." : "") + key + ": no such setting; ignored");
     }
     return object;
   };
@@ -241,7 +236,6 @@ export function parseConfig(value: unknown): { config: PieBoyConfig; problems: s
       }
     }
   }
-  problems.push(...keyProblems(createKeybindings(config.keybindings), { radio: config.radio.enabled, quest: config.quest.enabled }));
   return { config, problems };
 }
 

@@ -57,7 +57,7 @@ registerPanel("modellist", (env) => {
   );
   selection.view = panel.scroll;
   return { ...panel, list: selection };
-});
+}, { own: ["pieBoy.models.toggleScope"] });
 
 /** One line per model: the pick, whether it is in use, `provider/id`, and its context window. */
 function modelLines(env: PanelEnv, selection: Selection, width: number): string[] {

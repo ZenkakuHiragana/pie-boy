@@ -48,6 +48,17 @@ if (scenario === 'badPage') {
   assert.equal(notes.length, 1);
   assert.match(notes[0], /config\.json: pages\[0\]\.layout: no panel "term:none"; this inner tab is not used/);
 }
+if (scenario === 'movedKey' || scenario === 'default') {
+  // A panel's own keys are checked where the panel is, as the real panels say; the default keys have no problems.
+  const tell = handlers.get('session_start').find(fn => fn.toString().includes('piKeyProblems'));
+  const notes = [];
+  await tell({}, { mode: 'tui', hasUI: true, ui: { notify: (message) => notes.push(message) } });
+  if (scenario === 'default') assert.deepEqual(notes, []);
+  else {
+    assert.equal(notes.length, 1);
+    assert.match(notes[0], /config\.json: keybindings: pieBoy\.panel\.down and pieBoy\.models\.toggleScope both use j in modellist \(TERM › M, DATA › MODELS\); only one of them works/);
+  }
+}
 if (scenario === 'invalid') {
   // A setting that is not right does not stop Pi: it keeps its default, and the first
   // session with a UI is told, once.

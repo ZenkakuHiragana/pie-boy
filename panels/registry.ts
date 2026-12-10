@@ -3,7 +3,7 @@
  * registerPanel; panels/index.ts loads the configured groups. A panel id in layout.ts names
  * one of them.
  */
-import type { PieBoyKeys } from "../keybindings.ts";
+import type { PanelActions, PieBoyKeys } from "../keybindings.ts";
 import type { StatusArt } from "./status-art.ts";
 import type { Keybinding, TUI } from "@earendil-works/pi-tui";
 import type { ToolRenderers } from "@earendil-works/pi-coding-agent";
@@ -90,12 +90,22 @@ export interface PanelHandle extends Framed {
 export type PanelFactory = (env: PanelEnv) => PanelHandle;
 
 const factories = new Map<string, PanelFactory>();
+const actionsOf = new Map<string, PanelActions>();
 
 /** Panel factories by id. */
 export const PANELS: ReadonlyMap<string, PanelFactory> = factories;
 
-/** Register a panel. An id can be registered once (Pi loads the extension afresh on /reload). */
-export function registerPanel(id: string, factory: PanelFactory): void {
+/**
+ * Register a panel, with the pie-boy actions it reads itself (keybindings.ts keyUse checks
+ * their keys). An id can be registered once (Pi loads the extension afresh on /reload).
+ */
+export function registerPanel(id: string, factory: PanelFactory, actions: Partial<PanelActions> = {}): void {
   if (factories.has(id)) throw new Error(`panel "${id}" is registered twice`);
   factories.set(id, factory);
+  actionsOf.set(id, { own: actions.own ?? [], field: actions.field ?? [] });
+}
+
+/** The pie-boy actions a registered panel reads itself (registerPanel). */
+export function panelActions(id: string): PanelActions {
+  return actionsOf.get(id) ?? { own: [], field: [] };
 }
