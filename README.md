@@ -243,22 +243,28 @@ each terminal on an inner tab of its own, or with panels you do not need to sele
 #### Mouse
 
 A click in a terminal panel gives the terminal the keys. A program that turns the
-mouse on (lazygit, htop, vim with `mouse=a`, …) also gets the click, as a press
-and a release of the left button, the wheel over its panel, and, if it asks for
-it, the pointer moving over its panel with no button held. Dragging selects text in
-the panel, as elsewhere in Pi, whatever the program. The program does not get
-drags, the right and middle buttons, or a click that Pi takes, as the second or
-third of quick clicks in one place, to select a word or a line. Over the panel of a
-program that does not turn the mouse on, the wheel scrolls as elsewhere in Pi.
+mouse on (lazygit, htop, vim with `mouse=a`, …) gets three kinds of mouse input in
+its panel:
 
-A program that uses the legacy encoding (without mode 1006) gets nothing past
-column or row 223, and on Windows nothing past column or row 95 (ConPTY passes only
-UTF-8 text to the program). Modes 1005 and 1015 are not supported: a program that
-asks for one of them without mode 1006 gets the legacy encoding. A program that asks
-for the mouse in pixels (mode 1016) gets none of it, as if it did not turn the mouse
-on. Pi reads the back button as the left one, so a click of it reaches the program
-as a left click. Pi reports the pointer moving with no button held only outside
-tmux, screen and Zellij.
+- clicks, each as a press and a release of the left button;
+- the wheel;
+- the pointer moving with no button held, if it asks for that.
+
+Dragging selects text in the panel, as elsewhere in Pi, whatever the program. The
+program does not get drags or the right and middle buttons. Nor does it get a click
+that Pi takes to select a word or a line: a second or third click on the same word
+within half a second. Where the program does not get the wheel (it does not turn
+the mouse on, or it asks only for presses, with mode 9), the wheel scrolls as
+elsewhere in Pi.
+
+A program that uses the legacy encoding instead of the SGR encoding (mode 1006)
+gets nothing past column or row 223, and on Windows nothing past column or row 95
+(ConPTY passes only UTF-8 text to the program). Modes 1005 and 1015 are not
+supported: a program that asks for one of them without mode 1006 gets the legacy
+encoding. A program that asks for the mouse in pixels (mode 1016) gets none of it,
+as if it did not turn the mouse on. Pi reads the back button as the left one, so a
+click of it reaches the program as a left click. Pi reports the pointer moving with
+no button held only outside tmux, screen and Zellij.
 
 #### Colors
 

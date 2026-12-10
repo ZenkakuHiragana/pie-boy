@@ -13,10 +13,11 @@ import { load, root } from '../support.mjs';
 
 const windows = process.platform === 'win32';
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Wait for condition; `what` says what failed, a function giving it after the wait. */
 const until = async (condition, what, ms = 15000) => {
   const end = Date.now() + ms;
   while (!condition() && Date.now() < end) await wait(20);
-  assert.ok(condition(), what);
+  assert.ok(condition(), typeof what === 'function' ? what() : what);
 };
 /** A number of seconds no other sleep on the machine is likely to use, so that the test counts its own sleeps only. */
 const unique = () => 300000 + Math.floor(Math.random() * 600000);
@@ -144,21 +145,21 @@ const session = (command, args) => new TerminalSession({ command, args, theme: '
   ].join('\n'));
   const received = (s) => Array.from({ length: 10 }, (_, y) => s.term.buffer.active.getLine(y)?.translateToString(true) ?? '').filter((line) => line.startsWith('IN:')).map((line) => line.slice(3)).join('');
   const hex = (...reports) => reports.map((report) => Buffer.from(report, 'latin1').toString('hex')).join('');
-  const press = (s, col) => s.mouse({ action: 'press', col, row: 0, shift: false, alt: false, ctrl: false });
+  const click = (s, col) => s.mouse({ action: 'click', col, row: 0, shift: false, alt: false, ctrl: false });
   const sgr = session(process.execPath, [program, 'sgr']);
   sgr.resize(200, 10);
-  await until(() => sgr.mouseTracking(), 'the program asks for the mouse');
-  press(sgr, 2); press(sgr, 120);
-  const sgrReports = hex('\x1b[<0;3;1M', '\x1b[<0;121;1M');
-  await until(() => received(sgr) === sgrReports, 'SGR reports reach the program: ' + received(sgr));
+  await until(() => sgr.term.modes.mouseTrackingMode !== 'none', 'the program asks for the mouse');
+  click(sgr, 2); click(sgr, 120);
+  const sgrReports = hex('\x1b[<0;3;1M', '\x1b[<0;3;1m', '\x1b[<0;121;1M', '\x1b[<0;121;1m');
+  await until(() => received(sgr) === sgrReports, () => 'SGR reports reach the program: ' + received(sgr));
   sgr.dispose();
   const legacy = session(process.execPath, [program, 'legacy']);
   legacy.resize(200, 10);
-  await until(() => legacy.mouseTracking(), 'the program asks for the mouse');
-  press(legacy, 50); press(legacy, 99); press(legacy, 51);
-  const at = (col) => '\x1b[M ' + String.fromCharCode(col + 1 + 32) + '!';
-  const legacyReports = hex(at(50), ...(windows ? [] : [at(99)]), at(51));
-  await until(() => received(legacy) === legacyReports, 'legacy reports reach the program: ' + received(legacy));
+  await until(() => legacy.term.modes.mouseTrackingMode !== 'none', 'the program asks for the mouse');
+  click(legacy, 50); click(legacy, 99); click(legacy, 51);
+  const at = (col) => ['\x1b[M ', '\x1b[M#'].map((start) => start + String.fromCharCode(col + 1 + 32) + '!');
+  const legacyReports = hex(...at(50), ...(windows ? [] : at(99)), ...at(51));
+  await until(() => received(legacy) === legacyReports, () => 'legacy reports reach the program: ' + received(legacy));
   await wait(500);
   assert.equal(received(legacy), legacyReports, 'and nothing else');
   legacy.dispose();

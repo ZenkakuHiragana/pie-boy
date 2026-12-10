@@ -50,7 +50,7 @@ export interface PtyOptions {
   useConptyDll?: boolean;
 }
 
-/** node-pty's spawn, as features/node-pty.ts gives it: a bare command looked up (resolveCommand), and on Windows set up as VS Code sets it up. */
+/** node-pty's spawn, as features/node-pty.ts gives it: a bare command looked up (resolveCommand), on Windows set up as VS Code sets it up, and elsewhere with writeBinary. */
 export type PtySpawn = (file: string, args: string[], options: PtyOptions) => Pty;
 /** node-pty's spawn, loaded when a program first starts; rejects with why it cannot be loaded. */
 export type PtyLoader = () => Promise<PtySpawn>;
@@ -130,11 +130,11 @@ function kittyFlags(term: Terminal): number {
 }
 
 /**
- * A mouse event in the panel, at a zero-based cell: a press or release of the left
- * button, the pointer moving with no button held, or the wheel.
+ * A mouse event in the panel, at a zero-based cell: a click of the left button (a
+ * press and a release there), the pointer moving with no button held, or the wheel.
  */
 export interface TerminalMouse {
-  action: "press" | "release" | "move" | "wheelUp" | "wheelDown";
+  action: "click" | "move" | "wheelUp" | "wheelDown";
   col: number;
   row: number;
   shift: boolean;
@@ -179,13 +179,12 @@ function mouseService(term: Terminal): MouseStateService | undefined {
   return typeof service?.restrictMouseEvent === "function" && typeof service.encodeMouseEvent === "function" ? (service as MouseStateService) : undefined;
 }
 
-/** xterm's button and action codes of each TerminalMouse action. */
-const MOUSE_CODES: Record<TerminalMouse["action"], { button: number; action: number }> = {
-  press: { button: 0, action: 1 },
-  release: { button: 0, action: 0 },
-  move: { button: 3, action: 32 },
-  wheelUp: { button: 4, action: 0 },
-  wheelDown: { button: 4, action: 1 },
+/** xterm's button and action codes of the reports of each TerminalMouse action: a click is a press and a release. */
+const MOUSE_REPORTS: Record<TerminalMouse["action"], ReadonlyArray<{ button: number; action: number }>> = {
+  click: [{ button: 0, action: 1 }, { button: 0, action: 0 }],
+  move: [{ button: 3, action: 32 }],
+  wheelUp: [{ button: 4, action: 0 }],
+  wheelDown: [{ button: 4, action: 1 }],
 };
 
 /** One run of the program: what it draws on, and what follows its output. */
@@ -263,34 +262,36 @@ export class TerminalSession {
     return { applicationCursorKeys: modes.applicationCursorKeysMode, bracketedPaste: modes.bracketedPasteMode, kittyFlags: kittyFlags(term) };
   }
 
-  /** Whether the running program asked for mouse events, in cells (the panel knows no pixels). */
-  mouseTracking(): boolean {
-    return this.mouseReports() !== undefined;
-  }
-
-  /** The emulator's mouse service while mouse events go to the program (mouseTracking). */
-  private mouseReports(): MouseStateService | undefined {
-    if (this.status.kind !== "running" || this.run.term.modes.mouseTrackingMode === "none") return undefined;
-    const service = mouseService(this.run.term);
-    return service && !service.isPixelEncoding ? service : undefined;
-  }
-
-  /** A mouse event in the panel, sent as the program asked for it, if its mouse tracking reports it. */
-  mouse(event: TerminalMouse): void {
-    const service = this.mouseReports();
+  /**
+   * A mouse event in the panel, sent to the running program as it asked for it, and
+   * whether it was: not if the program did not ask for the mouse (or asked for it in
+   * pixels, which the panel does not know), nor for this kind of event, nor if the
+   * reports cannot reach it.
+   */
+  mouse(event: TerminalMouse): boolean {
+    // The run has a pty while its program runs.
     const pty = this.run.pty;
-    if (!service || !pty) return;
-    const xterm: XtermMouseEvent = {
-      ...MOUSE_CODES[event.action],
-      col: event.col + 1, row: event.row + 1, x: event.col + 1, y: event.row + 1,
-      ctrl: event.ctrl, alt: event.alt, shift: event.shift,
-    };
-    if (!service.restrictMouseEvent(xterm)) return;
-    const report = service.encodeMouseEvent(xterm);
-    // Only the legacy form has characters past 0x7f: a coordinate past 95, in a byte
-    // that is not UTF-8 text. It has no report at all past 223.
-    if (/[^\x00-\x7f]/.test(report)) pty.writeBinary?.(Buffer.from(report, "latin1"));
-    else if (report) pty.write(report);
+    const service = mouseService(this.run.term);
+    if (!pty || !service || service.isPixelEncoding) return false;
+    let sent = false;
+    for (const codes of MOUSE_REPORTS[event.action]) {
+      const xterm: XtermMouseEvent = {
+        ...codes,
+        col: event.col + 1, row: event.row + 1, x: event.col + 1, y: event.row + 1,
+        ctrl: event.ctrl, alt: event.alt, shift: event.shift,
+      };
+      // Not reported in the program's mouse tracking (none, when it asked for no mouse).
+      if (!service.restrictMouseEvent(xterm)) continue;
+      const report = service.encodeMouseEvent(xterm);
+      // The legacy encoding has no report past column or row 223, and past 95 has
+      // characters past 0x7f, each a byte that is not UTF-8 text.
+      if (!report) continue;
+      if (!/[^\x00-\x7f]/.test(report)) pty.write(report);
+      else if (pty.writeBinary) pty.writeBinary(Buffer.from(report, "latin1"));
+      else continue;
+      sent = true;
+    }
+    return sent;
   }
 
   /** A key or a paste, as Pi's terminal reported it. Enter starts a program that exited or failed; other keys do nothing then. */

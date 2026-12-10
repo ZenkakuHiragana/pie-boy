@@ -55,17 +55,13 @@ class TerminalView implements Component {
     switch (event.type) {
       case "click":
         this.env.focusPanel(this.id);
-        session.mouse({ action: "press", ...at });
-        session.mouse({ action: "release", ...at });
+        session.mouse({ action: "click", ...at });
         return { handled: true };
+      // What the program does not get is Pi's (the wheel scrolls).
       case "move":
-        if (!session.mouseTracking()) return undefined;
-        session.mouse({ action: "move", ...at });
-        return { handled: true, render: false };
+        return session.mouse({ action: "move", ...at }) ? { handled: true, render: false } : undefined;
       case "wheel":
-        if (!session.mouseTracking() || !event.wheelDelta) return undefined;
-        session.mouse({ action: event.wheelDelta < 0 ? "wheelUp" : "wheelDown", ...at });
-        return { handled: true, render: false };
+        return session.mouse({ action: (event.wheelDelta ?? 0) < 0 ? "wheelUp" : "wheelDown", ...at }) ? { handled: true, render: false } : undefined;
       default:
         return undefined;
     }

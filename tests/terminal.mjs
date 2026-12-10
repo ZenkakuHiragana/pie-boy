@@ -344,19 +344,18 @@ export default async function () {
     // Modes 1005 and 1015 are not supported: the legacy form stays.
     pty.data('\x1b[?1000h\x1b[?1005h\x1b[?1015h');
     await write(session.term, '');
-    const press = (col) => session.mouse({ action: 'press', col, row: 0, shift: false, alt: false, ctrl: false });
-    press(94); press(99); press(230);
-    assert.deepEqual(pty.writes, ['\x1b[M \x7f!'], 'up to column 95, text');
-    assert.deepEqual(binary, [[0x1b, 0x5b, 0x4d, 0x20, 0x84, 0x21]], 'past it, bytes as they are; past 223, nothing (the legacy form has no report)');
+    const click = (col) => session.mouse({ action: 'click', col, row: 0, shift: false, alt: false, ctrl: false });
+    assert.deepEqual([click(94), click(99), click(230)], [true, true, false]);
+    assert.deepEqual(pty.writes, ['\x1b[M \x7f!', '\x1b[M#\x7f!'], 'up to column 95, text');
+    assert.deepEqual(binary, [[0x1b, 0x5b, 0x4d, 0x20, 0x84, 0x21], [0x1b, 0x5b, 0x4d, 0x23, 0x84, 0x21]], 'past it, bytes as they are; past 223, nothing (the legacy encoding has no report)');
     delete pty.writeBinary;
-    press(99);
-    assert.deepEqual([pty.writes.length, binary.length], [1, 1], 'nothing where such bytes cannot reach the program');
+    assert.equal(click(99), false, 'nothing where such bytes cannot reach the program');
+    assert.deepEqual([pty.writes.length, binary.length], [2, 2]);
     // A program that exits with the mouse on gets none of it, and the panel gives the mouse back to Pi.
-    assert.equal(session.mouseTracking(), true);
+    assert.equal(click(0), true);
     pty.exit({ exitCode: 0 });
-    assert.equal(session.mouseTracking(), false);
-    press(0);
-    assert.equal(pty.writes.length, 1);
+    assert.equal(click(0), false);
+    assert.equal(pty.writes.length, 4);
   }
 
   // --- the session's life, with a fake pty
@@ -388,32 +387,34 @@ export default async function () {
     // (the emulator's mouse service, a private field of @xterm/headless).
     const mouse = (action, col, row, mods = {}) => session.mouse({ action, col, row, shift: false, alt: false, ctrl: false, ...mods });
     const beforeMouse = pty.writes.length;
-    assert.equal(session.mouseTracking(), false);
-    mouse('press', 0, 0);
-    assert.equal(pty.writes.length, beforeMouse, 'no mouse tracking, nothing sent');
+    assert.equal(mouse('click', 0, 0), false, 'no mouse tracking, nothing sent');
+    assert.equal(pty.writes.length, beforeMouse);
     pty.data('\x1b[?1002h\x1b[?1006h');
-    await until(() => session.mouseTracking(), 'the mouse tracking the program asked for (a private field of @xterm/headless)');
-    mouse('press', 0, 0); mouse('release', 3, 2); mouse('move', 4, 2);
-    mouse('wheelUp', 1, 1); mouse('wheelDown', 1, 1, { ctrl: true }); mouse('press', 2, 3, { alt: true, shift: true });
-    assert.deepEqual(pty.writes.slice(beforeMouse), ['\x1b[<0;1;1M', '\x1b[<0;4;3m', '\x1b[<64;2;2M', '\x1b[<81;2;2M', '\x1b[<12;3;4M'],
-      'SGR, one-based, with the keys held; the pointer moving with no button held is not reported in drag tracking');
-    pty.data('\x1b[?1003h');
     await write(session.term, ''); // parsed after the output before it
-    mouse('move', 4, 2);
+    assert.equal(mouse('move', 4, 2), false, 'the pointer moving with no button held is not reported in drag tracking');
+    assert.deepEqual([mouse('click', 3, 2, { alt: true, shift: true }), mouse('wheelUp', 1, 1), mouse('wheelDown', 1, 1, { ctrl: true })], [true, true, true]);
+    assert.deepEqual(pty.writes.slice(beforeMouse), ['\x1b[<12;4;3M', '\x1b[<12;4;3m', '\x1b[<64;2;2M', '\x1b[<81;2;2M'],
+      'SGR, one-based, with the keys held: the mouse tracking the program asked for (a private field of @xterm/headless)');
+    pty.data('\x1b[?1003h');
+    await write(session.term, '');
+    assert.equal(mouse('move', 4, 2), true);
     assert.equal(pty.writes.at(-1), '\x1b[<35;5;3M', 'it is in any-event tracking');
     pty.data('\x1b[?1006l');
     await write(session.term, '');
-    mouse('press', 0, 0);
-    assert.equal(pty.writes.at(-1), '\x1b[M !!', 'the legacy encoding');
+    mouse('click', 0, 0);
+    assert.deepEqual(pty.writes.slice(-2), ['\x1b[M !!', '\x1b[M#!!'], 'the legacy encoding');
     pty.data('\x1b[?1016h');
     await write(session.term, '');
-    assert.equal(session.mouseTracking(), false, 'pixels are not reported');
-    pty.data('\x1b[?1016l');
+    assert.equal(mouse('click', 0, 0), false, 'pixels are not reported');
+    // X10 tracking (mode 9): a click is its press; the wheel and the pointer moving are not reported.
+    pty.data('\x1b[?1016l\x1b[?9h');
     await write(session.term, '');
-    assert.equal(session.mouseTracking(), true);
-    pty.data('\x1b[?1003l');
+    const beforeX10 = pty.writes.length;
+    assert.deepEqual([mouse('click', 0, 0), mouse('wheelDown', 0, 0), mouse('move', 0, 0)], [true, false, false]);
+    assert.deepEqual(pty.writes.slice(beforeX10), ['\x1b[M !!']);
+    pty.data('\x1b[?9l');
     await write(session.term, '');
-    assert.equal(session.mouseTracking(), false, 'the program turns the mouse off');
+    assert.equal(mouse('click', 0, 0), false, 'the program turns the mouse off');
     pty.data('\x1b[6n');
     await until(() => pty.writes.some((w) => /^\x1b\[\d+;\d+R$/.test(w)), 'the emulator answers the program');
     session.resize(50, 12);
@@ -589,6 +590,7 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
     { label: 'TERM', pages: [{ label: 'CHAT', layout: 'transcript' }, { label: 'BASH', layout: { row: ['transcript', { panel: 'term:sh', size: '50%' }] } }] },
     { label: 'DATA', pages: [{ label: 'GIT', layout: 'term:git' }, { label: 'EDITOR FIRST', layout: 'term:git', focus: 'editor' }] },
     { label: 'MAP', pages: [{ label: 'PANELS FIRST', layout: { row: ['transcript', { panel: 'term:sh', size: '50%' }] }, focus: 'panels' }] },
+    { label: 'INV', pages: [{ label: 'TWO', layout: { row: ['term:git', { panel: 'term:sh', size: '50%' }] } }] },
   ]);
   const loader = fakeLoader();
   setupTerminals(pi, shell.features, terminals, loader.load);
@@ -681,16 +683,18 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   assert.equal(shell.panelMode(), false, 'a drag is not a click');
   mouse(65, sx, sy);
   assert.equal(wheels, 1, 'the wheel is Pi\'s');
+  shell.focusPanel('transcript');
+  assert.equal(shell.focusedId(), 'transcript');
   click(0, sx + 2, sy + 1);
   assert.equal(shell.panelMode(), true, 'a click gives the terminal the keys');
-  assert.equal(shell.focusedId(), 'term:sh');
+  assert.equal(shell.focusedId(), 'term:sh', 'and selects it');
   assert.deepEqual(sh.pty.writes, [], 'the program did not ask for the mouse');
   shell.setPanelMode(false); frame();
   // Asked for: a click selects the panel and goes to the program as a press and a
   // release, with the keys held; so do the wheel and, in any-event tracking, the
   // pointer moving with no button held. A drag still selects text.
   sh.pty.data('\x1b[?1002h\x1b[?1006h');
-  await until(() => terminalSessionOf(shell, 'sh').mouseTracking(), 'the program asks for the mouse');
+  await until(() => terminalSessionOf(shell, 'sh').term.modes.mouseTrackingMode === 'drag', 'the program asks for the mouse');
   [sx, sy] = at('SHELL HERE');
   click(0, sx + 2, sy);
   assert.equal(shell.panelMode(), true, 'a click gives the terminal the keys');
@@ -713,6 +717,11 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   mouse(66, sx + 2, sy); mouse(67, sx + 2, sy); click(2, sx + 2, sy); click(1, sx + 2, sy);
   click(0, sx + 2, sy);
   assert.deepEqual(sh.pty.writes, ['\x1b[<0;3;1M', '\x1b[<0;3;1m']);
+  // X10 tracking (mode 9) reports no wheel: the wheel is Pi's.
+  sh.pty.data('\x1b[?9h');
+  await until(() => terminalSessionOf(shell, 'sh').term.modes.mouseTrackingMode === 'x10', 'the program asks only for presses');
+  mouse(65, sx + 2, sy);
+  assert.equal(wheels, 2);
   sh.pty.writes.length = 0;
   shell.setPanelMode(false); frame();
   send('a');
@@ -733,6 +742,13 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   assert.equal(shell.panelMode(), false, 'focus: editor, on a page without the transcript');
   shell.selectTab(2); frame();
   assert.equal(shell.panelMode(), true, 'focus: panels, on a page with the transcript');
+  assert.equal(shell.focusedId(), 'term:sh');
+  // A click selects the panel it is in, not the first of the page.
+  shell.selectTab(3); frame();
+  const [qx, qy] = at('SHELL HERE');
+  shell.focusPanel('term:git');
+  assert.equal(shell.focusedId(), 'term:git');
+  click(0, qx + 1, qy + 2);
   assert.equal(shell.focusedId(), 'term:sh');
   emit('session_shutdown', { reason: 'new' });
   assert.equal(sh.pty.killed, 1, 'shutdown kills the running program');
