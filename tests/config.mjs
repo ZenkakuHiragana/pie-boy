@@ -117,7 +117,8 @@ export default async function () {
     // A feature that is off reads none of its keys.
     assert.deepEqual(keyProblems(createKeybindings({ 'pieBoy.tab.radio': 'a', 'pieBoy.radio.next': 'j', 'pieBoy.quest.complete': 'k' }), { radio: false, quest: false }), []);
     assert.deepEqual(parseConfig({ radio: { enabled: false }, keybindings: { 'pieBoy.tab.radio': 'alt+1' } }).problems, []);
-    assert.deepEqual(parseConfig({ keybindings: { $schema: 'https://example.com/keybindings.json' } }).problems, [], '$schema is for editors');
+    // $schema tells an editor the schema of the whole file, so it is only at the top.
+    assert.deepEqual(parseConfig({ keybindings: { $schema: 'https://example.com/keybindings.json' } }).problems, ['keybindings.$schema: no such action; ignored']);
 
     // Keys Pi takes first, by Pi's keybindings.
     assert.deepEqual(piKeyProblems(defaults, all), []);

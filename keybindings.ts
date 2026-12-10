@@ -88,8 +88,6 @@ export function parseKeybindings(value: unknown, problems: string[]): Keybinding
     if (typeof key !== "string" || !Object.prototype.propertyIsEnumerable.call(value, key)) continue;
     const action = key;
     const binding = (value as Record<string, unknown>)[action];
-    // $schema names the schema for an editor, as in Pi's keybindings.json.
-    if (action === "$schema") continue;
     if (!Object.hasOwn(PIE_BOY_BINDINGS, action)) {
       problems.push("keybindings." + action + ": no such action; ignored");
       continue;
