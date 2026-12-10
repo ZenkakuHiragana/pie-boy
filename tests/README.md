@@ -84,12 +84,12 @@ PI_SCRATCHPAD=<dir> PI_CLI=<Pi's dist/cli.js> node tests/live/pi-e2e.mjs
 `terminal-live.mjs` checks that what pie-boy adds to node-pty on Windows still
 finds node-pty's fields, and that programs start, exit, restart, get killed (right
 after starting, and while a command runs) and take keys (Ctrl+C, keys right after an
-exit, keys while node-pty is paused) and mouse reports without leaving processes,
-pseudo consoles or handles behind. The mouse reports are in the SGR encoding and
-in the legacy encoding. Past column 95, a legacy report is bytes that are not
-UTF-8 text: elsewhere than on Windows, pie-boy has node-pty write them as they are,
-and the test checks that they reach the program unchanged; on Windows, where ConPTY
-passes only UTF-8 text, it checks that they are not sent. Like `run.mjs`, it reads Pi's packages from Pi's managed install,
+exit, keys while node-pty is paused) without leaving processes, pseudo consoles or
+handles behind. It also checks that mouse reports reach a program, in the SGR
+encoding and in the legacy encoding. Past column 95, a legacy report is bytes that
+are not UTF-8 text: elsewhere than on Windows, pie-boy has node-pty write them as
+they are, and the test checks that they reach the program unchanged; on Windows,
+where ConPTY passes only UTF-8 text, it checks that they are not sent. Like `run.mjs`, it reads Pi's packages from Pi's managed install,
 or from `PI_TEST_MODULES` where Pi is not installed that way (on Linux or WSL,
 for example, this checkout's `node_modules` works). `pi-e2e.mjs` runs Pi in a pseudo-terminal with this checkout loaded
 and drives a pager (`less`) and a shell (`bash`; Git's on Windows) in terminal

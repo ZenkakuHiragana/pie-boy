@@ -406,11 +406,12 @@ export default async function () {
     pty.data('\x1b[?1016h');
     await write(session.term, '');
     assert.equal(mouse('click', 0, 0), false, 'pixels are not reported');
-    // X10 tracking (mode 9): a click is its press; the wheel and the pointer moving are not reported.
+    // X10 tracking (mode 9): a click is its press, without the keys held; the wheel and
+    // the pointer moving are not reported.
     pty.data('\x1b[?1016l\x1b[?9h');
     await write(session.term, '');
     const beforeX10 = pty.writes.length;
-    assert.deepEqual([mouse('click', 0, 0), mouse('wheelDown', 0, 0), mouse('move', 0, 0)], [true, false, false]);
+    assert.deepEqual([mouse('click', 0, 0, { ctrl: true, alt: true }), mouse('wheelDown', 0, 0), mouse('move', 0, 0)], [true, false, false]);
     assert.deepEqual(pty.writes.slice(beforeX10), ['\x1b[M !!']);
     pty.data('\x1b[?9l');
     await write(session.term, '');
