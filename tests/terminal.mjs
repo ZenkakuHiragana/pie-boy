@@ -750,6 +750,10 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   assert.equal(shell.focusedId(), 'term:git');
   click(0, qx + 1, qy + 2);
   assert.equal(shell.focusedId(), 'term:sh');
+  // A program that is not running (this one failed to start): a click selects its panel too, for Enter to start it.
+  assert.ok(has(frame(), 'FAILED'));
+  click(0, 5, qy + 2);
+  assert.equal(shell.focusedId(), 'term:git');
   emit('session_shutdown', { reason: 'new' });
   assert.equal(sh.pty.killed, 1, 'shutdown kills the running program');
 }

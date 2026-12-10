@@ -146,7 +146,7 @@ export interface TerminalMouse {
 interface XtermMouseEvent {
   col: number;
   row: number;
-  /** Pixels, for the pixel encoding (SGR_PIXELS), which the session does not report in. */
+  /** Pixels, read by the pixel encoding (SGR_PIXELS) only, which the session does not report in: 0. */
   x: number;
   y: number;
   /** 0 left, 3 none, 4 wheel. */
@@ -277,7 +277,7 @@ export class TerminalSession {
     for (const codes of MOUSE_REPORTS[event.action]) {
       const xterm: XtermMouseEvent = {
         ...codes,
-        col: event.col + 1, row: event.row + 1, x: event.col + 1, y: event.row + 1,
+        col: event.col + 1, row: event.row + 1, x: 0, y: 0,
         ctrl: event.ctrl, alt: event.alt, shift: event.shift,
       };
       // Not reported in the program's mouse tracking (none, when it asked for no mouse).

@@ -6,8 +6,7 @@
 //   PI_SCRATCHPAD=<dir> node tests/live/terminal-live.mjs
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { load, root } from '../support.mjs';
 
@@ -137,7 +136,8 @@ const session = (command, args) => new TerminalSession({ command, args, theme: '
 // whose reports past column 95 are bytes that are not UTF-8 text (on Windows, where
 // ConPTY passes only UTF-8 text, they are not sent).
 {
-  const program = join(process.env.PI_SCRATCHPAD ?? tmpdir(), 'pie-boy-mouse-live.js');
+  assert.ok(process.env.PI_SCRATCHPAD, 'PI_SCRATCHPAD is required');
+  const program = join(mkdtempSync(join(process.env.PI_SCRATCHPAD, 'terminal-live-')), 'mouse.js');
   writeFileSync(program, [
     "process.stdout.write((process.argv[2] === 'sgr' ? '\\x1b[?1000h\\x1b[?1006h' : '\\x1b[?1000h') + 'READY\\r\\n');",
     'process.stdin.setRawMode(true);',
