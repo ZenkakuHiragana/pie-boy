@@ -13,6 +13,9 @@
  * the eighth (all keys as escape codes); a program that asks for key releases or
  * alternate keys gets presses without them. A key the legacy bytes cannot tell
  * apart (ctrl with most digits, super) sends nothing rather than another key's bytes.
+ *
+ * The rules this follows, for pastes as for keys, and where it does not follow them
+ * yet, are in docs/adr/0001-terminal-panel-io.md.
  */
 import { parseKey } from "@earendil-works/pi-tui";
 import { typedText } from "./typed-text.ts";

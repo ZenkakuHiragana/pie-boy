@@ -14,6 +14,12 @@
  *
  * Mouse events go to the program only while it asked for them (mouse tracking), in
  * the form it asked for; the emulator decides both (TerminalSession.mouse).
+ *
+ * What the panel writes to the program (keys, pastes, mouse reports, answers to its
+ * queries) and what it does with the program's output follow one rule: the panel is
+ * the terminal of whatever is on the other end of the pty, the program itself or, on
+ * Windows, ConPTY's console host. docs/adr/0001-terminal-panel-io.md has the rule,
+ * why, and where the code does not follow it yet.
  */
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
