@@ -13,13 +13,14 @@
  * switch tabs and the focus-toggle key (shell/input.ts), Esc and ctrl+c among them.
  *
  * The panel takes no press, drag or release: Pi selects text with them (copying it).
- * A click selects the panel (gives it the keys), and a program that asked for the
- * mouse gets it as a press and a release of the left button; it gets the wheel and
- * the pointer moving with no button held too. Pi makes a click of a press of the left
- * button that no part took, released where it was pressed. Taking a press would make
- * Pi send the panel every mouse event until a release, which some presses never get
- * (Pi reads a horizontal scroll to the left as a press of the right button), and which
- * does not always reach the panel (a Pi dialog opening while the button is held).
+ * A click selects the panel (gives it the keys). A program that asked for the mouse
+ * gets what its mouse tracking reports of a click (a press and a release of the left
+ * button), the wheel, and the pointer moving with no button held; what it does not
+ * get, Pi has (the wheel scrolls). Pi makes a click of a press of the left button
+ * that no part took, released where it was pressed. Taking a press would make Pi send
+ * the panel every mouse event until a release, which some presses never get (Pi reads
+ * a horizontal scroll to the left as a press of the right button), and which does not
+ * always reach the panel (a Pi dialog opening while the button is held).
  */
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { truncateToWidth } from "@earendil-works/pi-tui";
@@ -60,6 +61,8 @@ class TerminalView implements Component {
       // What the program does not get is Pi's (the wheel scrolls).
       case "move":
         return session.mouse({ action: "move", ...at }) ? { handled: true, render: false } : undefined;
+      // One report for each wheel event, as a terminal sends it: the program scrolls by
+      // its own steps, not by Pi's (wheelDelta, which Pi speeds up).
       case "wheel":
         return session.mouse({ action: (event.wheelDelta ?? 0) < 0 ? "wheelUp" : "wheelDown", ...at }) ? { handled: true, render: false } : undefined;
       default:
