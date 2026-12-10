@@ -105,7 +105,7 @@ export default async function statusArt() {
   source.logoArt = () => undefined;
   source.logoFrameTime = () => ({});
   version++;
-  assert.match(text(panel), /[▀▄█]/, 'auto falls back to pixels without an image');
+  assert.match(text(panel), /[⠁-⣿]/, 'auto falls back to the built-in logo without an image');
 
   // Real decoded image and real STATUS renderer; this does not test terminal Kitty transport.
   assert.ok(process.env.PI_SCRATCHPAD);
@@ -143,27 +143,55 @@ export default async function statusArt() {
     rmSync(dir, { recursive: true, force: true });
   }
 
-  // Built-in pixel provider: moving scan, running/error motion and done breathing.
-  // No source exists here; all scenes still render through the registered panel.
+  // Built-in 3D logo, through the registered panel and the art directly. It stands at
+  // the front in standby and turns once in a while; while the agent runs it turns by the
+  // time since the agent started, the tool scene moves its blocks and the error scene
+  // shakes it; it turns on to the front when the agent stops, and done breathes.
   env.statusArt = createStatusArt();
   h.state.agentRunning = false; h.state.termAttention = false; h.state.version++;
   tools.active.clear(); tools.lastErrorAt = undefined; tools.toolsVersion++;
-  now = 0; timers = []; panel = make();
-  let pixel0 = render(panel).join('\n');
-  assert.match(plain(pixel0), /[▀▄█]/);
-  assert.ok(timers.includes(120), 'standby scan advances');
-  now = 120; let pixel1 = render(panel).join('\n');
-  assert.notEqual(pixel0, pixel1, 'scan frame changes');
-  now = 3000; timers = []; render(panel);
-  assert.ok(timers.includes(5040), 'standby waits for next scan');
-  h.state.agentRunning = true; h.state.agentStartedAt = 3000; h.state.version++;
-  now = 3120; timers = []; pixel0 = render(panel).join('\n');
-  assert.ok(timers.includes(3240), 'working animation advances');
-  tools.lastErrorAt = now; tools.toolsVersion++;
-  timers = []; pixel1 = render(panel).join('\n');
-  assert.notEqual(pixel0, pixel1, 'error noise changes the built-in art');
-  assert.ok(timers.includes(4120), 'error noise expires');
-  h.state.agentRunning = false; h.state.termAttention = true; h.state.version++;
-  now = 5000; timers = []; render(panel);
-  assert.ok(timers.some(at => Math.abs(at - (now + 1000 / 60)) < 0.001), 'done breathes');
+  now = 3000; timers = []; panel = make();
+  const still = render(panel).join('\n');
+  assert.match(plain(still), /[\u2801-\u28ff]/, 'the built-in logo is drawn in braille');
+  assert.doesNotMatch(plain(still), /[▀▄█]/);
+  assert.ok(timers.includes(10000), 'standby waits for the next turn');
+  const room = (art, at) => { now = at; return art.lines(env, 40); };
+  const front = room(env.statusArt, 3000);
+  assert.equal(front.columns, 22);
+  assert.equal(front.lines.length, 13);
+  now = 10500; timers = [];
+  assert.notEqual(render(panel).join('\n'), still, 'standby turns once in a while');
+  assert.ok(timers.some(at => at > 10500 && at < 10540), 'the turn advances by frames');
+  const turning = room(env.statusArt, 11000);
+  assert.deepEqual([turning.lines.length, turning.columns, turning.left], [front.lines.length, front.columns, front.left], 'the logo keeps its room as it turns');
+
+  h.state.agentRunning = true; h.state.agentStartedAt = 20000; h.state.version++;
+  const thinking = createStatusArt();
+  const tool = createStatusArt();
+  tools.active.add('call'); tools.toolsVersion++;
+  room(tool, 23000);
+  tools.active.clear(); tools.toolsVersion++;
+  const turned = room(thinking, 24000).lines.join('\n');
+  assert.notEqual(room(thinking, 22000).lines.join('\n'), turned, 'the logo turns while the agent runs');
+  tools.active.add('call'); tools.toolsVersion++;
+  assert.notEqual(room(tool, 24000).lines.join('\n'), turned, 'the tool scene moves the blocks');
+  tools.active.clear(); tools.lastErrorAt = 24000 - 27; tools.toolsVersion++;
+  timers = [];
+  assert.notEqual(room(thinking, 24000).lines.join('\n'), turned, 'the error scene shakes the logo');
+  assert.ok(timers.includes(24973), 'the shake ends with the error scene');
+
+  h.state.agentRunning = false; h.state.version++;
+  tools.lastErrorAt = undefined; tools.toolsVersion++;
+  room(thinking, 30000);
+  timers = [];
+  assert.notEqual(room(thinking, 30500).lines.join('\n'), front.lines.join('\n'), 'the logo turns on when the agent stops');
+  assert.ok(timers.some(at => at > 30500 && at < 30540));
+  assert.equal(room(thinking, 33000).lines.join('\n'), front.lines.join('\n'), 'and stands at the front');
+
+  h.state.termAttention = true; h.state.version++;
+  room(thinking, 40000);
+  timers = [];
+  const bright = room(thinking, 42400).lines.join('\n');
+  assert.ok(timers.some(at => at > 42400 && at < 42440), 'done breathes');
+  assert.notEqual(room(thinking, 43600).lines.join('\n'), bright, 'done changes its brightness');
 }
