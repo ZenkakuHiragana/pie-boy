@@ -176,7 +176,9 @@ interface MouseStateService {
  */
 function mouseService(term: Terminal): MouseStateService | undefined {
   const service = (term as unknown as { _core?: { mouseStateService?: Partial<MouseStateService> } })._core?.mouseStateService;
-  return typeof service?.restrictMouseEvent === "function" && typeof service.encodeMouseEvent === "function" ? (service as MouseStateService) : undefined;
+  return typeof service?.restrictMouseEvent === "function" && typeof service.encodeMouseEvent === "function" && typeof service.isPixelEncoding === "boolean"
+    ? (service as MouseStateService)
+    : undefined;
 }
 
 /** xterm's button and action codes of the reports of each TerminalMouse action: a click is a press and a release. */
