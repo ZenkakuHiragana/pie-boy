@@ -11,8 +11,17 @@
  *
  * In panel mode the selected terminal panel takes every key but pie-boy's keys that
  * switch tabs and the focus-toggle key (shell/input.ts), Esc and ctrl+c among them.
+ *
+ * The panel takes no press, drag or release: Pi selects text with them (copying it).
+ * A click selects the panel (gives it the keys), and a program that asked for the
+ * mouse gets it as a press and a release of the left button; it gets the wheel and
+ * the pointer moving with no button held too. Pi makes a click of a press of the left
+ * button that no part took, released where it was pressed. Taking a press would make
+ * Pi send the panel every mouse event until a release, which some presses never get
+ * (Pi reads a horizontal scroll to the left as a press of the right button), and which
+ * does not always reach the panel (a Pi dialog opening while the button is held).
  */
-import type { Component } from "@earendil-works/pi-tui";
+import type { Component, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { type TerminalConfig, terminalPanelId } from "../config.ts";
 import { terminalSession } from "../features/terminals.ts";
@@ -37,6 +46,29 @@ class TerminalView implements Component {
 
   invalidate(): void {
     this.last = undefined;
+  }
+
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    const session = this.session;
+    if (!session) return undefined;
+    const at = { col: event.x, row: event.y, shift: event.shift, alt: event.alt, ctrl: event.ctrl };
+    switch (event.type) {
+      case "click":
+        this.env.focusPanel(this.id);
+        session.mouse({ action: "press", ...at });
+        session.mouse({ action: "release", ...at });
+        return { handled: true };
+      case "move":
+        if (!session.mouseTracking()) return undefined;
+        session.mouse({ action: "move", ...at });
+        return { handled: true, render: false };
+      case "wheel":
+        if (!session.mouseTracking() || !event.wheelDelta) return undefined;
+        session.mouse({ action: event.wheelDelta < 0 ? "wheelUp" : "wheelDown", ...at });
+        return { handled: true, render: false };
+      default:
+        return undefined;
+    }
   }
 
   render(width: number): string[] {

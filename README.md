@@ -236,9 +236,29 @@ and Pi's shortcuts, except Pie-Boy's keys that switch tabs and inner tabs (Alt+1
 Alt+J/K/H/L) and Alt+O,
 which returns to the chat input. Press Alt+O before pressing Esc to stop the
 agent. Tab, which otherwise selects the next panel of an inner tab, also goes to
-the terminal, so you cannot select another panel of the same inner tab while a
-terminal is selected. Put each terminal on an inner tab of its own, or with panels
-you do not need to select. Mouse input is not passed to terminals.
+the terminal, so while a terminal is selected, no key selects another panel of the
+same inner tab, though a click on another terminal panel does (see Mouse). Put
+each terminal on an inner tab of its own, or with panels you do not need to select.
+
+#### Mouse
+
+A click in a terminal panel gives the terminal the keys. A program that turns the
+mouse on (lazygit, htop, vim with `mouse=a`, …) also gets the click, as a press
+and a release of the left button, the wheel over its panel, and, if it asks for
+it, the pointer moving over its panel with no button held. Dragging selects text in
+the panel, as elsewhere in Pi, whatever the program. The program does not get
+drags, the right and middle buttons, or a click that Pi takes, as the second or
+third of quick clicks in one place, to select a word or a line. Over the panel of a
+program that does not turn the mouse on, the wheel scrolls as elsewhere in Pi.
+
+A program that uses the legacy encoding (without mode 1006) gets nothing past
+column or row 223, and on Windows nothing past column or row 95 (ConPTY passes only
+UTF-8 text to the program). Modes 1005 and 1015 are not supported: a program that
+asks for one of them without mode 1006 gets the legacy encoding. A program that asks
+for the mouse in pixels (mode 1016) gets none of it, as if it did not turn the mouse
+on. Pi reads the back button as the left one, so a click of it reaches the program
+as a left click. Pi reports the pointer moving with no button held only outside
+tmux, screen and Zellij.
 
 #### Colors
 

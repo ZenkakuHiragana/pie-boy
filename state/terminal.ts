@@ -11,6 +11,9 @@
  * could not start (node-pty missing, no such command).
  *
  * The emulator keeps no lines above the screen: nothing scrolls the panel back.
+ *
+ * Mouse events go to the program only while it asked for them (mouse tracking), in
+ * the form it asked for; the emulator decides both (TerminalSession.mouse).
  */
 import { accessSync, constants, statSync } from "node:fs";
 import { extname, isAbsolute, join } from "node:path";
@@ -19,11 +22,16 @@ import { Terminal } from "@xterm/headless";
 import type { TerminalConfig } from "../config.ts";
 import { encodeKey, type KeyModes } from "./terminal-keys.ts";
 
-/** The part of node-pty's IPty a session uses, and release, which features/node-pty.ts adds. */
+/** The part of node-pty's IPty a session uses, and release and writeBinary, which features/node-pty.ts adds. */
 export interface Pty {
   onData(listener: (data: string) => void): { dispose(): void };
   onExit(listener: (event: { exitCode: number; signal?: number }) => void): { dispose(): void };
   write(data: string): void;
+  /**
+   * Write bytes as they are, not as UTF-8 text: a mouse report in the legacy form
+   * past column or row 95. Missing where such bytes cannot reach the program.
+   */
+  writeBinary?(data: Uint8Array): void;
   resize(cols: number, rows: number): void;
   pause(): void;
   resume(): void;
@@ -121,6 +129,65 @@ function kittyFlags(term: Terminal): number {
   return typeof flags === "number" ? flags : 0;
 }
 
+/**
+ * A mouse event in the panel, at a zero-based cell: a press or release of the left
+ * button, the pointer moving with no button held, or the wheel.
+ */
+export interface TerminalMouse {
+  action: "press" | "release" | "move" | "wheelUp" | "wheelDown";
+  col: number;
+  row: number;
+  shift: boolean;
+  alt: boolean;
+  ctrl: boolean;
+}
+
+/** A mouse event as the emulator's mouse service takes it: one-based cells, xterm's button and action codes. */
+interface XtermMouseEvent {
+  col: number;
+  row: number;
+  /** Pixels, for the pixel encoding (SGR_PIXELS), which the session does not report in. */
+  x: number;
+  y: number;
+  /** 0 left, 3 none, 4 wheel. */
+  button: number;
+  /** 0 up (a release, or the wheel up), 1 down (a press, or the wheel down), 32 a move. */
+  action: number;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+}
+
+/** What the session uses of the emulator's mouse service. */
+interface MouseStateService {
+  /** Whether the program's mouse tracking reports the event (it may clear the modifiers, as X10 does). */
+  restrictMouseEvent(event: XtermMouseEvent): boolean;
+  /** The event in the encoding the program asked for, a character for each byte; "" where that encoding has none. */
+  encodeMouseEvent(event: XtermMouseEvent): string;
+  readonly isPixelEncoding: boolean;
+}
+
+/**
+ * The emulator's mouse service, which follows the program's mouse tracking and
+ * encoding. @xterm/headless keeps it but does not expose it (nor any way to send a
+ * mouse event); this reads the field of the pinned version, and finds none (so the
+ * mouse is not passed on) in a version that moved it (tests/terminal.mjs checks the
+ * field).
+ */
+function mouseService(term: Terminal): MouseStateService | undefined {
+  const service = (term as unknown as { _core?: { mouseStateService?: Partial<MouseStateService> } })._core?.mouseStateService;
+  return typeof service?.restrictMouseEvent === "function" && typeof service.encodeMouseEvent === "function" ? (service as MouseStateService) : undefined;
+}
+
+/** xterm's button and action codes of each TerminalMouse action. */
+const MOUSE_CODES: Record<TerminalMouse["action"], { button: number; action: number }> = {
+  press: { button: 0, action: 1 },
+  release: { button: 0, action: 0 },
+  move: { button: 3, action: 32 },
+  wheelUp: { button: 4, action: 0 },
+  wheelDown: { button: 4, action: 1 },
+};
+
 /** One run of the program: what it draws on, and what follows its output. */
 interface Run {
   term: Terminal;
@@ -194,6 +261,36 @@ export class TerminalSession {
     const term = this.run.term;
     const modes = term.modes;
     return { applicationCursorKeys: modes.applicationCursorKeysMode, bracketedPaste: modes.bracketedPasteMode, kittyFlags: kittyFlags(term) };
+  }
+
+  /** Whether the running program asked for mouse events, in cells (the panel knows no pixels). */
+  mouseTracking(): boolean {
+    return this.mouseReports() !== undefined;
+  }
+
+  /** The emulator's mouse service while mouse events go to the program (mouseTracking). */
+  private mouseReports(): MouseStateService | undefined {
+    if (this.status.kind !== "running" || this.run.term.modes.mouseTrackingMode === "none") return undefined;
+    const service = mouseService(this.run.term);
+    return service && !service.isPixelEncoding ? service : undefined;
+  }
+
+  /** A mouse event in the panel, sent as the program asked for it, if its mouse tracking reports it. */
+  mouse(event: TerminalMouse): void {
+    const service = this.mouseReports();
+    const pty = this.run.pty;
+    if (!service || !pty) return;
+    const xterm: XtermMouseEvent = {
+      ...MOUSE_CODES[event.action],
+      col: event.col + 1, row: event.row + 1, x: event.col + 1, y: event.row + 1,
+      ctrl: event.ctrl, alt: event.alt, shift: event.shift,
+    };
+    if (!service.restrictMouseEvent(xterm)) return;
+    const report = service.encodeMouseEvent(xterm);
+    // Only the legacy form has characters past 0x7f: a coordinate past 95, in a byte
+    // that is not UTF-8 text. It has no report at all past 223.
+    if (/[^\x00-\x7f]/.test(report)) pty.writeBinary?.(Buffer.from(report, "latin1"));
+    else if (report) pty.write(report);
   }
 
   /** A key or a paste, as Pi's terminal reported it. Enter starts a program that exited or failed; other keys do nothing then. */

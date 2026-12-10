@@ -320,6 +320,43 @@ export default async function () {
       assert.equal(events.at(-1), 'moved kill');
     }
     assert.equal(sessionSpawn(record, 'linux')('/bin/prog', [], {}).release, undefined);
+    // Bytes that are not UTF-8 text go to node-pty as a Buffer, which it writes as it is; not on Windows.
+    const unix = sessionSpawn(record, 'linux')('/bin/prog', [], {});
+    unix.writeBinary(Uint8Array.of(0x1b, 0x84));
+    assert.ok(Buffer.isBuffer(unix.writes.at(-1)), 'a Buffer');
+    assert.deepEqual([...unix.writes.at(-1)], [0x1b, 0x84]);
+    // To the write node-pty has then: it puts one that writes nothing in its place when the pty closes.
+    const closed = [];
+    unix.write = (data) => closed.push(data);
+    unix.writeBinary(Uint8Array.of(0x84));
+    assert.equal(closed.length, 1);
+    assert.equal(sessionSpawn(() => fakePty(), 'win32')('C:/Windows/System32/cmd.exe', [], {}).writeBinary, undefined, 'none on Windows');
+  }
+
+  // --- mouse reports in the legacy form past column 95, and after the program exits
+  {
+    const loader = fakeLoader();
+    const session = new TerminalSession({ command: 'prog', args: [], theme: 'pie-boy' }, loader.load, () => 'C:/work', () => {});
+    session.resize(240, 10); await tick();
+    const pty = loader.spawned[0].pty;
+    const binary = [];
+    pty.writeBinary = (data) => binary.push([...data]);
+    // Modes 1005 and 1015 are not supported: the legacy form stays.
+    pty.data('\x1b[?1000h\x1b[?1005h\x1b[?1015h');
+    await write(session.term, '');
+    const press = (col) => session.mouse({ action: 'press', col, row: 0, shift: false, alt: false, ctrl: false });
+    press(94); press(99); press(230);
+    assert.deepEqual(pty.writes, ['\x1b[M \x7f!'], 'up to column 95, text');
+    assert.deepEqual(binary, [[0x1b, 0x5b, 0x4d, 0x20, 0x84, 0x21]], 'past it, bytes as they are; past 223, nothing (the legacy form has no report)');
+    delete pty.writeBinary;
+    press(99);
+    assert.deepEqual([pty.writes.length, binary.length], [1, 1], 'nothing where such bytes cannot reach the program');
+    // A program that exits with the mouse on gets none of it, and the panel gives the mouse back to Pi.
+    assert.equal(session.mouseTracking(), true);
+    pty.exit({ exitCode: 0 });
+    assert.equal(session.mouseTracking(), false);
+    press(0);
+    assert.equal(pty.writes.length, 1);
   }
 
   // --- the session's life, with a fake pty
@@ -347,6 +384,36 @@ export default async function () {
     assert.equal(pty.writes.at(-1), '\x1b[27u');
     pty.data('\x1b[<u');
     await until(() => session.keyModes().kittyFlags === 0, 'the program pops the flags');
+    // The mouse: nothing until the program asks for it, then in the form it asked for
+    // (the emulator's mouse service, a private field of @xterm/headless).
+    const mouse = (action, col, row, mods = {}) => session.mouse({ action, col, row, shift: false, alt: false, ctrl: false, ...mods });
+    const beforeMouse = pty.writes.length;
+    assert.equal(session.mouseTracking(), false);
+    mouse('press', 0, 0);
+    assert.equal(pty.writes.length, beforeMouse, 'no mouse tracking, nothing sent');
+    pty.data('\x1b[?1002h\x1b[?1006h');
+    await until(() => session.mouseTracking(), 'the mouse tracking the program asked for (a private field of @xterm/headless)');
+    mouse('press', 0, 0); mouse('release', 3, 2); mouse('move', 4, 2);
+    mouse('wheelUp', 1, 1); mouse('wheelDown', 1, 1, { ctrl: true }); mouse('press', 2, 3, { alt: true, shift: true });
+    assert.deepEqual(pty.writes.slice(beforeMouse), ['\x1b[<0;1;1M', '\x1b[<0;4;3m', '\x1b[<64;2;2M', '\x1b[<81;2;2M', '\x1b[<12;3;4M'],
+      'SGR, one-based, with the keys held; the pointer moving with no button held is not reported in drag tracking');
+    pty.data('\x1b[?1003h');
+    await write(session.term, ''); // parsed after the output before it
+    mouse('move', 4, 2);
+    assert.equal(pty.writes.at(-1), '\x1b[<35;5;3M', 'it is in any-event tracking');
+    pty.data('\x1b[?1006l');
+    await write(session.term, '');
+    mouse('press', 0, 0);
+    assert.equal(pty.writes.at(-1), '\x1b[M !!', 'the legacy encoding');
+    pty.data('\x1b[?1016h');
+    await write(session.term, '');
+    assert.equal(session.mouseTracking(), false, 'pixels are not reported');
+    pty.data('\x1b[?1016l');
+    await write(session.term, '');
+    assert.equal(session.mouseTracking(), true);
+    pty.data('\x1b[?1003l');
+    await write(session.term, '');
+    assert.equal(session.mouseTracking(), false, 'the program turns the mouse off');
     pty.data('\x1b[6n');
     await until(() => pty.writes.some((w) => /^\x1b\[\d+;\d+R$/.test(w)), 'the emulator answers the program');
     session.resize(50, 12);
@@ -493,7 +560,8 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   const { createShell } = await load('shell/controller.ts');
   const { setupInput } = await load('shell/input.ts');
   const terminal = { columns: 120, rows: 24, write() {}, hideCursor() {}, showCursor() {}, stop() {} };
-  const screen = new tui.TuiAltScreen(terminal, true);
+  const copied = [];
+  const screen = new tui.TuiAltScreen(terminal, true, undefined, { copySelection: async (text) => { copied.push(text); return true; } });
   screen.altScreenActive = true;
   const editorContainer = new tui.Container();
   screen.setLayoutRoot(new tui.VStack([new tui.ScrollView(new tui.Text('Pi transcript'), { primary: true }), editorContainer]));
@@ -596,6 +664,57 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   const sh = loader.spawned.at(-1);
   assert.equal(sh.file, 's');
   assert.equal(shell.panelMode(), false);
+  // The mouse. A program that did not ask for it gets none: a drag selects text and
+  // the wheel scrolls as elsewhere in Pi, and a click selects the panel.
+  const mouse = (button, x, y, end = 'M') => send(`\x1b[<${button};${x + 1};${y + 1}${end}`);
+  const click = (button, x, y) => { mouse(button, x, y); mouse(button, x, y, 'm'); };
+  const at = (text) => { const lines = frame(); const y = lines.findIndex((l) => l.includes(text)); assert.notEqual(y, -1, text); return [lines[y].indexOf(text), y]; };
+  let wheels = 0;
+  const routeWheel = screen.routeWheel.bind(screen);
+  screen.routeWheel = (...args) => { wheels++; return routeWheel(...args); };
+  sh.pty.data('SHELL HERE');
+  await until(() => has(frame(), 'SHELL HERE'), 'the shell draws');
+  let [sx, sy] = at('SHELL HERE');
+  mouse(0, sx, sy); mouse(32, sx + 4, sy); mouse(0, sx + 4, sy, 'm');
+  await until(() => copied.length === 1, 'a drag selects text');
+  assert.equal(copied[0], 'SHELL');
+  assert.equal(shell.panelMode(), false, 'a drag is not a click');
+  mouse(65, sx, sy);
+  assert.equal(wheels, 1, 'the wheel is Pi\'s');
+  click(0, sx + 2, sy + 1);
+  assert.equal(shell.panelMode(), true, 'a click gives the terminal the keys');
+  assert.equal(shell.focusedId(), 'term:sh');
+  assert.deepEqual(sh.pty.writes, [], 'the program did not ask for the mouse');
+  shell.setPanelMode(false); frame();
+  // Asked for: a click selects the panel and goes to the program as a press and a
+  // release, with the keys held; so do the wheel and, in any-event tracking, the
+  // pointer moving with no button held. A drag still selects text.
+  sh.pty.data('\x1b[?1002h\x1b[?1006h');
+  await until(() => terminalSessionOf(shell, 'sh').mouseTracking(), 'the program asks for the mouse');
+  [sx, sy] = at('SHELL HERE');
+  click(0, sx + 2, sy);
+  assert.equal(shell.panelMode(), true, 'a click gives the terminal the keys');
+  click(4 + 16, sx + 3, sy + 1);
+  mouse(64, sx + 2, sy); mouse(65 + 8, sx + 2, sy);
+  mouse(35, sx + 1, sy);
+  assert.deepEqual(sh.pty.writes, ['\x1b[<0;3;1M', '\x1b[<0;3;1m', '\x1b[<20;4;2M', '\x1b[<20;4;2m', '\x1b[<64;3;1M', '\x1b[<73;3;1M']);
+  assert.equal(wheels, 1);
+  mouse(0, sx, sy); mouse(32, sx + 4, sy); mouse(0, sx + 4, sy, 'm');
+  await until(() => copied.length === 2, 'a drag selects text');
+  assert.equal(sh.pty.writes.length, 6, 'nothing of a drag goes to the program');
+  sh.pty.data('\x1b[?1003h');
+  await until(() => terminalSessionOf(shell, 'sh').term.modes.mouseTrackingMode === 'any', 'the program asks for every move');
+  mouse(35, sx + 1, sy);
+  assert.equal(sh.pty.writes.at(-1), '\x1b[<35;2;1M');
+  // A press of the right button with no release (Pi reads a horizontal scroll to the
+  // left so), of no button (to the right), and the right and middle buttons: none goes
+  // to the program, and none keeps the next click from going to it.
+  sh.pty.writes.length = 0;
+  mouse(66, sx + 2, sy); mouse(67, sx + 2, sy); click(2, sx + 2, sy); click(1, sx + 2, sy);
+  click(0, sx + 2, sy);
+  assert.deepEqual(sh.pty.writes, ['\x1b[<0;3;1M', '\x1b[<0;3;1m']);
+  sh.pty.writes.length = 0;
+  shell.setPanelMode(false); frame();
   send('a');
   assert.deepEqual(sh.pty.writes, [], 'the editor has the keys');
   shortcuts.get('alt+o')();

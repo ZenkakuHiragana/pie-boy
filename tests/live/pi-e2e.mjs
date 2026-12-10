@@ -25,12 +25,16 @@ mkdirSync(join(agent, 'pie-boy'), { recursive: true });
 writeFileSync(join(agent, 'settings.json'), JSON.stringify({ tuiMode: 'fullscreen', theme: 'dark', lastChangelogVersion: '99.0.0' }));
 writeFileSync(join(agent, 'pie-boy', 'config.json'), JSON.stringify({
   radio: { enabled: false },
-  terminals: { pager: { command: less, args: ['README.md'] }, sh: { command: bash, args: ['--norc'], theme: 'native' }, nope: { command: 'nope-xyz' } },
+  terminals: {
+    pager: { command: less, args: ['README.md'] }, sh: { command: bash, args: ['--norc'], theme: 'native' }, nope: { command: 'nope-xyz' },
+    mousepager: { command: less, args: ['--mouse', 'README.md'] },
+  },
   pages: [
     { tab: 'DATA', label: 'PAGER', layout: 'term:pager' },
     { tab: 'DATA', label: 'NOPE', layout: 'term:nope' },
     { tab: 'TERM', label: 'BASH', layout: { row: ['transcript', { panel: 'term:sh', size: '50%' }] } },
     { tab: 'MAP', label: 'TREE', focus: 'editor' },
+    { tab: 'INV', label: 'MOUSE', layout: 'term:mousepager' },
   ],
 }));
 
@@ -51,6 +55,10 @@ const sleeps = () => windows
   : Number(execSync(`ps -e -o args= | grep -cx 'sleep ${seconds}' || true`).toString().trim());
 const key = async (data, ms = 500) => { pi.write(data); await wait(ms); };
 const alt = (c) => '\x1b[' + c.charCodeAt(0) + ';3u';
+/** Where `text` is on Pi's screen, zero-based, or undefined. */
+const at = (text) => { const lines = screen(); const y = lines.findIndex((line) => line.includes(text)); return y < 0 ? undefined : [lines[y].indexOf(text), y]; };
+/** An SGR mouse report to Pi at a zero-based cell. */
+const mouse = (button, [x, y], end = 'M') => key(`\x1b[<${button};${x + 1};${y + 1}${end}`, 300);
 const failures = [];
 const check = (name, ok) => {
   console.log((ok ? 'ok   ' : 'FAIL ') + name);
@@ -88,6 +96,20 @@ try {
   check('Alt+O gives the keys back to the editor', !has('◆ SH'));
   await key(alt('5'), 800);
   check('focus: editor keeps the keys in the editor on MAP > TREE', !has('◆ TREE'));
+  // The mouse: a click in a terminal panel gives it the keys (bash does not ask for
+  // the mouse); a program that asks for the mouse (less --mouse) gets the wheel.
+  await key(alt('1'), 800);
+  const bashText = at('e2e-42');
+  check('bash is on screen to click', bashText !== undefined);
+  if (bashText) { await mouse(0, bashText); await mouse(0, bashText, 'm'); }
+  check('a click gives the terminal the keys', await until(() => has('◆ SH'), 3000));
+  await key(alt('o'), 500);
+  await key(alt('3'), 500); await key(alt('h'), 800);
+  check('INV > MOUSE shows less', await until(() => has('# Pie-Boy') && has('MOUSE')));
+  const top = at('# Pie-Boy');
+  if (top) for (let i = 0; i < 5; i++) await mouse(65, top);
+  check('the wheel scrolls less, which asked for the mouse', await until(() => !has('# Pie-Boy'), 3000));
+  await key('q', 300);
   await key(alt('1'), 500);
   await key('/new', 400); await key('\r', 300);
   check('/new kills the running program', await until(() => sleeps() === idle, 8000));

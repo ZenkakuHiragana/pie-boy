@@ -53,11 +53,14 @@ live terminal or provider; they do not verify live terminal or provider behavior
 
 ## Terminal panel checks
 
-`terminal.mjs` covers the `terminals` and `pages` settings, key encoding, color
-mapping, command lookup, and what happens to a program: it starts on first draw,
-exits, restarts, fails, is paused (flow control), holds its screen (synchronized
-output) and is killed at shutdown. It also drives the
-terminal panels through Pie-Boy's real shell (`createShell`) and input routing. A
+`terminal.mjs` covers the `terminals` and `pages` settings, key encoding, mouse
+reports, color mapping, command lookup, and what happens to a program: it starts
+on first draw, exits, restarts, fails, is paused (flow control), holds its screen
+(synchronized output) and is killed at shutdown. Along the way it checks the
+private fields of `@xterm/headless` that a terminal session (`state/terminal.ts`)
+reads: the Kitty keyboard flags and the mouse service. It also drives the terminal
+panels through Pie-Boy's real shell (`createShell`) and input routing, the mouse
+included (SGR input to Pi's fullscreen renderer). A
 fake pty stands in for node-pty, so no program runs; the emulator is the real
 `@xterm/headless`, read from this repository's `node_modules`. The startup
 scenarios in `config-startup.mjs` check that terminal modules load only when
@@ -81,12 +84,17 @@ PI_SCRATCHPAD=<dir> PI_CLI=<Pi's dist/cli.js> node tests/live/pi-e2e.mjs
 `terminal-live.mjs` checks that what pie-boy adds to node-pty on Windows still
 finds node-pty's fields, and that programs start, exit, restart, get killed (right
 after starting, and while a command runs) and take keys (Ctrl+C, keys right after an
-exit, keys while node-pty is paused) without leaving processes, pseudo consoles or
-handles behind. Like `run.mjs`, it reads Pi's packages from Pi's managed install,
+exit, keys while node-pty is paused) and mouse reports without leaving processes,
+pseudo consoles or handles behind. The mouse reports are in SGR and in the legacy
+form. Past column 95, a legacy report is bytes that are not UTF-8 text: elsewhere
+than on Windows, pie-boy has node-pty write them as they are, and the test checks
+that they reach the program unchanged; on Windows, where ConPTY passes only UTF-8
+text, it checks that they are not sent. Like `run.mjs`, it reads Pi's packages from Pi's managed install,
 or from `PI_TEST_MODULES` where Pi is not installed that way (on Linux or WSL,
 for example, this checkout's `node_modules` works). `pi-e2e.mjs` runs Pi in a pseudo-terminal with this checkout loaded
 and drives a pager (`less`) and a shell (`bash`; Git's on Windows) in terminal
-panels: keys, exit and restart, a missing command, `focus`, Ctrl+C and `/new`.
+panels: keys, exit and restart, a missing command, `focus`, Ctrl+C, `/new`, a
+click that gives a terminal the keys, and the wheel in `less --mouse`.
 `PI_CLI` defaults to the Pi in this checkout's devDependencies.
 
 ## Behavioral and representation checks

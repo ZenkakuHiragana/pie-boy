@@ -2,7 +2,7 @@
  * node-pty as the terminal sessions (state/terminal.ts) use it: loaded the first time
  * a program starts, with a bare command found on PATH (resolveCommand), and on Windows
  * set up as VS Code sets it up, with the gaps of node-pty 1.2.0-beta.19 filled
- * (windowsPty).
+ * (windowsPty), and elsewhere able to write bytes as they are (binaryPty).
  *
  * node-pty is an optional native dependency; when it cannot be loaded, loadPty
  * rejects with why, the panels show it, and pie-boy goes on without it.
@@ -71,11 +71,22 @@ function windowsPty(pty: Pty): Pty {
   });
 }
 
-/** node-pty's spawn as the sessions use it: a bare command found on PATH as resolveCommand finds it, and on Windows windowsPty. */
+/**
+ * Pty.writeBinary: node-pty writes a Buffer as it is, and a string as UTF-8. Not on
+ * Windows, where ConPTY reads its input as UTF-8 text and passes a byte that is not
+ * as U+FFFD.
+ */
+function binaryPty(pty: Pty): Pty {
+  // pty.write as it is when called: node-pty replaces it with one that writes nothing when the pty closes.
+  const node = pty as Pty & { write(data: string | Buffer): void };
+  return Object.assign(pty, { writeBinary: (data: Uint8Array) => node.write(Buffer.from(data)) });
+}
+
+/** node-pty's spawn as the sessions use it: a bare command found on PATH as resolveCommand finds it, and windowsPty on Windows, binaryPty elsewhere. */
 export function sessionSpawn(spawn: PtySpawn, platform: NodeJS.Platform = process.platform): PtySpawn {
   return (file, args, options) => {
     const resolved = resolveCommand(file, process.env, platform);
-    if (platform !== "win32") return spawn(resolved, args, options);
+    if (platform !== "win32") return binaryPty(spawn(resolved, args, options));
     return windowsPty(spawn(resolved, args, { ...options, useConptyDll: true }));
   };
 }

@@ -1,11 +1,14 @@
 // Terminal sessions on the real node-pty (an optional native dependency), on Windows
 // and Linux: what pie-boy does to node-pty there (features/node-pty.ts) still finds
 // node-pty's fields, and programs start, exit, restart, get killed and take keys
-// without leaving processes or handles behind. Not part of tests/run.mjs, which runs
+// and mouse reports without leaving processes or handles behind. Not part of tests/run.mjs, which runs
 // without native dependencies; run it after changing node-pty or its version:
 //   PI_SCRATCHPAD=<dir> node tests/live/terminal-live.mjs
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { load, root } from '../support.mjs';
 
 const windows = process.platform === 'win32';
@@ -127,6 +130,38 @@ const session = (command, args) => new TerminalSession({ command, args, theme: '
   const screen = [0, 1, 2, 3].map((y) => s.term.buffer.active.getLine(y)?.translateToString(true) ?? '').join('\n');
   assert.ok(!screen.includes('first-run'), screen);
   s.dispose();
+}
+
+// Mouse reports reach the program as the bytes it asked for: SGR, and the legacy form,
+// whose reports past column 95 are bytes that are not UTF-8 text (on Windows, where
+// ConPTY passes only UTF-8 text, they are not sent).
+{
+  const program = join(process.env.PI_SCRATCHPAD ?? tmpdir(), 'pie-boy-mouse-live.js');
+  writeFileSync(program, [
+    "process.stdout.write((process.argv[2] === 'sgr' ? '\\x1b[?1000h\\x1b[?1006h' : '\\x1b[?1000h') + 'READY\\r\\n');",
+    'process.stdin.setRawMode(true);',
+    "process.stdin.on('data', (data) => process.stdout.write('IN:' + data.toString('hex') + '\\r\\n'));",
+  ].join('\n'));
+  const received = (s) => Array.from({ length: 10 }, (_, y) => s.term.buffer.active.getLine(y)?.translateToString(true) ?? '').filter((line) => line.startsWith('IN:')).map((line) => line.slice(3)).join('');
+  const hex = (...reports) => reports.map((report) => Buffer.from(report, 'latin1').toString('hex')).join('');
+  const press = (s, col) => s.mouse({ action: 'press', col, row: 0, shift: false, alt: false, ctrl: false });
+  const sgr = session(process.execPath, [program, 'sgr']);
+  sgr.resize(200, 10);
+  await until(() => sgr.mouseTracking(), 'the program asks for the mouse');
+  press(sgr, 2); press(sgr, 120);
+  const sgrReports = hex('\x1b[<0;3;1M', '\x1b[<0;121;1M');
+  await until(() => received(sgr) === sgrReports, 'SGR reports reach the program: ' + received(sgr));
+  sgr.dispose();
+  const legacy = session(process.execPath, [program, 'legacy']);
+  legacy.resize(200, 10);
+  await until(() => legacy.mouseTracking(), 'the program asks for the mouse');
+  press(legacy, 50); press(legacy, 99); press(legacy, 51);
+  const at = (col) => '\x1b[M ' + String.fromCharCode(col + 1 + 32) + '!';
+  const legacyReports = hex(at(50), ...(windows ? [] : [at(99)]), at(51));
+  await until(() => received(legacy) === legacyReports, 'legacy reports reach the program: ' + received(legacy));
+  await wait(500);
+  assert.equal(received(legacy), legacyReports, 'and nothing else');
+  legacy.dispose();
 }
 
 console.log('terminal live assertions passed (' + process.platform + ')');
