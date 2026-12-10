@@ -185,8 +185,8 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
     if (!built) {
       const tab = tabs.find((other) => other.pages.includes(page))!.label;
       // The moved boundary stays on screen when it cannot be kept.
-      const resized: Resized | undefined = sizes && ((path, size) => {
-        sizes.resized(tab, page, path, size).catch((error: unknown) => {
+      const resized: Resized | undefined = sizes && ((parts) => {
+        sizes.resized(tab, page, parts).catch((error: unknown) => {
           ctxRef?.ui.notify(`pie-boy: the new size is not saved: ${error instanceof Error ? error.message : String(error)}`, "warning");
         });
       });

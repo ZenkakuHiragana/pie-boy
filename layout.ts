@@ -19,7 +19,7 @@
  * without `size` share what the others leave equally; if every node has one, the
  * last takes the rest. A sized node shrinks when the screen is too small for it.
  * Moving a boundary with the mouse (a row's rule, or in a column the title of the
- * part below it) writes the new share to the config's `pages`; the layout of a
+ * part below it) writes the new shares to the config's `pages`; the layout of a
  * built-in inner tab is copied there first (layout-sizes.ts).
  * Each panel can appear at most once per layout node tree (`wide` and `narrow`
  * may both use it).

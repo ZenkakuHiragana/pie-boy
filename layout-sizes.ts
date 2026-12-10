@@ -1,22 +1,23 @@
 /**
  * Moved boundaries, kept in the config file (config.ts reads it). Releasing a dragged
- * boundary (screen/layout.ts) gives one part a new `size`, and this writes it to the
+ * boundary (screen/layout.ts) gives parts new sizes, and this writes them to the
  * inner tab's entry of `pages`: the first with its tab and label, the one layout.ts
  * uses. An entry is used as written, its mistakes shown where they are, so the layout
  * on screen is the entry's. An entry without a layout gets the one on screen, and so
- * does one whose layout has no part there (changed since pie-boy read it). An inner tab
- * without an entry (a built-in one) is added at the end of `pages` with its layout,
- * keeping the rest of the built-in one (`focus`, `primary`), in a config.json made
- * when there is no config file; from then on its layout no longer follows the built-in one.
+ * does one whose layout has not all of those parts (changed since pie-boy read it). An
+ * inner tab without an entry (a built-in one) is added at the end of `pages` with its
+ * layout, keeping the rest of the built-in one (`focus`, `primary`), in a config.json
+ * made when there is no config file; from then on its layout no longer follows the
+ * built-in one.
  *
- * The file is read again for each size, and the last size saved wins: another Pi's sizes
- * stay unless they are of the same boundary. A size replaces the old one in the text, as
- * do what jsonc-parser adds and replaces in JSON and JSONC; in YAML, giving a size to a
- * part that had none, or adding or replacing a layout, writes the whole file again
- * (comments stay). What is written is read back before the file is: a file with a key
- * written twice (the reader takes the later key, the editors the earlier one), or one that
- * would not read back as written (YAML's merge keys, for one), is not written. The file is
- * written in place, so that a link stays a link.
+ * The file is read again for each moved boundary, whose sizes are written together, and
+ * the last saved wins: another Pi's sizes stay unless they are of the same parts. A size
+ * replaces the old one in the text, as do what jsonc-parser adds and replaces in JSON and
+ * JSONC; in YAML, giving a size to a part that had none, or adding or replacing a layout,
+ * writes the whole file again (comments stay). What is written is read back before the
+ * file is: a file with a key written twice (the reader takes the later key, the editors
+ * the earlier one), or one that would not read back as written (YAML's merge keys, for
+ * one), is not written. The file is written in place, so that a link stays a link.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
@@ -25,7 +26,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { applyEdits, findNodeAtLocation, type FormattingOptions, modify, parseTree } from "jsonc-parser";
 import { configFiles, parseText } from "./config.ts";
 import { type Arrangement, type LayoutNode, type LayoutPath, mapArrangement, type Share } from "./screen/layout-rules.ts";
-import type { PageDef, SizeStore } from "./screen/layout.ts";
+import type { PageDef, PartSize, SizeStore } from "./screen/layout.ts";
 
 /** A config file's text with one change made. */
 interface ConfigText {
@@ -119,8 +120,8 @@ async function yamlText(text: string): Promise<ConfigText> {
   };
 }
 
-/** Write the size at `path` of `page` of `tab`, whose layout on screen is `layout`, to the config file in `folder`; throws with why it is not written. */
-async function save(folder: string, tab: string, page: PageDef, layout: Arrangement, path: LayoutPath, size: Share): Promise<void> {
+/** Write the `sizes` of `page` of `tab`, whose layout on screen is `layout`, to the config file in `folder`; throws with why they are not written. */
+async function save(folder: string, tab: string, page: PageDef, layout: Arrangement, sizes: readonly PartSize[]): Promise<void> {
   const entry = { tab, label: page.label, layout: written(layout) };
   const file = configFiles(folder)[0];
   if (file === undefined) {
@@ -157,24 +158,29 @@ async function save(folder: string, tab: string, page: PageDef, layout: Arrangem
   const pages = value.pages;
   if (pages !== undefined && !Array.isArray(pages)) throw fail("pages: must be an array");
   const index = (pages ?? []).findIndex((item: unknown) => isObject(item) && item.tab === tab && item.label === page.label);
-  const extension = extname(file);
-  const config = extension === ".json" || extension === ".jsonc" ? jsonText(text) : await yamlText(text);
-  /** Where the change goes, and what is there then. */
-  let change: [LayoutPath, unknown];
-  if (index < 0) change = [["pages", pages === undefined ? 0 : pages.length], entry];
+  const json = [".json", ".jsonc"].includes(extname(file));
+  /** Where each change goes, and what is there then. */
+  let changes: Array<[LayoutPath, unknown]>;
+  if (index < 0) changes = [[["pages", pages === undefined ? 0 : pages.length], entry]];
   else {
-    const part = ["pages", index, "layout", ...path];
-    const node = at(value, part);
-    if (isObject(node)) change = [[...part, "size"], size];
-    else if (typeof node === "string") change = [part, { panel: node, size }];
-    else change = [["pages", index, "layout"], entry.layout];
+    const parts = sizes.map(({ path, size }): [LayoutPath, unknown] | undefined => {
+      const part = ["pages", index, "layout", ...path];
+      const node = at(value, part);
+      if (isObject(node)) return [[...part, "size"], size];
+      if (typeof node === "string") return [part, { panel: node, size }];
+      return undefined;
+    });
+    changes = parts.every((change): change is [LayoutPath, unknown] => change !== undefined) ? parts : [[["pages", index, "layout"], entry.layout]];
   }
-  let next: string;
+  let next = text;
   try {
-    if (index >= 0) next = config.set(...change);
-    else next = pages === undefined ? config.append([], [entry], "pages") : config.append(["pages"], entry);
+    for (const change of changes) {
+      const config = json ? jsonText(next) : await yamlText(next);
+      if (index >= 0) next = config.set(...change);
+      else next = pages === undefined ? config.append([], [entry], "pages") : config.append(["pages"], entry);
+    }
     const back = await parseText(file, next, () => {});
-    if (!isDeepStrictEqual(at(back, change[0]), change[1])) throw new Error("it would not read back as written");
+    if (changes.some(([path, item]) => !isDeepStrictEqual(at(back, path), item))) throw new Error("it would not read back as written");
   } catch (error) {
     throw fail("not written: " + message(error));
   }
@@ -195,12 +201,12 @@ export function createSizeStore(agentDir = getAgentDir()): SizeStore {
   const shown = new Map<PageDef, Arrangement>();
   let queue: Promise<void> = Promise.resolve();
   return {
-    resized(tab, page, path, size) {
+    resized(tab, page, sizes) {
       let layout = shown.get(page);
       if (!layout) shown.set(page, (layout = structuredClone(page.layout)));
-      setSize(layout, path, size);
+      for (const { path, size } of sizes) setSize(layout, path, size);
       const own = layout;
-      const run = queue.then(() => save(folder, tab, page, own, path, size));
+      const run = queue.then(() => save(folder, tab, page, own, sizes));
       queue = run.catch(() => {});
       return run;
     },

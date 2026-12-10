@@ -33,12 +33,18 @@ export interface PageDef {
   focus?: PageFocus;
 }
 
-/** Told the new `size` of the node at `path` in an arrangement when a boundary is moved. */
-export type Resized = (path: LayoutPath, size: Share) => void;
+/** The new `size` of the node at `path` in an arrangement. */
+export interface PartSize {
+  path: LayoutPath;
+  size: Share;
+}
+
+/** Told the new sizes of the nodes a moved boundary changes, all at once. */
+export type Resized = (sizes: readonly PartSize[]) => void;
 
 /** Where the boundaries the mouse moves on a page are kept (layout-sizes.ts); rejects with why one is not. */
 export interface SizeStore {
-  resized(tab: string, page: PageDef, path: LayoutPath, size: Share): Promise<void>;
+  resized(tab: string, page: PageDef, sizes: readonly PartSize[]): Promise<void>;
 }
 
 /** A tab: its inner tabs (`pages`), each showing one layout. */
@@ -200,28 +206,31 @@ class Split {
    * proportion to the conversation, so the panels are laid out again once, not on
    * every step.
    *
-   * The part that moves is a neighbour of the boundary after which the parts without a
-   * share are all on the other side, so that the boundary lands where it is dropped; a
-   * part without a share gets one so. With such parts on both sides beyond the
-   * neighbours, no one part moves the boundary alone, and it does not move.
+   * The part that moves is a neighbour of the boundary. The parts without a share on the
+   * other side take what it gives or takes, and those on its own side get the share of
+   * the cells they have, so that the boundary lands where it is dropped; a part without a
+   * share gets one so. Of the neighbours with such a part on the other side, the one with
+   * fewer on its own side moves (the one before the boundary when even).
    */
   dividerMouse(boundary: number): (event: TuiMouseEvent) => TuiMouseEventResult | undefined {
-    let drag: { part: number; sign: 1 | -1; from: number; start: number; size: number; guide: Guide } | undefined;
+    let drag: { part: number; keep: number[]; sign: 1 | -1; from: number; start: number; size: number; guide: Guide } | undefined;
     return (event) => {
       const at = this.axis === "row" ? event.screenX : event.screenY;
       if (event.type === "press" && event.button === "left") {
         const rests = this.shares.flatMap((share, index) => (share === undefined ? [index] : []));
-        const part = [boundary, boundary + 1].find((candidate) => {
-          const others = rests.filter((index) => index !== candidate);
-          return others.length > 0 && others.every((index) => (candidate <= boundary ? index > boundary : index <= boundary));
+        const choices = [boundary, boundary + 1].flatMap((part) => {
+          const others = rests.filter((index) => index !== part);
+          const keep = others.filter((index) => (index <= boundary) === (part <= boundary));
+          return keep.length < others.length ? [{ part, keep }] : [];
         });
-        if (part === undefined) return undefined;
+        // A Split always has a part without a share, so one of the neighbours has one on its other side.
+        const { part, keep } = choices.reduce((best, choice) => (choice.keep.length < best.keep.length ? choice : best));
         const start = this.size(part);
         const guide: Guide =
           this.axis === "row"
             ? { axis: "row", x: event.screenX, y: event.screenY - event.y, length: event.height }
             : { axis: "column", x: event.screenX - event.x, y: event.screenY, length: event.width };
-        drag = { part, sign: part === boundary ? 1 : -1, from: at, start, size: start, guide };
+        drag = { part, keep, sign: part === boundary ? 1 : -1, from: at, start, size: start, guide };
         this.host.preview(guide, () => {
           drag = undefined;
           this.host.preview(undefined);
@@ -230,9 +239,11 @@ class Split {
       }
       if (!drag) return undefined;
       if (event.type === "drag") {
-        // Each other part without a share keeps MIN_PART cells besides the parts with one and a row's rules.
-        const others = this.shares.reduce<number>((sum, share, index) => (share === undefined || index === drag!.part ? sum : sum + this.size(index)), 0);
-        const rests = this.shares.filter((share, index) => share === undefined && index !== drag!.part).length;
+        // Each other part without a share keeps MIN_PART cells besides the parts with one, those that keep theirs, and a row's rules.
+        const { part, keep } = drag;
+        const fixed = (index: number) => index !== part && (this.shares[index] !== undefined || keep.includes(index));
+        const others = this.shares.reduce<number>((sum, _, index) => (fixed(index) ? sum + this.size(index) : sum), 0);
+        const rests = this.shares.filter((_, index) => index !== part && !fixed(index)).length;
         const largest = this.dimension() - others - (this.axis === "row" ? this.shares.length - 1 : 0) - MIN_PART * rests;
         if (largest >= MIN_PART) {
           drag.size = Math.max(MIN_PART, Math.min(largest, drag.start + drag.sign * (at - drag.from)));
@@ -246,9 +257,10 @@ class Split {
         const dimension = this.dimension();
         // A terminal made smaller during the drag may leave no room for the size.
         if (drag.size !== drag.start && drag.size < dimension) {
-          const size = shortestShare(drag.size, dimension);
-          this.shares[drag.part] = shareFraction(size);
-          this.resized?.([...this.at, this.axis, drag.part], size);
+          // Those that keep their size are measured before any share changes.
+          const sizes = [...drag.keep.map((part) => ({ part, size: shortestShare(this.size(part), dimension) })), { part: drag.part, size: shortestShare(drag.size, dimension) }];
+          for (const { part, size } of sizes) this.shares[part] = shareFraction(size);
+          this.resized?.(sizes.map(({ part, size }) => ({ path: [...this.at, this.axis, part], size })));
         }
         drag = undefined;
         this.host.preview(undefined);

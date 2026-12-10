@@ -672,8 +672,8 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   const terminals = { git: { command: 'g', args: [], theme: 'pie-boy' }, sh: { command: 's', args: [], theme: 'native' } };
   registerTerminalPanels(terminals);
   /** Where the shell keeps moved boundaries: records them, and fails with `fail` when it is set. */
-  const sizes = { saved: [], fail: undefined, resized(tab, page, path, size) {
-    sizes.saved.push([tab, page.label, path, size]);
+  const sizes = { saved: [], fail: undefined, resized(tab, page, parts) {
+    sizes.saved.push(...parts.map(({ path, size }) => [tab, page.label, path, size]));
     return sizes.fail ? Promise.reject(new Error(sizes.fail)) : Promise.resolve();
   } };
   const shell = createShell(pi, [
