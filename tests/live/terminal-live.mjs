@@ -1,8 +1,9 @@
 // Terminal sessions on the real node-pty (an optional native dependency), on Windows
 // and Linux: what pie-boy does to node-pty there (features/node-pty.ts) still finds
-// node-pty's fields, and programs start, exit, restart, get killed and take keys
-// and mouse reports without leaving processes or handles behind. Not part of tests/run.mjs, which runs
-// without native dependencies; run it after changing node-pty or its version:
+// node-pty's fields, programs start, exit, restart, get killed and take keys without
+// leaving processes or handles behind, and mouse reports reach them. Not part of
+// tests/run.mjs, which runs without native dependencies; run it after changing
+// node-pty or its version:
 //   PI_SCRATCHPAD=<dir> node tests/live/terminal-live.mjs
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';

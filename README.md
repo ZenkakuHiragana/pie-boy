@@ -237,8 +237,9 @@ Alt+J/K/H/L) and Alt+O,
 which returns to the chat input. Press Alt+O before pressing Esc to stop the
 agent. Tab, which otherwise selects the next panel of an inner tab, also goes to
 the terminal, so while a terminal is selected, no key selects another panel of the
-same inner tab, though a click on another terminal panel does (see Mouse). Put
-each terminal on an inner tab of its own, or with panels you do not need to select.
+same inner tab; a click selects another terminal panel, but no other panel (see
+Mouse). Put each terminal on an inner tab of its own, with panels you do not need
+to select, or with other terminals you select with the mouse.
 
 #### Mouse
 
