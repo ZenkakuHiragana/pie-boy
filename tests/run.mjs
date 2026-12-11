@@ -37,5 +37,6 @@ await (await import('./shell-parts.mjs')).default();
 await (await import('./terminal.mjs')).default();
 await (await import('./layout-sizes.mjs')).default();
 await (await import('./native-copy.mjs')).default();
+await (await import('./pi-internals.mjs')).default();
 await (await import('./config-schema.mjs')).default();
 console.log('configuration, optional imports, input, QUEST and terminal assertions passed');

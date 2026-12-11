@@ -1,6 +1,7 @@
 /** TERM LOG's execution history, also used by CHAT when enabled. */
 import { type Component, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { setStartedAt } from "../pi-internals.ts";
 import { framed } from "../screen/frame.ts";
 import { toolData } from "../features/tools.ts";
 import { type LogItem, toggleLog } from "../state/tools.ts";
@@ -110,7 +111,7 @@ class ToolLogView implements Component {
         // The component is made when the log is first drawn, which may be long
         // after the call started; Pi's renderers start their clock (startToolTimer)
         // at the first render unless the state already holds a start time.
-        if (item.startedAt !== undefined) rendererState(component).startedAt = item.startedAt;
+        if (item.startedAt !== undefined) setStartedAt(component, item.startedAt);
         component.markExecutionStarted();
         component.setArgsComplete();
       }
@@ -125,9 +126,4 @@ class ToolLogView implements Component {
     }
     return entry.component;
   }
-}
-
-/** The state Pi passes to the call's renderers (private in Pi's types). */
-function rendererState(component: ToolExecutionComponent): { startedAt?: number } {
-  return (component as unknown as { rendererState: { startedAt?: number } }).rendererState;
 }

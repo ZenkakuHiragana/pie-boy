@@ -10,6 +10,7 @@ import {
   type TuiMouseEventResult,
   VStack,
 } from "@earendil-works/pi-tui";
+import { followEntry } from "../pi-internals.ts";
 import { Lines, type ThemeRef } from "./lines.ts";
 import { type Arrangement, cellsOf, type LayoutNode, type LayoutPath, layoutPanels, type PageFocus, type Share, shareFraction, shortestShare } from "./layout-rules.ts";
 
@@ -190,11 +191,10 @@ class Split {
         this.laidOutAt = performance.now();
         return this.grows(part) ? 0 : this.size(part);
       };
-      const read = (get: () => number) => ({ get, enumerable: true, configurable: true });
-      Object.defineProperties(entry, {
-        basis: read(basis),
-        grow: read(() => (this.grows(part) ? 1 : 0)),
-        minSize: read(() => (this.rest(part) ? MIN_PART : 1)),
+      followEntry(entry, {
+        basis,
+        grow: () => (this.grows(part) ? 1 : 0),
+        minSize: () => (this.rest(part) ? MIN_PART : 1),
       });
     });
   }

@@ -187,6 +187,7 @@ async function mount() {
         seen.builds.push(key);
         return new tui.VStack([new tui.Text('PAGE ' + key), around]);
       } }),
+      tabsWork: () => true,
       notify: (message, type) => seen.notes.push([message, type]),
       shownChanged: () => seen.told++,
       piScreenReplaced: () => seen.replaced++,
@@ -276,7 +277,7 @@ async function mount() {
     regular.m.takeCarry();
     regular.m.attach();
     assert.equal(regular.m.tabsShown(), false);
-    const switched = createMount({ tui: () => ui, shownPage: () => ({ key, build: (around) => new tui.VStack([around]) }), notify() {}, shownChanged() {}, piScreenReplaced() {} });
+    const switched = createMount({ tui: () => ui, shownPage: () => ({ key, build: (around) => new tui.VStack([around]) }), tabsWork: () => true, notify() {}, shownChanged() {}, piScreenReplaced() {} });
     switched.attach();
     assert.equal(switched.tabsShown(), true);
     ui = {};

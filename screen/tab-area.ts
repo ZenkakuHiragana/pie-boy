@@ -5,14 +5,10 @@ import {
   type Component,
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
-import type { LayoutNode, ScrollLayoutState } from "@earendil-works/pi-tui/dist/layout-node.js";
-import type { TuiMouseDispatchResult } from "@earendil-works/pi-tui/dist/tui.js";
+import { LAYOUT_NODE, type LayoutComponent, type ScrollLayoutState, type TuiMouseDispatchResult } from "../pi-internals.ts";
 
 // Pi's viewport lays out stacks and scroll views directly, bypassing their
 // render(). Keep that tree (including scroll state) and decorate the leaves.
-// The extension loader aliases the package entry, not its runtime subpaths.
-const LAYOUT_NODE = Symbol.for("@earendil-works/pi-tui/layout-node");
-type LayoutComponent = Component & { [LAYOUT_NODE]?(): LayoutNode | undefined };
 
 const DIM = "\x1b[2m";
 const NORMAL_INTENSITY = "\x1b[22m";

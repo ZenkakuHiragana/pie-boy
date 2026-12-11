@@ -5,15 +5,12 @@
  * pi-coding-agent). The tabs keep the dock and swap what sits above it: the root of
  * a page is built around the dock in shell/controller.ts (`shownPage`).
  *
- * Depends on two Pi internals that have no public API: the private
- * `layoutRoot` field of the fullscreen TUI (read only in `piRoot`) and the
- * two-child shape of the root. ViewportTUI offers setLayoutRoot but no getter;
- * extensions that rearrange the fullscreen screen (pi-split-view, pi-magi-theme)
- * read the same field, and a public getter was asked for in earendil-works/pi#9238
- * (closed unanswered). When either does not match, the extension leaves Pi's
- * screen alone, including the tool calls in the transcript.
+ * Depends on Pi's root through piRoot (pi-internals.ts), and on the two-child shape of
+ * the root. When either does not match, the extension leaves Pi's screen alone,
+ * including the tool calls in the transcript.
  */
-import { type Component, isViewportTUI, type TUI, type ViewportTUI } from "@earendil-works/pi-tui";
+import { type Component, isViewportTUI, type TUI } from "@earendil-works/pi-tui";
+import { piRoot as piRootOf } from "../pi-internals.ts";
 
 /** On the roots of the tabs: Pi's own root they were built on (found again after /reload). */
 const BASE = Symbol.for("pie-boy.base-root");
@@ -43,10 +40,7 @@ const MIN_ROWS = 14;
 
 type RootWithBase = Component & { [BASE]?: Component };
 
-/** The root the fullscreen TUI shows now: its private `layoutRoot` field, the one place pie-boy reads it. */
-function piRoot(tui: ViewportTUI): RootWithBase | undefined {
-  return (tui as unknown as { layoutRoot?: RootWithBase }).layoutRoot;
-}
+const piRoot = (tui: Parameters<typeof piRootOf>[0]) => piRootOf(tui) as RootWithBase | undefined;
 
 export interface Mount {
   /**
@@ -92,13 +86,15 @@ export function createMount(options: {
    * is replaced or the session shuts down.
    */
   shownPage: () => { key: string; build: (dock: Component) => Component };
+  /** Whether this Pi has what the tabs need (internalProblems); without it they are not shown, and it is told elsewhere. */
+  tabsWork: () => boolean;
   notify: (message: string, type: "info" | "warning") => void;
   /** tabsShown changed. */
   shownChanged: () => void;
   /** Pi's root, and so its transcript and dock, was replaced: drop what was built on the old ones. */
   piScreenReplaced: () => void;
 }): Mount {
-  const { tui, shownPage, notify, shownChanged, piScreenReplaced } = options;
+  const { tui, shownPage, tabsWork, notify, shownChanged, piScreenReplaced } = options;
   /** Pi's root and its two children, found together by attach. */
   let pi: { base: Component; transcript: Component; dock: Component } | undefined;
   /** The roots of the pages built on Pi's root, by shownPage's key. */
@@ -130,7 +126,7 @@ export function createMount(options: {
   const attach = () => {
     const ui = tui();
     if (!ui) return;
-    if (!isViewportTUI(ui)) {
+    if (!isViewportTUI(ui) || !tabsWork()) {
       setTabsShown(false);
       return;
     }

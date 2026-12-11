@@ -30,6 +30,7 @@ import {
   type ExtensionContext,
   type Theme,
   type ToolRenderers,
+  VERSION,
 } from "@earendil-works/pi-coding-agent";
 import defaultTabs from "../layout.ts";
 import { createKeybindings, type PieBoyKeys } from "../keybindings.ts";
@@ -49,6 +50,7 @@ import { createPages } from "./pages.ts";
 import { createRedraw } from "./redraw.ts";
 import { createScreenHost } from "./screen-host.ts";
 import { toolImageGuard } from "./tool-images.ts";
+import { internalProblems, piChat } from "../pi-internals.ts";
 
 /** How long the editor border says how to type after typed text was ignored. */
 const IGNORED_MS = 1000;
@@ -114,6 +116,10 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
   let ctxRef: ExtensionContext | undefined;
   let tui: TUI | undefined;
   let editor: CustomEditor | undefined;
+  /** What does not work with this Pi, found when Pi first makes the editor and told then. */
+  let internals: ReturnType<typeof internalProblems> | undefined;
+  /** Whether the transcript's shape was told not to match, once. */
+  let chatTold = false;
   let transcriptHandle: PanelHandle | undefined;
   let ignoredAt: number | undefined;
   const typingIgnored = () => {
@@ -272,11 +278,17 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
         },
       };
     },
+    tabsWork: () => internals?.tabs ?? true,
     notify: (message, type) => ctxRef?.ui.notify(message, type),
     shownChanged: notifyShown,
     piScreenReplaced: () => {
       transcriptHandle = undefined;
       arrangements.clear();
+      const transcript = mount.transcript();
+      if (!chatTold && transcript && !piChat(transcript)) {
+        chatTold = true;
+        ctxRef?.ui.notify(`pie-boy: Pi ${VERSION}'s transcript is not shaped as pie-boy knows it; the images of tool results are not hidden`, "warning");
+      }
     },
   });
 
@@ -353,6 +365,12 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
     ctx.ui.setWorkingVisible(false);
     ctx.ui.setEditorComponent((tuiArg, editorTheme, keybindings) => {
       tui = tuiArg;
+      if (!internals) {
+        internals = internalProblems(tuiArg);
+        if (internals.problems.length) {
+          ctx.ui.notify([`pie-boy: Pi ${VERSION} has changed where pie-boy reaches into it; these do not work:`, ...internals.problems.map((problem) => "- " + problem)].join("\n"), "warning");
+        }
+      }
       editor = pieBoyEditor(shell, onEditorFrame, tuiArg, editorTheme, keybindings);
       mount.attach();
       return editor;

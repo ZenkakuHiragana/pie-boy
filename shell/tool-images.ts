@@ -2,28 +2,14 @@
  * Hiding a tool call does not hide the images of its result: Pi's
  * ToolExecutionComponent draws them itself, and a renderer cannot turn them off.
  * The component's public setShowImages(false) can, but Pi hands extensions no
- * block, so they are looked up through a Pi internal: the private `child`
- * field of the transcript ScrollView, whose last child holds the chat blocks
- * (read only in `piChat`). When that does not match, the images stay. A zero-row
+ * block, so they are looked up through Pi internals (piChat in pi-internals.ts).
+ * When those do not match, the images stay. A zero-row
  * component at the top of each page stops them before the page is drawn; this
  * also depends on pi-tui drawing a vertical stack from the top (`toolImageGuard`).
  */
 import type { Component } from "@earendil-works/pi-tui";
 import { ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
-
-/**
- * The chat blocks of the transcript: the last child of the document in the
- * transcript ScrollView's private `child` field, the one place pie-boy reads it
- * (interactive-mode.js puts the header, the loaded resources and the chat there,
- * in that order). Undefined when the shape does not match.
- */
-function piChat(transcript: Component): readonly Component[] | undefined {
-  const document = (transcript as unknown as { child?: { children?: unknown } }).child;
-  const parts = document?.children;
-  if (!Array.isArray(parts)) return undefined;
-  const chat = (parts.at(-1) as { children?: unknown } | undefined)?.children;
-  return Array.isArray(chat) ? (chat as Component[]) : undefined;
-}
+import { piChat } from "../pi-internals.ts";
 
 /**
  * A zero-row component at the top of every page, so it is drawn on every frame
