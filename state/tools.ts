@@ -5,7 +5,7 @@
  * The lists hold every call on the branch. A logged call points to the arguments and
  * results Pi has (in its session, or in the events it sends), rather than a copy, so
  * that the log costs little memory of its own.
- * The thinking text keeps only its tail.
+ * The thinking text is kept as its lines, so that a delta changes only the last.
  */
 import { sanitize } from "./core.ts";
 
@@ -43,10 +43,8 @@ export interface LogItem {
 }
 
 export interface ToolData {
-  /** Tail of the latest thinking text (at most 2 × THINKING_TAIL characters). */
-  thinking: string;
-  /** The start of the latest thinking was dropped to keep only its tail. */
-  thinkingTrimmed: boolean;
+  /** The lines of the latest thinking text, whole; none before any. */
+  thinking: string[];
   tools: ToolEntry[];
   /** Calls started in this session that have not finished. */
   active: Set<string>;
@@ -65,47 +63,34 @@ export interface ToolData {
 }
 
 export function createToolData(): ToolData {
-  return { thinking: "", thinkingTrimmed: false, tools: [], active: new Set(), toolsVersion: 0, log: [], ok: 0, failed: 0, logOk: 0, logFailed: 0 };
+  return { thinking: [], tools: [], active: new Set(), toolsVersion: 0, log: [], ok: 0, failed: 0, logOk: 0, logFailed: 0 };
 }
 
-export const THINKING_TAIL = 4000;
 /** Characters of a tool argument looked at for its one-line summary. */
 const SUMMARY_SCAN = 1000;
 const SUMMARY_KEYS = ["path", "file_path", "command", "pattern", "query", "url", "name", "description"];
 
 /* ---------------------------------------------------------------- thinking */
 
-/** Append streamed thinking text. Trimming in large steps keeps many small deltas linear. */
+/** Append streamed thinking text: to the last line, and new lines after it. */
 export function appendThinking(data: ToolData, text: string): void {
-  data.thinking += sanitize(text);
-  if (data.thinking.length > THINKING_TAIL * 2) {
-    data.thinking = data.thinking.slice(-THINKING_TAIL);
-    data.thinkingTrimmed = true;
-  }
+  const parts = sanitize(text).split("\n");
+  if (!data.thinking.length) data.thinking.push("");
+  data.thinking[data.thinking.length - 1] += parts[0]!;
+  for (let index = 1; index < parts.length; index++) data.thinking.push(parts[index]!);
   data.toolsVersion++;
 }
 
-/**
- * The last THINKING_TAIL characters of a message's thinking, read from its last
- * block backwards, and whether anything before them was left out.
- */
-export function thinkingTail(message: unknown): { text: string; trimmed: boolean } {
+/** The lines of a message's thinking, its thinking blocks a blank line apart; none when it has none. */
+export function thinkingLines(message: unknown): string[] {
   const msg = message as { role?: string; content?: unknown };
-  if (msg?.role !== "assistant" || !Array.isArray(msg.content)) return { text: "", trimmed: false };
-  let text = "";
-  let trimmed = false;
-  for (let index = msg.content.length - 1; index >= 0; index--) {
-    const block = msg.content[index] as Record<string, unknown> | undefined;
-    if (block?.type !== "thinking" || typeof block.thinking !== "string" || !block.thinking) continue;
-    if (text.length >= THINKING_TAIL) {
-      trimmed = true;
-      break;
-    }
-    const part = block.thinking.slice(-(THINKING_TAIL - text.length));
-    if (part.length < block.thinking.length) trimmed = true;
-    text = text ? `${part}\n\n${text}` : part;
+  if (msg?.role !== "assistant" || !Array.isArray(msg.content)) return [];
+  const blocks: string[] = [];
+  for (const block of msg.content as Array<Record<string, unknown> | undefined>) {
+    if (block?.type === "thinking" && typeof block.thinking === "string" && block.thinking) blocks.push(block.thinking);
   }
-  return { text: sanitize(text).trim(), trimmed };
+  const text = sanitize(blocks.join("\n\n")).trim();
+  return text ? text.split("\n") : [];
 }
 
 /** A result Pi sent or keeps, in the shape ToolExecutionComponent.updateResult takes: its content and details are Pi's. */
@@ -221,7 +206,7 @@ export function rebuildFromBranch(data: ToolData, session: BranchReader): void {
   const results = new Map<string, BranchMessage>();
   const calls: ToolEntry[] = [];
   const log: LogItem[] = [];
-  let thinking: { text: string; trimmed: boolean } | undefined;
+  let thinking: string[] | undefined;
   let entry = session.getLeafEntry();
   while (entry) {
     if (entry.type === "message") {
@@ -229,7 +214,7 @@ export function rebuildFromBranch(data: ToolData, session: BranchReader): void {
       if (msg?.role === "toolResult" && typeof msg.toolCallId === "string") {
         results.set(msg.toolCallId, msg);
       } else if (msg?.role === "assistant") {
-        if (!thinking?.text) thinking = thinkingTail(msg);
+        if (!thinking?.length) thinking = thinkingLines(msg);
         const blocks = Array.isArray(msg.content) ? (msg.content as Array<Record<string, unknown>>) : [];
         for (let index = blocks.length - 1; index >= 0; index--) {
           const block = blocks[index];
@@ -258,8 +243,7 @@ export function rebuildFromBranch(data: ToolData, session: BranchReader): void {
     }
     entry = entry.parentId ? session.getEntry(entry.parentId) : undefined;
   }
-  data.thinking = thinking?.text ?? "";
-  data.thinkingTrimmed = thinking?.trimmed ?? false;
+  data.thinking = thinking ?? [];
   data.tools = calls.reverse();
   data.log = log.reverse();
   data.ok = 0;

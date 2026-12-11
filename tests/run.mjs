@@ -21,6 +21,7 @@ await (await import('./list-defaults.mjs')).default();
 await (await import('./exec-log-timer.mjs')).default();
 await (await import('./tool-counts.mjs')).default();
 await (await import('./item-list.mjs')).default();
+await (await import('./thinking.mjs')).default();
 await (await import('./logo-assets.mjs')).default();
 console.log('panel layout assertions passed');
 

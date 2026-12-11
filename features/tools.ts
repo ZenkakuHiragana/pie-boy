@@ -16,7 +16,7 @@ import {
   rebuildFromBranch,
   summarizeArgs,
   toolResult,
-  thinkingTail,
+  thinkingLines,
   type ToolData,
   updateLog,
 } from "../state/tools.ts";
@@ -50,8 +50,7 @@ export function setupTools(pi: ExtensionAPI, env: FeatureEnv): void {
 
   pi.on("message_start", (event) => {
     if ((event.message as { role?: string }).role !== "assistant") return;
-    data.thinking = "";
-    data.thinkingTrimmed = false;
+    data.thinking = [];
     data.toolsVersion++;
     thinkingBlock = -1;
   });
@@ -67,10 +66,9 @@ export function setupTools(pi: ExtensionAPI, env: FeatureEnv): void {
   });
 
   pi.on("message_end", (event) => {
-    const thinking = thinkingTail(event.message);
-    if (!thinking.text) return;
-    data.thinking = thinking.text;
-    data.thinkingTrimmed = thinking.trimmed;
+    const thinking = thinkingLines(event.message);
+    if (!thinking.length) return;
+    data.thinking = thinking;
     data.toolsVersion++;
   });
 
