@@ -10,10 +10,11 @@ import { type Component, truncateToWidth, type TuiMouseEvent, type TuiMouseEvent
 import type { SizedView } from "./frame.ts";
 import type { ThemeRef } from "./lines.ts";
 
-/** Line `offset` of item `index`. */
+/** Line `offset` of item `index`, whose key (ItemListOptions.key) was `key`. */
 interface Place {
   index: number;
   offset: number;
+  key?: unknown;
 }
 
 export interface ItemListOptions<T> {
@@ -28,8 +29,13 @@ export interface ItemListOptions<T> {
   /** Where the list starts; at "end" the newest item stays in view as items come, until it is scrolled up. */
   follow: "start" | "end";
   theme: ThemeRef;
-  /** Before a frame is drawn. */
-  begin?: () => void;
+  /** Before a frame is drawn, at its width. */
+  begin?: (width: number) => void;
+  /**
+   * What tells an item apart, so that the view stays on the item at its top when
+   * items before it come or go; without it, on the index.
+   */
+  key?: (item: T) => unknown;
   /** Each item drawn, at its first row (negative when its top is above the view). */
   placed?: (index: number, top: number, height: number) => void;
   /** The rows of a frame, before the scrollbar goes on them. */
@@ -59,7 +65,7 @@ export class ItemList<T> implements Component {
     const sized = this.sized;
     const height = sized && sized.viewportHeight > 0 ? sized.viewportHeight : 0;
     if (sized) sized.drawnFor = sized.viewportHeight;
-    this.options.begin?.();
+    this.options.begin?.(width);
     this.shown = [];
     this.width = width;
     if (!height || width < 1) return [];
@@ -119,7 +125,7 @@ export class ItemList<T> implements Component {
           offset = 0;
         }
       }
-      this.anchor = this.options.follow === "end" && index === end.index && offset === end.offset ? "end" : { index, offset };
+      this.anchor = this.options.follow === "end" && index === end.index && offset === end.offset ? "end" : this.place(items, index, offset);
     } else {
       while (left > 0 && (index > 0 || offset > 0)) {
         if (offset === 0) {
@@ -131,7 +137,7 @@ export class ItemList<T> implements Component {
         offset -= step;
         left -= step;
       }
-      this.anchor = { index, offset };
+      this.anchor = this.place(items, index, offset);
     }
     return left === 0 ? 0 : Math.sign(lines) * left;
   }
@@ -153,11 +159,11 @@ export class ItemList<T> implements Component {
     if (drawn && drawn.top >= 0 && drawn.top + drawn.height <= height) return;
     const first = this.shown[0];
     if (!first || index <= first.index || this.lines(items, index).length >= height) {
-      this.anchor = { index, offset: 0 };
+      this.anchor = this.place(items, index, 0);
       return;
     }
     const top = this.endTop(items, height, index);
-    this.anchor = this.options.follow === "end" && index === items.length - 1 ? "end" : top;
+    this.anchor = this.options.follow === "end" && index === items.length - 1 ? "end" : this.place(items, top.index, top.offset);
   }
 
   /** The item at the top or bottom row of the view where it is now (after a scroll, before it is drawn), or -1. */
@@ -187,18 +193,34 @@ export class ItemList<T> implements Component {
   /** The place at the top of the view: the anchor, or the end when there is not a view of lines from it to the end. */
   private top(items: readonly T[], height: number): Place {
     let anchor = this.anchor;
+    if (anchor !== "end") anchor = this.refind(items, anchor);
     if (anchor !== "end" && anchor.index < items.length) {
       // An item that got shorter (collapsed) keeps the place of its last line.
       const lines = this.lines(items, anchor.index).length;
-      if (anchor.offset >= lines) anchor = this.anchor = { index: anchor.index, offset: Math.max(0, lines - 1) };
+      if (anchor.offset >= lines) anchor = this.anchor = { ...anchor, offset: Math.max(0, lines - 1) };
       let room = -anchor.offset;
       for (let index = anchor.index; index < items.length && room < height; index++) room += this.lines(items, index).length;
       if (room >= height) return anchor;
     }
     const end = this.endTop(items, height);
     // At the end a list that follows it keeps following, as a ScrollView does.
-    this.anchor = this.options.follow === "end" ? "end" : end;
+    this.anchor = this.options.follow === "end" ? "end" : this.place(items, end.index, end.offset);
     return end;
+  }
+
+  /** The anchor at its item's index now, when items before it came or went; as it was when its item is gone. */
+  private refind(items: readonly T[], anchor: Place): Place {
+    const key = this.options.key;
+    if (!key || anchor.key === undefined) return anchor;
+    const at = anchor.index < items.length && key(items[anchor.index]!) === anchor.key ? anchor.index : items.findIndex((item) => key(item) === anchor.key);
+    if (at < 0 || at === anchor.index) return anchor;
+    return (this.anchor = { ...anchor, index: at });
+  }
+
+  /** A place with the key of its item. */
+  private place(items: readonly T[], index: number, offset: number): Place {
+    const key = this.options.key;
+    return { index, offset, key: key && index < items.length ? key(items[index]!) : undefined };
   }
 
   /** The top of a view whose last row is the last line of item `last` (the list's last by default). */

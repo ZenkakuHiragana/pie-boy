@@ -15,7 +15,7 @@ await (await import('./foreground.mjs')).default();
 await (await import('./radio-stations.mjs')).default();
 await (await import('./quota-bin.mjs')).default();
 await (await import('./image-links.mjs')).default();
-await (await import('./git-limits.mjs')).default();
+await (await import('./git-panels.mjs')).default();
 await (await import('./sessions-list.mjs')).default();
 await (await import('./list-defaults.mjs')).default();
 await (await import('./exec-log-timer.mjs')).default();

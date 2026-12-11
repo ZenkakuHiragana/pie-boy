@@ -1,0 +1,116 @@
+// The git panels show every change: the file list from git status, the diffs of the
+// files drawn as they are drawn, a long line in pieces, and more history as it is
+// scrolled to its end.
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { load, plain, renderLayoutFrame, theme } from './support.mjs';
+
+export default async function () {
+  const { LOG_PAGE } = await load('state/git.ts');
+  const { setupGit, gitData, pickGitFile } = await load('features/git.ts');
+  await load('panels/git.ts');
+  const { PANELS } = await load('panels/registry.ts');
+  const root = mkdtempSync(join(process.env.PI_SCRATCHPAD || process.env.TEMP || '/tmp', 'git-panels-'));
+  // Only this repository: none of the caller's GIT_DIR and the like.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('GIT_')));
+  const run = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe', env });
+  let execs = [];
+  const pi = {
+    on() {},
+    exec: (command, args) => {
+      execs.push(args.join(' '));
+      return new Promise((resolve) => execFile(command, args, { cwd: root, env, maxBuffer: 256 << 20 },
+        (error, stdout, stderr) => resolve({ stdout, stderr, code: error ? 1 : 0, killed: false })));
+    },
+  };
+  const state = {};
+  let shown = false;
+  let changed = () => {};
+  let onShown = () => {};
+  const events = new Map();
+  setupGit({ ...pi, on: (name, fn) => events.set(name, fn) }, {
+    state, shows: () => shown, onShownChange: (fn) => { onShown = fn; },
+    changed: (data) => { data.version++; changed(); }, context: () => ({ cwd: root }),
+  });
+  const next = () => new Promise((resolve) => { changed = resolve; });
+  /** Open a git page: the feature reads git. */
+  const open = async () => {
+    shown = true;
+    const read = next();
+    onShown();
+    await read;
+  };
+  const panel = (id) => PANELS.get(id)({ state, theme: () => theme, focused: () => false });
+  const frame = (built, width = 100, height = 12) => {
+    renderLayoutFrame(built.component, width, height, () => {});
+    return renderLayoutFrame(built.component, width, height, () => {}).lines.map(plain);
+  };
+  try {
+    run('init', '-q');
+    for (const [key, value] of [['user.email', 'test@example.com'], ['user.name', 'test'], ['commit.gpgsign', 'false'], ['core.autocrlf', 'false']]) run('config', key, value);
+    for (let i = 0; i < 300; i++) writeFileSync(join(root, `f${String(i).padStart(3, '0')}.txt`), 'a\n');
+    writeFileSync(join(root, 'long.js'), `${'x'.repeat(5000)}\n`);
+    run('add', '.');
+    run('commit', '-q', '-m', 'base');
+    // Empty commits on top, in one go.
+    let stream = '';
+    for (let i = 0; i < LOG_PAGE + 5; i++) {
+      const message = `commit ${i}`;
+      stream += `commit refs/heads/master\ncommitter test <test@example.com> ${1_000_000 + i} +0000\ndata ${message.length}\n${message}\n${i === 0 ? 'from refs/heads/master^0\n' : ''}\n`;
+    }
+    execFileSync('git', ['fast-import', '--quiet'], { cwd: root, env, input: stream });
+    for (let i = 0; i < 300; i++) writeFileSync(join(root, `f${String(i).padStart(3, '0')}.txt`), 'b\n');
+    writeFileSync(join(root, 'long.js'), `${'y'.repeat(5000)}\n`);
+    for (let i = 0; i < 150; i++) writeFileSync(join(root, `u${String(i).padStart(3, '0')}.txt`), `new ${i}\n`);
+
+    // A re-read takes the list and the counts, no diff.
+    execs = [];
+    await open();
+    const git = gitData(state).git;
+    assert.equal(git.files.length, 451, 'every changed file is listed');
+    assert.ok(!execs.some((args) => / diff --no-color /.test(args)), 'no diff is read with the list');
+    assert.equal(panel('git').title(), 'GIT  master  ±451');
+
+    // The diff panel reads the diffs of the files it draws, and only those.
+    const diff = panel('gitdiff');
+    const read = next();
+    assert.match(frame(diff).join('\n'), /f000\.txt reading…/);
+    await read;
+    const diffs = gitData(state).diffs;
+    assert.ok(diffs.size > 0 && diffs.size < 10, `read ${diffs.size} diffs`);
+    assert.match(frame(diff).join('\n'), /f000\.txt \+1 -1/);
+    // An untracked file far down the list: its diff is made from its contents once drawn.
+    pickGitFile(state, 'u149.txt');
+    const untracked = next();
+    frame(diff);
+    await untracked;
+    assert.match(frame(diff).join('\n'), /untracked file[\s\S]* 1 new 149/);
+
+    // A line of 5000 characters is drawn in pieces; the end of it is reached by scrolling.
+    pickGitFile(state, 'long.js');
+    const long = next();
+    frame(diff, 200, 12);
+    await long;
+    let rows = frame(diff, 200, 12).join('\n');
+    assert.match(rows, /long\.js \+1 -1/);
+    diff.scroll.scrollToEnd();
+    rows = frame(diff, 200, 12);
+    // The last row: the line's last characters, then blank to the scrollbar.
+    assert.match(rows.at(-1), /y {2,}[│┃]$/, 'the end of the long line');
+
+    // The history: LOG_PAGE commits, and more once its last line is drawn.
+    const log = panel('gitlog');
+    assert.equal(gitData(state).git.log.filter((line) => line.includes('*')).length, LOG_PAGE);
+    log.scroll.scrollToEnd();
+    const more = next();
+    frame(log);
+    await more;
+    assert.equal(gitData(state).git.log.filter((line) => line.includes('*')).length, LOG_PAGE + 6, 'every commit, once scrolled to the end');
+    assert.equal(gitData(state).git.logMore, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+  console.log('git panel assertions passed');
+}

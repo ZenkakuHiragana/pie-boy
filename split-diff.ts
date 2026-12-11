@@ -22,11 +22,13 @@
  * - A code line longer than its column (a pane, or the one column) wraps onto
  *   the next screen lines instead of being cut (pi-tidy cuts it). Text is lost
  *   only in a panel too narrow for the line number and a character of code (a
- *   few columns), past MAX_DIFF_LINE_BYTES of one line, where state/git.ts
- *   cuts it on reading, and past about MAX_SECTION_LINES screen lines of one file,
- *   where the rest is only counted.
- * - Each side of a file is highlighted in one call (pi-tidy highlights line by
- *   line; one call is about twice as fast, and a file has many lines).
+ *   few columns).
+ * - A diff is drawn in parts (diffParts, drawDiffPart) that a list draws as they
+ *   come on screen, so that a frame costs the lines on screen, however long the
+ *   diff: the heading, then each row,
+ *   and a line longer than PIECE graphemes in pieces of PIECE. Each part is
+ *   highlighted alone, line by line as pi-tidy does; a construct over several lines
+ *   (a block comment, a template string) is coloured as if each line stood alone.
  */
 
 import { getLanguageFromPath, highlightCode, type Theme } from "@earendil-works/pi-coding-agent";
@@ -35,14 +37,8 @@ import { backgroundAnsi, type Color, colorToRgb, rgbColor, truncateToWidth, visi
 /** Blank cells on each side of the panes. */
 const PAD = 1;
 const SEPARATOR = " │ ";
-/**
- * About the screen lines of code drawn for one file (see rowsWithin: the first row is
- * drawn however long, and the heading lines are not counted); the diff lines after them
- * are counted in the "more diff lines not shown" line. More than this is too much to
- * read in a panel, and a file of many long lines would stop the screen while it is
- * wrapped and highlighted.
- */
-const MAX_SECTION_LINES = 10_000;
+/** Graphemes of a code line drawn in one part; a longer line is drawn in pieces of this many. */
+const PIECE = 2048;
 /** When a pane would have fewer columns of code than this, the diff is drawn in one column. */
 const MIN_CONTENT_WIDTH = 80;
 const TAB = "    ";
@@ -51,8 +47,6 @@ const TAB = "    ";
 export interface DiffSection {
   path: string;
   lines: readonly string[];
-  /** Lines of the section left out at its end. */
-  omitted?: number;
 }
 
 interface Cell {
@@ -213,28 +207,6 @@ function buildPalette(theme: Theme): Palette {
  * Highlighted text of every cell, one highlighter call for each side. A side
  * whose highlighted lines do not come back one for one is left plain.
  */
-function highlightCells(filePath: string, rows: readonly Row[]): Map<Cell, string> {
-  const out = new Map<Cell, string>();
-  let language: string | undefined;
-  try {
-    language = getLanguageFromPath(filePath);
-  } catch {
-    language = undefined;
-  }
-  if (!language) return out;
-  for (const side of ["left", "right"] as const) {
-    const cells = rows.flatMap((row) => (row[side] ? [row[side]!] : []));
-    if (!cells.length) continue;
-    try {
-      const lines = highlightCode(cells.map((cell) => cell.text).join("\n"), language);
-      if (lines.length !== cells.length) continue;
-      cells.forEach((cell, index) => out.set(cell, lines[index]!));
-    } catch {
-      // Plain text.
-    }
-  }
-  return out;
-}
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -468,6 +440,7 @@ function renderCellLines(
   palette: Palette,
   chunks: readonly Chunk[],
   height = chunks.length,
+  numbered = true,
 ): string[] {
   const changed = cell.changed;
   const fg = !changed ? palette.contextFg : kind === "add" ? palette.addedFg : palette.removedFg;
@@ -477,7 +450,7 @@ function renderCellLines(
   for (let index = 0; index < height; index++) {
     const chunk = chunks[index] ?? { text: "", width: 0 };
     const code = chunk.width <= content ? chunk.text + " ".repeat(content - chunk.width) : truncateToWidth(chunk.text, content, "", true);
-    const label = index === 0 ? String(cell.num).padStart(numWidth) : " ".repeat(numWidth);
+    const label = index === 0 && numbered ? String(cell.num).padStart(numWidth) : " ".repeat(numWidth);
     // Bar first, then the number: the marker sits in its own column, so the
     // digits line up down the pane and the bar reads as a margin, wrapped lines included.
     const line = `${bar}${changed ? "▌" : " "}\x1b[39m ${fg}${label}\x1b[39m ${code}`;
@@ -514,122 +487,225 @@ function renderHeading(path: string, add: number, remove: number, width: number,
   return truncateToWidth(`${" ".repeat(PAD)}${prefix} ${graph}`, width);
 }
 
-/**
- * Render one file's diff for a panel `width` columns wide: a heading, the header
- * lines worth showing, then two panes (old | new), or one column when the panes
- * would be too narrow. Every line is at most `width` columns wide; a long code line
- * takes several.
- */
-export function renderDiffSection(section: DiffSection, width: number, theme: Theme): string[] {
+// ── parts ───────────────────────────────────────────────────────────────────
+
+/** A file's diff, parsed once: its rows, the header lines worth showing, its counts. */
+export interface ParsedDiff {
+  path: string;
+  rows: Row[];
+  notes: string[];
+  numWidth: number;
+  added: number;
+  removed: number;
+  language?: string;
+}
+
+const parsed = new WeakMap<DiffSection, ParsedDiff>();
+
+export function parseDiff(section: DiffSection): ParsedDiff {
+  let diff = parsed.get(section);
+  if (diff) return diff;
   const { rows, notes } = parseSection(section.lines);
-  const palette = buildPalette(theme);
-  const label = (text: string) => `${palette.contextFg}${text}\x1b[39m`;
   let added = 0;
   let removed = 0;
   for (const row of rows) {
     if (row.left?.changed) removed++;
     if (row.right?.changed) added++;
   }
-  const lines: string[] = [renderHeading(sanitize(section.path), added, removed, width, palette, theme)];
-  for (const note of notes) lines.push(truncateToWidth(`${" ".repeat(PAD)}${label(note)}`, width));
+  let language: string | undefined;
+  try {
+    language = getLanguageFromPath(section.path);
+  } catch {
+    language = undefined;
+  }
+  diff = { path: sanitize(section.path), rows, notes, numWidth: numberWidth(rows), added, removed, language };
+  parsed.set(section, diff);
+  return diff;
+}
 
-  let hidden = 0;
-  if (rows.length) {
-    const numWidth = numberWidth(rows);
-    const lay = layout(width, numWidth);
-    // The width of the code: in a pane, or in the one column.
-    const content = lay ? lay.content : Math.max(1, width - PAD * 2 - numWidth - 3);
-    const shown = rowsWithin(rows, lay !== null, content);
-    for (const row of rows.slice(shown.length)) hidden += diffLinesOf(row);
-    const highlighted = highlightCells(section.path, shown);
-    const skip = (row: Row) => truncateToWidth(`${" ".repeat(PAD)}${label(row.heading ? `… ${row.heading}` : "…")}`, width);
-    if (lay) {
-      const separator = `${palette.contextFg}${SEPARATOR}\x1b[39m`;
-      lines.push(
-        pad(
-          `${" ".repeat(PAD)}  ${label("old".padStart(lay.numWidth))} ${" ".repeat(lay.content)}${separator}  ${label("new".padStart(lay.numWidth))}`,
-          width,
-        ),
-      );
-      for (const row of shown) {
-        if (row.kind === "skip") {
-          lines.push(skip(row));
-          continue;
-        }
-        const emphasis = emphasisOf(row);
-        const leftKind = row.left?.changed ? "remove" : "context";
-        const rightKind = row.right?.changed ? "add" : "context";
-        const leftChunks = row.left ? cellChunks(row.left, leftKind, lay.content, palette, highlighted, emphasis.left) : [];
-        const rightChunks = row.right ? cellChunks(row.right, rightKind, lay.content, palette, highlighted, emphasis.right) : [];
-        const height = Math.max(leftChunks.length, rightChunks.length);
-        // The other pane has nothing on this row: keep the cell blank so the two columns stay aligned.
-        // A cell line is exactly lay.pane wide (bar, space, number, space, code), so the row needs no measuring.
-        const blank = Array<string>(height).fill(" ".repeat(lay.pane));
-        const left = row.left ? renderCellLines(row.left, leftKind, lay.numWidth, lay.content, palette, leftChunks, height) : blank;
-        const right = row.right ? renderCellLines(row.right, rightKind, lay.numWidth, lay.content, palette, rightChunks, height) : blank;
-        const end = " ".repeat(width - PAD - 2 * lay.pane - SEPARATOR.length);
-        for (let index = 0; index < height; index++) lines.push(`${" ".repeat(PAD)}${left[index]}${separator}${right[index]}${end}`);
+/**
+ * One part of a diff as a list draws it: the heading with the header lines, the
+ * "old | new" line over two panes, a skip between hunks, a row of two panes, or a cell
+ * in one column; `piece` is which PIECE of a long line.
+ */
+export type DiffPart =
+  | { kind: "heading"; diff: ParsedDiff }
+  | { kind: "columns"; diff: ParsedDiff }
+  | { kind: "skip"; diff: ParsedDiff; row: Row }
+  | { kind: "row"; diff: ParsedDiff; row: Row; piece: number }
+  | { kind: "cell"; diff: ParsedDiff; cell: Cell; cellKind: CellKind; emphasis?: { start: number; end: number }; piece: number };
+
+const partsMade = new WeakMap<ParsedDiff, { split: boolean; parts: DiffPart[] }>();
+
+/** Whether a diff is drawn in two panes at this width, rather than one column. */
+function splitAt(diff: ParsedDiff, width: number): boolean {
+  return layout(width, diff.numWidth) !== null;
+}
+
+/**
+ * The parts of a diff at a panel width: two panes, or one column when the panes would
+ * be too narrow. The same array while the diff and the way it is drawn stay the same.
+ */
+export function diffParts(diff: ParsedDiff, width: number): readonly DiffPart[] {
+  const split = splitAt(diff, width);
+  const made = partsMade.get(diff);
+  if (made?.split === split) return made.parts;
+  const parts: DiffPart[] = [{ kind: "heading", diff }];
+  if (split && diff.rows.length) parts.push({ kind: "columns", diff });
+  const cell = (cell: Cell, cellKind: CellKind, emphasis: { start: number; end: number } | undefined) => {
+    for (let piece = 0; piece < piecesOf(cell).length; piece++) parts.push({ kind: "cell", diff, cell, cellKind, emphasis, piece });
+  };
+  if (split) {
+    for (const row of diff.rows) {
+      if (row.kind === "skip") parts.push({ kind: "skip", diff, row });
+      else {
+        const pieces = Math.max(row.left ? piecesOf(row.left).length : 0, row.right ? piecesOf(row.right).length : 0, 1);
+        for (let piece = 0; piece < pieces; piece++) parts.push({ kind: "row", diff, row, piece });
       }
-    } else {
-      // One column, as a unified diff: the lines of a change that are removed, then the
-      // ones that are added. Consecutive changed rows are one change: git separates two
-      // changes with a context line or a hunk header, and parseSection pairs a change's
-      // removed and added lines into its rows.
-      const addCell = (cell: Cell, kind: CellKind, emphasis: { start: number; end: number } | undefined) => {
-        const chunks = cellChunks(cell, kind, content, palette, highlighted, emphasis);
-        for (const line of renderCellLines(cell, kind, numWidth, content, palette, chunks)) lines.push(pad(`${" ".repeat(PAD)}${line}`, width));
-      };
-      let change: Row[] = [];
-      const flush = () => {
-        const emphases = change.map(emphasisOf);
-        for (const [index, row] of change.entries()) if (row.left) addCell(row.left, "remove", emphases[index]!.left);
-        for (const [index, row] of change.entries()) if (row.right) addCell(row.right, "add", emphases[index]!.right);
-        change = [];
-      };
-      for (const row of shown) {
-        if (row.kind === "row" && rowIsChanged(row)) {
-          change.push(row);
-          continue;
-        }
-        flush();
-        if (row.kind === "skip") lines.push(skip(row));
-        else if (row.left) addCell(row.left, "context", undefined);
+    }
+  } else {
+    // One column, as a unified diff: the lines of a change that are removed, then the
+    // ones that are added. Consecutive changed rows are one change: git separates two
+    // changes with a context line or a hunk header, and parseSection pairs a change's
+    // removed and added lines into its rows.
+    let change: Row[] = [];
+    const flush = () => {
+      for (const row of change) if (row.left) cell(row.left, "remove", emphasisOfRow(row).left);
+      for (const row of change) if (row.right) cell(row.right, "add", emphasisOfRow(row).right);
+      change = [];
+    };
+    for (const row of diff.rows) {
+      if (row.kind === "row" && rowIsChanged(row)) {
+        change.push(row);
+        continue;
       }
       flush();
+      if (row.kind === "skip") parts.push({ kind: "skip", diff, row });
+      else if (row.left) cell(row.left, "context", undefined);
+    }
+    flush();
+  }
+  partsMade.set(diff, { split, parts });
+  return parts;
+}
+
+const pieces = new WeakMap<Cell, string[]>();
+
+/** A cell's text in pieces of at most PIECE graphemes; one piece for most lines. */
+function piecesOf(cell: Cell): string[] {
+  let made = pieces.get(cell);
+  if (made) return made;
+  const text = cell.text;
+  if (text.length <= PIECE) made = [text];
+  else if (ASCII.test(text)) {
+    made = [];
+    for (let at = 0; at < text.length; at += PIECE) made.push(text.slice(at, at + PIECE));
+  } else {
+    const all = splitGraphemes(text);
+    made = [];
+    for (let at = 0; at < all.length; at += PIECE) made.push(all.slice(at, at + PIECE).join(""));
+  }
+  pieces.set(cell, made);
+  return made;
+}
+
+const emphases = new WeakMap<Row, ReturnType<typeof emphasisOf>>();
+
+function emphasisOfRow(row: Row): ReturnType<typeof emphasisOf> {
+  let found = emphases.get(row);
+  if (!found) emphases.set(row, (found = emphasisOf(row)));
+  return found;
+}
+
+/** The emphasis of a whole line, in graphemes of piece `piece`; none when it is outside the piece. */
+function emphasisIn(emphasis: { start: number; end: number } | undefined, piece: number, length: number): { start: number; end: number } | undefined {
+  if (!emphasis) return undefined;
+  const start = Math.max(0, emphasis.start - piece * PIECE);
+  const end = Math.min(length, emphasis.end - piece * PIECE);
+  return start < end ? { start, end } : undefined;
+}
+
+const palettes = new WeakMap<Theme, Palette>();
+
+function paletteOf(theme: Theme): Palette {
+  let palette = palettes.get(theme);
+  if (!palette) palettes.set(theme, (palette = buildPalette(theme)));
+  return palette;
+}
+
+/** Piece `piece` of a cell's line, as a cell of its own, and its graphemes. */
+function pieceCell(cell: Cell, piece: number): { cell: Cell; length: number } | undefined {
+  const text = piecesOf(cell)[piece];
+  if (text === undefined) return undefined;
+  const length = ASCII.test(text) ? text.length : splitGraphemes(text).length;
+  return { cell: { num: cell.num, text, changed: cell.changed }, length };
+}
+
+/** A piece of code highlighted on its own, by the diff's language. */
+function highlighted(diff: ParsedDiff, cell: Cell): ReadonlyMap<Cell, string> {
+  if (!diff.language) return new Map();
+  try {
+    const [line] = highlightCode(cell.text, diff.language);
+    return line === undefined ? new Map() : new Map([[cell, line]]);
+  } catch {
+    return new Map();
+  }
+}
+
+/** The screen lines of a part at a panel width; every line at most `width` columns wide. */
+export function drawDiffPart(part: DiffPart, width: number, theme: Theme): string[] {
+  const { diff } = part;
+  const palette = paletteOf(theme);
+  const label = (text: string) => `${palette.contextFg}${text}\x1b[39m`;
+  switch (part.kind) {
+    case "heading": {
+      const lines = [renderHeading(diff.path, diff.added, diff.removed, width, palette, theme)];
+      for (const note of diff.notes) lines.push(truncateToWidth(`${" ".repeat(PAD)}${label(note)}`, width));
+      return lines;
+    }
+    case "columns": {
+      const lay = layout(width, diff.numWidth);
+      if (!lay) return [];
+      const separator = `${palette.contextFg}${SEPARATOR}\x1b[39m`;
+      return [pad(`${" ".repeat(PAD)}  ${label("old".padStart(lay.numWidth))} ${" ".repeat(lay.content)}${separator}  ${label("new".padStart(lay.numWidth))}`, width)];
+    }
+    case "skip":
+      return [truncateToWidth(`${" ".repeat(PAD)}${label(part.row.heading ? `… ${part.row.heading}` : "…")}`, width)];
+    case "row": {
+      const lay = layout(width, diff.numWidth);
+      if (!lay) return [];
+      const { row, piece } = part;
+      const emphasis = emphasisOfRow(row);
+      const side = (cell: Cell | undefined, kind: CellKind, whole: { start: number; end: number } | undefined) => {
+        const one = cell && pieceCell(cell, piece);
+        if (!cell || !one) return undefined;
+        const chunks = cellChunks(one.cell, kind, lay.content, palette, highlighted(diff, one.cell), emphasisIn(whole, piece, one.length));
+        return { cell: one.cell, kind, chunks };
+      };
+      const left = side(row.left, row.left?.changed ? "remove" : "context", emphasis.left);
+      const right = side(row.right, row.right?.changed ? "add" : "context", emphasis.right);
+      const height = Math.max(left?.chunks.length ?? 0, right?.chunks.length ?? 0, 1);
+      const separator = `${palette.contextFg}${SEPARATOR}\x1b[39m`;
+      // The other pane has nothing on this row: keep the cell blank so the two columns stay aligned.
+      const blank = Array<string>(height).fill(" ".repeat(lay.pane));
+      const draw = (one: typeof left) => (one ? renderCellLines(one.cell, one.kind, lay.numWidth, lay.content, palette, one.chunks, height, piece === 0) : blank);
+      const leftLines = draw(left);
+      const rightLines = draw(right);
+      const end = " ".repeat(width - PAD - 2 * lay.pane - SEPARATOR.length);
+      const lines: string[] = [];
+      for (let index = 0; index < height; index++) lines.push(`${" ".repeat(PAD)}${leftLines[index]}${separator}${rightLines[index]}${end}`);
+      return lines;
+    }
+    case "cell": {
+      const content = Math.max(1, width - PAD * 2 - diff.numWidth - 3);
+      const one = pieceCell(part.cell, part.piece);
+      if (!one) return [];
+      const chunks = cellChunks(one.cell, part.cellKind, content, palette, highlighted(diff, one.cell), emphasisIn(part.emphasis, part.piece, one.length));
+      return renderCellLines(one.cell, part.cellKind, diff.numWidth, content, palette, chunks, chunks.length, part.piece === 0).map((line) => pad(`${" ".repeat(PAD)}${line}`, width));
     }
   }
-  const more = hidden + (section.omitted ?? 0);
-  if (more) lines.push(truncateToWidth(`${" ".repeat(PAD)}${label(`… ${more} more diff lines not shown`)}`, width));
-  return lines;
 }
 
 function rowIsChanged(row: Row): boolean {
   return !!(row.left?.changed || row.right?.changed);
-}
-
-/** Lines of the git diff a row stands for: each side of a change, one for an unchanged line, none for a skip. */
-function diffLinesOf(row: Row): number {
-  if (row.kind === "skip") return 0;
-  return rowIsChanged(row) ? Number(row.left !== undefined) + Number(row.right !== undefined) : 1;
-}
-
-/**
- * The first rows, as many as take at most MAX_SECTION_LINES screen lines (at least one
- * row). The lines are counted from the plain text, before any highlighting, as
- * renderDiffSection lays the rows out (a row of two panes is as high as its higher
- * side; in one column a change takes both its sides, an unchanged line one); a change
- * there has to change this too. Wrapping and highlighting then cost only the rows
- * drawn. The count leaves out the cut of a wide character at a wrap, so it can come
- * out a little short.
- */
-function rowsWithin(rows: readonly Row[], split: boolean, content: number): readonly Row[] {
-  const height = (cell: Cell | undefined) => (cell ? Math.max(1, Math.ceil(visibleWidth(cell.text) / content)) : 0);
-  let total = 0;
-  for (const [index, row] of rows.entries()) {
-    if (row.kind === "skip") total += 1;
-    else if (split) total += Math.max(height(row.left), height(row.right));
-    else total += rowIsChanged(row) ? height(row.left) + height(row.right) : height(row.left);
-    if (total > MAX_SECTION_LINES && index > 0) return rows.slice(0, index);
-  }
-  return rows;
 }

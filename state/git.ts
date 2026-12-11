@@ -1,15 +1,15 @@
 /**
  * The git snapshot the git panels show, read through Pi's exec.
  *
- * readGit reads the whole output of `git diff` (pi.exec gathers all of it) and
- * keeps the first MAX_FILE_DIFF_LINES lines of each file, its lines after the first
- * hunk header cut at MAX_DIFF_LINE_BYTES. It runs while a git panel is shown, every
- * few seconds and after edits. Untracked files are read up to UNTRACKED_BYTES each
- * (which bounds their lines as well), and only when their size or time changed.
+ * readGit reads the changed files (`git status`), their line counts (`git diff
+ * --numstat`) and the history. It runs while a git panel is shown, every few seconds
+ * and after edits. readDiffs reads the diffs of some files, those a panel draws, so
+ * that a refresh costs what is on screen rather than the size of every change: `git diff` limited to their paths,
+ * and the contents of untracked files, read again only when their size or time changed.
  *
  * readLineCounts reads only the line counts, for STATUS's DIFF card.
  */
-import { open, stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { sanitize, type Versioned } from "./core.ts";
@@ -21,6 +21,8 @@ export interface GitFile {
   path: string;
   /** The path as git gave it, which tells files apart; never drawn. */
   gitPath: string;
+  /** The path a renamed or copied file had, as git gave it. */
+  origGitPath?: string;
   added?: number;
   removed?: number;
 }
@@ -35,29 +37,27 @@ export interface GitDiffFile {
   /** The path as git gave it, as GitFile.gitPath; never drawn. */
   gitPath: string;
   lines: string[];
-  /** Lines of the file's diff left out after MAX_FILE_DIFF_LINES. */
-  omitted?: number;
   /** Size and modification time of an untracked file when it was read. */
   stamp?: string;
-  /** Lines of an untracked text file that was read whole and is shown whole. */
+  /** Lines of an untracked text file. */
   added?: number;
 }
 
 export interface GitSnapshot {
   branch?: string;
   files: GitFile[];
-  /**
-   * Diff against HEAD (the empty tree before the first commit), split by file,
-   * then the untracked files. A file whose diff did not change keeps the same
-   * object from one snapshot to the next, so its rendering can be reused.
-   */
-  diff: GitDiffFile[];
+  /** What the diffs are taken against: HEAD, or the empty tree before the first commit. */
+  base?: string;
+  /** The root of the working tree, where untracked files are read. */
+  root?: string;
   /** Commit of HEAD; none before the first commit. */
   head?: string;
-  /** `git log --graph` of the last LOG_COMMITS commits. */
+  /** `git log --graph` of the latest commits, as many as were asked for. */
   log?: string[];
+  /** The number of commits `log` was read for. */
+  logCommits?: number;
   /** There are older commits than those in `log`. */
-  logCut?: boolean;
+  logMore?: boolean;
   logError?: string;
   /** Why line counts or the diff could not be read, when `git status` itself worked. */
   diffError?: string;
@@ -65,22 +65,8 @@ export interface GitSnapshot {
   updatedAt?: number;
 }
 
-/** Changed files the file list shows at most. */
-const MAX_LISTED_FILES = 500;
-/** Lines of one file's diff kept at most. */
-const MAX_FILE_DIFF_LINES = 2000;
-/**
- * UTF-8 bytes of one line of `git diff` output kept at most (64 KiB, where lazygit cuts
- * too); a longer line (minified code, data) keeps what fits and gets "…" after it.
- * Such a line is too long to read on screen anyway, and wrapping and drawing all of it
- * would take long. Tabs are counted as one byte here and drawn as four columns later.
- */
-const MAX_DIFF_LINE_BYTES = 64 * 1024;
-/** Untracked files read at most, and bytes read of each. */
-export const MAX_UNTRACKED = 100;
-const UNTRACKED_BYTES = 64 * 1024;
-/** Commits read for the history. */
-export const LOG_COMMITS = 40;
+/** Commits the history reads at first, and more each time it is scrolled to its end. */
+export const LOG_PAGE = 200;
 const GIT_TIMEOUT_MS = 5000;
 
 /** Lines added and removed. */
@@ -92,6 +78,10 @@ export interface GitLines {
 /** What the git panels show: the last snapshot and the file picked in the list; and STATUS's line counts. */
 export interface GitData extends Versioned {
   git: GitSnapshot;
+  /** The diffs read so far, by gitPath, with the snapshot (its updatedAt) they were read for. */
+  diffs: Map<string, { file: GitDiffFile; at: number | undefined }>;
+  /** Commits the history is to show. */
+  logCommits: number;
   /** The gitPath of the file whose diff the git panels show; none shows every file. */
   gitPick?: string;
   /** The last readLineCounts; none before it, or when git could not tell. */
@@ -99,20 +89,15 @@ export interface GitData extends Versioned {
 }
 
 /**
- * Store a git snapshot. A picked file that the file list no longer shows (it is no
- * longer changed, or past MAX_LISTED_FILES) is unpicked, since the list no longer
- * offers it.
+ * Store a git snapshot. A picked file that is no longer changed is unpicked, since
+ * the list no longer offers it; the diffs of files no longer changed are dropped.
  */
 export function setGit(data: GitData, snapshot: GitSnapshot): void {
   data.git = snapshot;
-  if (snapshot.error || data.gitPick === undefined) return;
-  if (listedFiles(snapshot).some((file) => file.gitPath === data.gitPick)) return;
-  pickGitFile(data, undefined);
-}
-
-/** The files the file list shows: the first MAX_LISTED_FILES. A file is picked among these. */
-export function listedFiles(snapshot: GitSnapshot): readonly GitFile[] {
-  return snapshot.files.slice(0, MAX_LISTED_FILES);
+  if (snapshot.error) return;
+  const changed = new Set(snapshot.files.map((file) => file.gitPath));
+  for (const path of data.diffs.keys()) if (!changed.has(path)) data.diffs.delete(path);
+  if (data.gitPick !== undefined && !changed.has(data.gitPick)) pickGitFile(data, undefined);
 }
 
 /** Show the diff of one file (by its gitPath), or of every file (`undefined`). */
@@ -135,29 +120,25 @@ function failure(result: ExecResult, what: string): string {
 }
 
 /**
- * Read the branch, the changed files with their line counts, the diff against
- * HEAD (the empty tree before the first commit), the untracked files and the
- * history, through Pi's exec. `previous` is the snapshot shown now: files whose
- * diff did not change keep its objects, untracked files are read again only
- * when their size or time changed, and the history is read again only when
- * `freshLog` is set or HEAD or the branch line changed.
- * `--no-optional-locks` keeps the periodic refresh from taking the index lock
+ * Read the changed files, their line counts and the history (`logCommits` commits; the
+ * history of `previous` is kept unless HEAD, the branch or the count changed, or
+ * `freshLog`). Git runs without optional locks, so that it does not take the index lock
  * that the user's own git commands may need.
  */
 export async function readGit(
   pi: ExtensionAPI,
   cwd: string,
   signal: AbortSignal,
-  previous?: GitSnapshot,
-  freshLog = false,
+  previous: GitSnapshot | undefined,
+  freshLog: boolean,
+  logCommits: number,
 ): Promise<GitSnapshot> {
   const git = gitIn(pi, cwd, signal);
   // -z gives paths without C-style quoting (a path with a space is quoted otherwise).
   const status = await git(["status", "--porcelain=v1", "-b", "-z"]);
-  if (failed(status)) return { files: [], diff: [], error: failure(status, "git status"), updatedAt: Date.now() };
+  if (failed(status)) return { files: [], error: failure(status, "git status"), updatedAt: Date.now() };
   const records = status.stdout.split("\0");
   const files: GitFile[] = [];
-  const untracked: GitFile[] = [];
   let branch: string | undefined;
   for (let index = 0; index < records.length; index++) {
     const record = records[index]!;
@@ -169,23 +150,22 @@ export async function readGit(
     const code = record.slice(0, 2);
     const gitPath = record.slice(3);
     const file: GitFile = { status: code, path: pathText(gitPath), gitPath };
-    files.push(file);
-    if (code === "??") untracked.push(file);
     // A rename or copy is followed by a record holding the original path.
-    if (code[0] === "R" || code[0] === "C") index++;
+    if (code[0] === "R" || code[0] === "C") file.origGitPath = records[++index] || undefined;
+    files.push(file);
   }
-  const snapshot: GitSnapshot = { branch, files, diff: [], updatedAt: Date.now() };
+  const snapshot: GitSnapshot = { branch, files, updatedAt: Date.now() };
 
   const found = await diffBase(git);
   if ("error" in found) {
     snapshot.diffError = found.error;
     return snapshot;
   }
-  const { base } = found;
+  snapshot.base = found.base;
   if (found.head) snapshot.head = found.head;
-  await readLog(snapshot, git, previous, freshLog);
+  await readLog(snapshot, git, previous, freshLog, logCommits);
 
-  const numstat = await git(["diff", "--numstat", "-z", base]);
+  const numstat = await git(["diff", "--numstat", "-z", found.base]);
   if (failed(numstat)) {
     snapshot.diffError = failure(numstat, "git diff --numstat");
     return snapshot;
@@ -195,18 +175,53 @@ export async function readGit(
     const count = counts.get(file.gitPath);
     if (count) [file.added, file.removed] = count;
   }
-  const patch = await git(["diff", "--no-color", "--no-ext-diff", base]);
-  if (failed(patch)) {
-    snapshot.diffError = failure(patch, "git diff");
-    return snapshot;
+  if (files.some((file) => file.status === "??")) {
+    const top = await git(["rev-parse", "--show-toplevel"]);
+    if (!failed(top)) snapshot.root = top.stdout.trim();
   }
-  const kept = new Map((previous?.diff ?? []).map((file) => [file.gitPath, file]));
-  snapshot.diff = splitByFile(patch.stdout).map((file) => {
-    const old = kept.get(file.gitPath);
-    return old && !old.stamp && old.omitted === file.omitted && sameLines(old.lines, file.lines) ? old : file;
-  });
-  if (untracked.length) await readUntracked(snapshot, untracked, git, kept);
   return snapshot;
+}
+
+/** Paths given to one `git diff`, so that its command line stays short (Windows takes 32K characters). */
+const DIFF_PATHS = 200;
+
+/**
+ * The diffs of some changed files of `snapshot`, against its base: tracked files from
+ * `git diff` limited to their paths, untracked ones made from their contents, every line
+ * added. A file whose diff is what `kept` holds keeps that object, so that its
+ * rendering can be reused. A file without a diff (a change of mode only) gets one
+ * without lines.
+ */
+export async function readDiffs(
+  pi: ExtensionAPI,
+  cwd: string,
+  signal: AbortSignal,
+  snapshot: GitSnapshot,
+  files: readonly GitFile[],
+  kept: ReadonlyMap<string, GitDiffFile>,
+): Promise<GitDiffFile[]> {
+  const git = gitIn(pi, cwd, signal);
+  const out: GitDiffFile[] = [];
+  const keep = (file: GitDiffFile): GitDiffFile => {
+    const old = kept.get(file.gitPath);
+    return old && old.stamp === file.stamp && sameLines(old.lines, file.lines) ? old : file;
+  };
+  const tracked = files.filter((file) => file.status !== "??");
+  for (let from = 0; from < tracked.length && snapshot.base; from += DIFF_PATHS) {
+    const some = tracked.slice(from, from + DIFF_PATHS);
+    const paths = some.flatMap((file) => (file.origGitPath ? [file.origGitPath, file.gitPath] : [file.gitPath]));
+    // The paths are taken as they are, not as patterns.
+    const patch = await git(["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", snapshot.base, "--", ...paths]);
+    if (failed(patch)) {
+      const why = failure(patch, "git diff");
+      for (const file of some) out.push({ path: file.path, gitPath: file.gitPath, lines: [`diff --git a/${file.path} b/${file.path}`, `diff unavailable: ${why}`] });
+      continue;
+    }
+    const sections = new Map(splitByFile(patch.stdout).map((section) => [section.gitPath, section]));
+    for (const file of some) out.push(keep(sections.get(file.gitPath) ?? { path: file.path, gitPath: file.gitPath, lines: [] }));
+  }
+  for (const file of files.filter((each) => each.status === "??")) out.push(await untrackedFile(snapshot, file, kept));
+  return out;
 }
 
 type Git = (args: string[]) => Promise<ExecResult>;
@@ -254,16 +269,17 @@ function sameLines(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((line, index) => line === b[index]);
 }
 
-/** The history: read again when asked, or when HEAD or the branch line changed; otherwise kept. */
-async function readLog(snapshot: GitSnapshot, git: Git, previous: GitSnapshot | undefined, fresh: boolean): Promise<void> {
+/** The history: read again when asked, or when HEAD, the branch line or the count changed; otherwise kept. */
+async function readLog(snapshot: GitSnapshot, git: Git, previous: GitSnapshot | undefined, fresh: boolean, commits: number): Promise<void> {
   if (!snapshot.head) return;
-  if (!fresh && previous?.log && previous.head === snapshot.head && previous.branch === snapshot.branch) {
+  if (!fresh && previous?.log && previous.head === snapshot.head && previous.branch === snapshot.branch && previous.logCommits === commits) {
     snapshot.log = previous.log;
-    snapshot.logCut = previous.logCut;
+    snapshot.logCommits = previous.logCommits;
+    snapshot.logMore = previous.logMore;
     return;
   }
   // One commit more, to tell whether there are older ones.
-  const log = await git(["log", "--graph", "--oneline", "--decorate", "--no-color", "-n", String(LOG_COMMITS + 1)]);
+  const log = await git(["log", "--graph", "--oneline", "--decorate", "--no-color", "-n", String(commits + 1)]);
   if (failed(log)) {
     snapshot.logError = failure(log, "git log");
     return;
@@ -271,78 +287,42 @@ async function readLog(snapshot: GitSnapshot, git: Git, previous: GitSnapshot | 
   const lines = sanitize(log.stdout).split("\n").filter(Boolean);
   // A commit's line has its * in the graph, before any word character. The lines from
   // the extra commit's on are dropped.
-  const commits = lines.flatMap((line, index) => (/^[^*\w]*\*/.test(line) ? [index] : []));
-  snapshot.logCut = commits.length > LOG_COMMITS;
-  snapshot.log = snapshot.logCut ? lines.slice(0, commits[LOG_COMMITS]) : lines;
+  const starts = lines.flatMap((line, index) => (/^[^*\w]*\*/.test(line) ? [index] : []));
+  snapshot.logCommits = commits;
+  snapshot.logMore = starts.length > commits;
+  snapshot.log = snapshot.logMore ? lines.slice(0, starts[commits]) : lines;
 }
 
 /**
- * Diffs made from the contents of untracked files (git diff does not show
- * them): every line added. Reads at most MAX_UNTRACKED files and UNTRACKED_BYTES
- * of each, and keeps the previous diff of a file whose size and time did not
+ * The diff of an untracked file (git diff does not show them), made from its contents:
+ * every line added. `kept` keeps the diff of a file whose size and time did not
  * change. An untracked directory (git lists it, not its files) gets a note.
  */
-async function readUntracked(
-  snapshot: GitSnapshot,
-  untracked: readonly GitFile[],
-  git: Git,
-  kept: ReadonlyMap<string, GitDiffFile>,
-): Promise<void> {
-  const top = await git(["rev-parse", "--show-toplevel"]);
-  // Without the root the files cannot be read; each one's diff says why.
-  const unreadable = failed(top) ? failure(top, "git rev-parse") : undefined;
-  const root = top.stdout.trim();
-  for (const file of untracked.slice(0, MAX_UNTRACKED)) {
-    const { path, gitPath } = file;
-    const header = `diff --git a/${path} b/${path}`;
-    if (gitPath.endsWith("/")) {
-      snapshot.diff.push({ path, gitPath, lines: [header, "untracked directory"], stamp: "dir" });
-      continue;
-    }
-    if (unreadable !== undefined) {
-      snapshot.diff.push({ path, gitPath, lines: [header, `untracked file: ${unreadable}`] });
-      continue;
-    }
-    try {
-      const full = join(root, gitPath);
-      const info = await stat(full);
-      const stamp = `${info.size}:${info.mtimeMs}`;
-      const old = kept.get(gitPath);
-      const section = old?.stamp === stamp ? old : await untrackedDiff(full, { path, gitPath }, header, info.size, stamp);
-      if (section.added !== undefined) file.added = section.added;
-      snapshot.diff.push(section);
-    } catch (error) {
-      snapshot.diff.push({ path, gitPath, lines: [header, `untracked file: ${sanitize(String((error as Error)?.message ?? error))}`] });
-    }
+async function untrackedFile(snapshot: GitSnapshot, file: GitFile, kept: ReadonlyMap<string, GitDiffFile>): Promise<GitDiffFile> {
+  const { path, gitPath } = file;
+  const header = `diff --git a/${path} b/${path}`;
+  if (gitPath.endsWith("/")) return { path, gitPath, lines: [header, "untracked directory"], stamp: "dir" };
+  if (!snapshot.root) return { path, gitPath, lines: [header, "untracked file: the root of the working tree is unknown"] };
+  try {
+    const full = join(snapshot.root, gitPath);
+    const info = await stat(full);
+    const stamp = `${info.size}:${info.mtimeMs}`;
+    const old = kept.get(gitPath);
+    return old?.stamp === stamp ? old : await untrackedDiff(full, { path, gitPath }, header, stamp);
+  } catch (error) {
+    return { path, gitPath, lines: [header, `untracked file: ${sanitize(String((error as Error)?.message ?? error))}`] };
   }
 }
 
-const PARTIAL_NOTE = `untracked file, first ${UNTRACKED_BYTES / 1024} KiB shown`;
-
-async function untrackedDiff(full: string, paths: Pick<GitDiffFile, "path" | "gitPath">, header: string, size: number, stamp: string): Promise<GitDiffFile> {
-  const handle = await open(full, "r");
-  let bytes: Buffer;
-  try {
-    const buffer = Buffer.alloc(Math.min(size, UNTRACKED_BYTES));
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    bytes = buffer.subarray(0, bytesRead);
-  } finally {
-    await handle.close();
-  }
+async function untrackedDiff(full: string, paths: Pick<GitDiffFile, "path" | "gitPath">, header: string, stamp: string): Promise<GitDiffFile> {
+  const bytes = await readFile(full);
   // Git calls a file binary when its first 8000 bytes hold a NUL.
   if (bytes.subarray(0, 8000).includes(0)) return { ...paths, lines: [header, "untracked binary file"], stamp };
-  const partial = size > bytes.length;
-  const text = sanitize(bytes.toString("utf8"));
-  const body = text.split("\n");
+  const body = sanitize(bytes.toString("utf8")).split("\n");
   if (body.at(-1) === "") body.pop();
-  // A file cut at UNTRACKED_BYTES may end in the middle of a line; drop that line.
-  if (partial && body.length > 1) body.pop();
-  const lines = [header, partial ? PARTIAL_NOTE : "untracked file", `@@ -0,0 +1,${body.length} @@`, ...body.map((line) => `+${line}`)];
-  const omitted = Math.max(0, lines.length - MAX_FILE_DIFF_LINES);
-  if (omitted) lines.length = MAX_FILE_DIFF_LINES;
-  if (omitted) return { ...paths, lines, stamp, omitted };
-  // The line count needs every line: none when the file was cut at UNTRACKED_BYTES.
-  return { ...paths, lines, stamp, ...(partial ? {} : { added: body.length }) };
+  const lines = [header, "untracked file", `@@ -0,0 +1,${body.length} @@`];
+  for (const line of body) lines.push(`+${line}`);
+  return { ...paths, lines, stamp, added: body.length };
 }
 
 /**
@@ -372,13 +352,7 @@ function samePathOf(header: string): string {
   return rest === `a/${path} b/${path}` ? path : "";
 }
 
-/**
- * Split a unified diff into per-file sections of at most MAX_FILE_DIFF_LINES lines,
- * without control characters, each line after a file's first hunk header shortened
- * by cutLine. Only the lines kept are sliced out of the output and cleaned; the lines
- * after them in a file's hunks are only counted, so a large diff costs a scan for its
- * line breaks.
- */
+/** Split a unified diff into per-file sections, without control characters. */
 function splitByFile(output: string): GitDiffFile[] {
   const files: GitDiffFile[] = [];
   let current: GitDiffFile | undefined;
@@ -389,21 +363,12 @@ function splitByFile(output: string): GitDiffFile[] {
   for (let start = 0; start < output.length; ) {
     const found = output.indexOf("\n", start);
     const stop = found < 0 ? output.length : found;
-    const from = start;
+    const raw = output.slice(start, stop);
     start = stop + 1;
-    if (found < 0 && sanitize(output.slice(from)) === "") break;
-    const starts = output.startsWith("diff --git ", from);
-    if (!starts && (!current || (inHunk && current.lines.length >= MAX_FILE_DIFF_LINES))) {
-      if (current) current.omitted = (current.omitted ?? 0) + 1;
-      continue;
-    }
-    // The paths in the headers: shown from the cleaned line, told apart by the line as git
-    // gave it, so the lines before a file's first hunk header (and that header) are never
-    // shortened; later lines, hunk headers included, are. `inHunk` still holds the
-    // previous file's state on a `diff --git` line, hence `!starts`.
-    const raw = inHunk && !starts ? cutLine(output, from, stop) : output.slice(from, stop);
     const line = sanitize(raw);
-    if (starts) {
+    if (found < 0 && line === "") break;
+    // The paths in the headers: shown from the cleaned line, told apart by the line as git gave it.
+    if (raw.startsWith("diff --git ")) {
       current = { path: samePathOf(line), gitPath: samePathOf(raw), lines: [] };
       files.push(current);
       inHunk = false;
@@ -422,31 +387,9 @@ function splitByFile(output: string): GitDiffFile[] {
     } else if (line.startsWith("@@")) {
       inHunk = true;
     }
-    if (!current) continue;
-    if (current.lines.length < MAX_FILE_DIFF_LINES) current.lines.push(line);
-    else current.omitted = (current.omitted ?? 0) + 1;
+    current?.lines.push(line);
   }
   return files;
-}
-
-/**
- * The line from `from` to `stop`; when it is longer than MAX_DIFF_LINE_BYTES in UTF-8,
- * its first characters that fit, then "…". The bytes are counted only up to the cut,
- * so the rest of a line of megabytes is never read (Buffer.byteLength would read it
- * all). A character is never split (pi's truncateLine cuts UTF-16 units, so it can
- * leave half of a surrogate pair).
- */
-function cutLine(output: string, from: number, stop: number): string {
-  // A UTF-16 unit is at most 3 bytes in UTF-8, so a short line needs no counting.
-  if ((stop - from) * 3 <= MAX_DIFF_LINE_BYTES) return output.slice(from, stop);
-  let bytes = 0;
-  for (let end = from; end < stop; ) {
-    const code = output.codePointAt(end)!;
-    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-    if (bytes > MAX_DIFF_LINE_BYTES) return `${output.slice(from, end)}…`;
-    end += code >= 0x10000 ? 2 : 1;
-  }
-  return output.slice(from, stop);
 }
 
 /**
