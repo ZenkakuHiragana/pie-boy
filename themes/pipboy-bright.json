@@ -24,7 +24,7 @@
         "border": "phosphorMid",
         "borderAccent": "phosphorBright",
         "borderMuted": "phosphorLine",
-        "success": "phosphor",
+        "success": "phosphorBright",
         "error": "rad",
         "warning": "amber",
         "muted": "phosphorDim",
