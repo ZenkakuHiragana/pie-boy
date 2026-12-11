@@ -106,6 +106,19 @@ export default async function panelKeys() {
     labeled.list.key('l');
     labeled.list.cancel();
     assert.equal(labeled.list.typing(), false);
+    // TREE leaves a press to Pi's text selection; a click selects the row, and a
+    // second press on it soon after is a double click, taken so that it jumps.
+    let jumps = 0;
+    labeled.list.activate = () => { jumps++; };
+    const onRow = (type) => ({ type, button: 'left', x: 2, y: 1, width: 80, height: 10 });
+    assert.equal(labeled.list.handleMouse(onRow('press')), undefined);
+    assert.equal(labeled.list.handleMouse(onRow('click'))?.handled, true);
+    assert.equal(jumps, 0);
+    assert.equal(labeled.list.handleMouse(onRow('press'))?.handled, true);
+    assert.equal(jumps, 1);
+    assert.equal(labeled.list.handleMouse(onRow('click'))?.handled, true);
+    assert.equal(labeled.list.handleMouse(onRow('press')), undefined, 'a third press starts again');
+    assert.equal(jumps, 1);
   } finally { tui.setKeybindings(global); }
   const { setupInput } = await load('shell/input.ts');
   for (const cancel of ['ctrl+q', []]) {

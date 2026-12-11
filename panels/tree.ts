@@ -71,6 +71,11 @@ type Entry = SessionTreeNode["entry"];
 const FALLBACK_HEIGHT = 20;
 /** The lines around the rows: the summary at the top, the position and keys at the bottom. */
 const CHROME_LINES = 2;
+/**
+ * How soon a second press on the row just clicked makes a double click: Pi's own
+ * interval (pi-tui's DOUBLE_CLICK_INTERVAL_MS, not exported).
+ */
+const DOUBLE_CLICK_MS = 500;
 /** Rows kept between the selection and the edge when moving with keys. */
 const MARGIN = 2;
 /** Cells of the context bar at the end of a row. */
@@ -224,6 +229,10 @@ class TreeView implements Component, ListControl {
   private builtVersion = -1;
   private builtFilter?: TreeFilterMode;
   private selected = 0;
+  /** The row last clicked and when, for a double click. */
+  private lastClick?: { index: number; at: number };
+  /** Whether the press of a double click was taken: the click that ends it does nothing. Any press clears it. */
+  private doubled = false;
   private top = 0;
   /** Rows the list had when last drawn. */
   private listRows = FALLBACK_HEIGHT - CHROME_LINES;
@@ -559,7 +568,12 @@ class TreeView implements Component, ListControl {
     this.label = undefined;
   }
 
-  /** The wheel scrolls; a click selects the row under it, a double click jumps there. */
+  /**
+   * The wheel scrolls; a click selects the row under it, a double click jumps there.
+   * A press is left to Pi, which selects text with a drag and makes a press released
+   * in place a click, except the second press of a double click: Pi would select a
+   * word with it, whose release is a click only at the word's first column.
+   */
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     // While a label is typed the row it goes on stays selected, as /tree hides its list then.
     if (this.label) return event.type === "wheel" ? undefined : { handled: true };
@@ -573,15 +587,23 @@ class TreeView implements Component, ListControl {
     const index = this.top + event.y - 1;
     if (index >= this.rows.length) return undefined;
     if (event.type === "press") {
-      this.select(index);
-      return { handled: true };
-    }
-    if (event.type === "click" && (event.clickCount ?? 1) >= 2) {
+      this.doubled = false;
+      const last = this.lastClick;
+      if (last?.index !== index || Date.now() - last.at > DOUBLE_CLICK_MS) return undefined;
+      this.lastClick = undefined;
+      this.doubled = true;
       this.select(index);
       this.activate();
       return { handled: true };
     }
-    return undefined;
+    if (event.type !== "click") return undefined;
+    if (this.doubled) {
+      this.doubled = false;
+      return { handled: true };
+    }
+    this.select(index);
+    this.lastClick = { index, at: Date.now() };
+    return { handled: true };
   }
 }
 

@@ -134,6 +134,13 @@ export default async function () {
     assert.equal(activations, 0, 'a press alone does not act');
     mouse(0, ...row, 'm');
     assert.equal(activations, 1);
+    // A tab is selected on a click too, not on the press, which Pi's text selection gets.
+    const shown = shell.visiblePanels();
+    mouse(0, ...otherTab);
+    assert.deepEqual(shell.visiblePanels(), shown, 'a press alone does not select a tab');
+    mouse(0, ...otherTab, 'm');
+    assert.notDeepEqual(shell.visiblePanels(), shown);
+    shell.selectTab(5);
     frame();
     assert.ok(divider > 0);
     assert.match(plain(lines.join('\n')), /◆ SEARCH/);

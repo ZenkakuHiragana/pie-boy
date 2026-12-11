@@ -126,8 +126,9 @@ export class TabBar implements Component {
     return Math.max(0, Math.min(Math.floor((width - x) / 2), labelWidth - x));
   }
 
+  /** A click on a label selects its tab; a drag is left to Pi's text selection. */
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (event.type !== "press" || event.button !== "left") return undefined;
+    if (event.type !== "click" || event.button !== "left") return undefined;
     const hit = this.hits.find((h) => event.x >= h.from && event.x < h.to);
     if (!hit) return undefined;
     this.options.onSelect(hit.index);
