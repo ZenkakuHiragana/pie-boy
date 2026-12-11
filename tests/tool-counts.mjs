@@ -1,18 +1,17 @@
-// STATUS's TOOLS and FAIL count every call on the branch, past the calls the tool lists keep.
+// The tool lists keep every call on the branch, and STATUS's TOOLS and FAIL count them all.
 import assert from 'node:assert/strict';
 import { load } from './support.mjs';
 
 export default async function () {
   const { createToolData, pushTool, finishTool, rebuildFromBranch } = await load('state/tools.ts');
 
-  // Live: calls past the kept ones stay counted.
+  // Live: every call is kept and counted.
   const live = createToolData();
   for (let i = 0; i < 350; i++) {
     pushTool(live, { id: `c${i}`, name: 'bash', summary: '', status: 'running', nested: false });
     finishTool(live, `c${i}`, i % 7 === 0, 1);
   }
-  assert.equal(live.tools.length, 300);
-  assert.ok(live.toolsTrimmed);
+  assert.equal(live.tools.length, 350);
   assert.deepEqual([live.ok, live.failed], [300, 50]);
 
   // Resumed: the whole branch is counted, however long.
@@ -26,7 +25,8 @@ export default async function () {
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   const resumed = createToolData();
   rebuildFromBranch(resumed, { getLeafEntry: () => entries.at(-1), getEntry: (id) => byId.get(id) });
-  assert.equal(resumed.tools.length, 300);
-  assert.ok(resumed.toolsTrimmed);
+  assert.equal(resumed.tools.length, 4001);
+  assert.equal(resumed.log.length, 4001);
+  assert.deepEqual([resumed.logOk, resumed.logFailed], [3000, 1000]);
   assert.deepEqual([resumed.ok, resumed.failed], [3000, 1000], 'a call without its result yet is not counted');
 }

@@ -173,7 +173,7 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
       // draw images whose top has scrolled out of view.
       transcriptHandle ??= {
         ...framed(theme, () => "TRANSCRIPT", transcript, "none", () => env.focused("transcript")),
-        scroll: transcript as PanelHandle["scroll"],
+        scroll: transcript as unknown as PanelHandle["scroll"],
       };
       return transcriptHandle;
     }

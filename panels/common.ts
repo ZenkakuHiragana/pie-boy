@@ -3,6 +3,7 @@
  */
 import { backgroundAnsi, colorToRgb, truncateToWidth, visibleWidth, type ScrollView, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import type { Origin } from "../features/inv.ts";
+import type { ItemList } from "../screen/item-list.ts";
 import { Lines, type ThemeRef } from "../screen/lines.ts";
 import { noSignal } from "../screen/nosignal.ts";
 import { type ListControl, type PanelEnv, registerPanel } from "./registry.ts";
@@ -109,6 +110,8 @@ export class Selection implements ListControl {
   heights: number[] = [];
   /** The view the list scrolls in. */
   view?: ScrollView;
+  /** The list, when it is drawn item by item (screen/item-list.ts) rather than whole in `view`; `place` then takes rows of the view. */
+  items?: ItemList<unknown>;
   /** The key of the selected item, without `picked`. */
   private selected: unknown = NONE;
 
@@ -181,7 +184,7 @@ export class Selection implements ListControl {
 
   scroll(by: (height: number) => number): void {
     if (!this.keys().length) return;
-    const view = this.view;
+    const view = this.items ?? this.view;
     const lines = by(Math.max(1, view?.viewportHeight ?? 1));
     // At the end already, the view does not move (scrollBy returns the lines it could not
     // scroll): the key goes on to the item at that end.
@@ -192,14 +195,14 @@ export class Selection implements ListControl {
   toStart(): void {
     if (!this.keys().length) return;
     this.select(0);
-    this.view?.scrollToStart();
+    (this.items ?? this.view)?.scrollToStart();
   }
 
   toEnd(): void {
     const n = this.keys().length;
     if (!n) return;
     this.select(n - 1);
-    this.view?.scrollToEnd();
+    (this.items ?? this.view)?.scrollToEnd();
   }
 
   activate(): void {
@@ -217,6 +220,7 @@ export class Selection implements ListControl {
 
   /** The item at the top or bottom edge of the view. */
   private itemAt(edge: "top" | "bottom"): number {
+    if (this.items) return this.items.itemAt(edge);
     const view = this.view;
     const top = view?.scrollTop ?? 0;
     const line = edge === "top" ? top : top + Math.max(1, view?.viewportHeight ?? 1) - 1;
@@ -232,6 +236,7 @@ export class Selection implements ListControl {
 
   /** Scroll so the selected item is in view; an item taller than the view shows its top. */
   private reveal(): void {
+    if (this.items) return this.items.reveal(this.index);
     const view = this.view;
     const span = this.span;
     if (!view || !span) return;

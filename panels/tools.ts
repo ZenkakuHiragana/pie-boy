@@ -1,8 +1,8 @@
 /** TERM LOG's execution history, also used by CHAT when enabled. */
-import { type Component, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { setStartedAt } from "../pi-internals.ts";
-import { framed } from "../screen/frame.ts";
+import { framed, type SizedView } from "../screen/frame.ts";
+import { ItemList } from "../screen/item-list.ts";
 import { toolData } from "../features/tools.ts";
 import { type LogItem, toggleLog } from "../state/tools.ts";
 import { Selection, withCursor } from "./common.ts";
@@ -22,79 +22,75 @@ registerPanel("toollog", (env) => {
       if (item) toggleLog(item);
     },
   );
-  const view = new ToolLogView(env, selection);
+  const calls = new CallComponents(env);
+  const list = new ItemList<LogItem>({
+    items: () => toolData(env.state).log,
+    // One column for the cursor.
+    draw: (item, _index, width) => calls.lines(item, Math.max(1, width - 1)),
+    empty: () => [env.theme().fg("dim", " -- no tool calls yet --")],
+    follow: "end",
+    theme: env.theme,
+    begin: () => {
+      selection.reset();
+      calls.begin();
+    },
+    placed: (index, top, height) => selection.place(index, top, height),
+    decorate: (rows) => withCursor(env, selection, "toollog", rows),
+    // A click on a call expands or collapses it, as Enter does.
+    click: (index) => {
+      selection.pick(index);
+      selection.activate();
+    },
+    invalidate: () => calls.invalidate(),
+  });
   const panel = framed(
     env.theme,
     () => {
       // Counted over the calls in this log (top-level calls only), unlike TOOL LOG.
-      let ok = 0;
-      let failed = 0;
-      for (const item of toolData(env.state).log) {
-        if (!item.result || item.partial) continue;
-        if (item.result.isError) failed++;
-        else ok++;
-      }
       const data = toolData(env.state);
-      return `EXEC LOG${data.logTrimmed ? `  last ${data.log.length}` : ""}  ✓ ${ok} ✗ ${failed}`;
+      return `EXEC LOG  ✓ ${data.logOk} ✗ ${data.logFailed}`;
     },
-    view,
-    "end",
+    list,
+    "sized",
     () => env.focused("toollog"),
   );
-  selection.view = panel.scroll;
+  list.sized = panel.scroll as SizedView;
+  selection.items = list as ItemList<unknown>;
   return { ...panel, list: selection };
 });
 
 /**
- * The execution log: each top-level tool call drawn by Pi's own
- * ToolExecutionComponent with the renderers the transcript would have used, so
- * the log looks like Pi's transcript. The calls hold clipped arguments and
- * results (state/tools.ts) and draw no images; while the tabs are shown,
- * shell/tool-images.ts turns them off in the transcript too, unless it cannot find
- * the transcript's tool blocks. Enter, or a click, expands a call.
+ * The execution log's calls, each drawn by Pi's own ToolExecutionComponent with the
+ * renderers the transcript would have used, so the log looks like Pi's transcript. A
+ * call's arguments and result are Pi's (state/tools.ts); no images are drawn. While
+ * the tabs are shown, shell/tool-images.ts turns them off in the transcript too,
+ * unless it cannot find the transcript's tool blocks.
+ *
+ * A component is made when its call is drawn and let go when a frame does not draw
+ * it, unless the call runs: a running call's renderer ticks its clock on a timer that
+ * stops only once it draws the final result.
  */
-class ToolLogView implements Component {
-  /** Keyed by the log item, so a component goes away with its item. */
-  private readonly components = new WeakMap<LogItem, { component: ToolExecutionComponent; version: number; expanded: boolean }>();
+class CallComponents {
+  private readonly components = new Map<LogItem, { component: ToolExecutionComponent; version: number; expanded: boolean; frame: number }>();
+  private frame = 0;
 
-  constructor(
-    private readonly env: PanelEnv,
-    private readonly selection: Selection,
-  ) {}
+  constructor(private readonly env: PanelEnv) {}
 
-  render(width: number): string[] {
-    const { env, selection } = this;
-    const t = env.theme();
-    const items = toolData(env.state).log;
-    selection.reset();
-    if (!items.length) return withCursor(env, selection, "toollog", [t.fg("dim", " -- no tool calls yet --")]);
-    const lines: string[] = [];
-    const inner = Math.max(1, width - 1);
-    items.forEach((item, index) => {
-      const component = this.componentFor(item);
-      const rendered = component ? component.render(inner) : [];
-      // Pi's component may return its cached lines; add the note to a copy.
-      const body = item.cut ? [...rendered, t.fg("dim", " … part of the arguments or details is not kept in this log")] : rendered;
-      selection.place(index, lines.length, body.length);
-      for (const line of body) lines.push(line);
-    });
-    return withCursor(env, selection, "toollog", lines);
+  /** A frame begins: let go of the components the last frame did not draw. */
+  begin(): void {
+    const last = this.frame++;
+    for (const [item, entry] of this.components) {
+      if (entry.frame < last && item.result && !item.partial) this.components.delete(item);
+    }
   }
 
-  /** A click on a call expands or collapses it, as Enter does. */
-  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (event.type !== "click" || event.button !== "left") return undefined;
-    const { selection, env } = this;
-    const index = selection.itemAtLine(event.y);
-    const item = index < 0 ? undefined : toolData(env.state).log[index];
-    if (!item) return undefined;
-    selection.pick(index);
-    toggleLog(item);
-    return { handled: true };
+  lines(item: LogItem, width: number): readonly string[] {
+    const component = this.componentFor(item);
+    return component ? component.render(width) : [];
   }
 
   invalidate(): void {
-    for (const item of toolData(this.env.state).log) this.components.get(item)?.component.invalidate();
+    for (const entry of this.components.values()) entry.component.invalidate();
   }
 
   private componentFor(item: LogItem): ToolExecutionComponent | undefined {
@@ -108,16 +104,17 @@ class ToolLogView implements Component {
       // (renderers may then preview, e.g. edit reads the file for its diff); a
       // finished call only gets its result, as when Pi rebuilds the transcript.
       if (!item.result || item.partial) {
-        // The component is made when the log is first drawn, which may be long
-        // after the call started; Pi's renderers start their clock (startToolTimer)
-        // at the first render unless the state already holds a start time.
+        // The component may be made long after the call started; Pi's renderers
+        // start their clock (startToolTimer) at the first render unless the state
+        // already holds a start time.
         if (item.startedAt !== undefined) setStartedAt(component, item.startedAt);
         component.markExecutionStarted();
         component.setArgsComplete();
       }
-      entry = { component, version: -1, expanded: false };
+      entry = { component, version: -1, expanded: false, frame: this.frame };
       this.components.set(item, entry);
     }
+    entry.frame = this.frame;
     if (entry.version !== item.version) {
       if (item.result) entry.component.updateResult(item.result, item.partial);
       if (entry.expanded !== item.expanded) entry.component.setExpanded(item.expanded);

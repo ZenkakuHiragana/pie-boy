@@ -82,7 +82,17 @@ export interface TerminalControl {
   input(data: string): void;
 }
 
-export interface PanelHandle extends Framed {
+/** What the panel keys and Pi's viewport keys scroll in a panel without a list (shell/input.ts): a ScrollView or an ItemList. */
+export interface Scroller {
+  readonly viewportHeight: number;
+  /** Returns the lines it could not scroll, with their sign. */
+  scrollBy(lines: number): number;
+  scrollToStart(): void;
+  scrollToEnd(): void;
+}
+
+export interface PanelHandle extends Omit<Framed, "scroll"> {
+  scroll?: Scroller;
   list?: ListControl;
   terminal?: TerminalControl;
 }

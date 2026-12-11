@@ -9,13 +9,13 @@ import type { PieBoyState } from "../state/core.ts";
 import { sanitize } from "../state/core.ts";
 import {
   appendThinking,
-  clipResult,
   createToolData,
   finishTool,
   pushLog,
   pushTool,
   rebuildFromBranch,
   summarizeArgs,
+  toolResult,
   thinkingTail,
   type ToolData,
   updateLog,
@@ -95,7 +95,7 @@ export function setupTools(pi: ExtensionAPI, env: FeatureEnv): void {
   });
 
   pi.on("tool_execution_update", (event) => {
-    if (!event.parentToolCallId) updateLog(data, event.toolCallId, clipResult(event.partialResult, false), true);
+    if (!event.parentToolCallId) updateLog(data, event.toolCallId, toolResult(event.partialResult, false), true);
   });
 
   pi.on("tool_execution_end", (event) => {
@@ -103,7 +103,7 @@ export function setupTools(pi: ExtensionAPI, env: FeatureEnv): void {
     if (event.isError) data.lastErrorAt = Date.now();
     finishTool(data, event.toolCallId, event.isError, event.durationMs);
     if (!event.parentToolCallId) {
-      updateLog(data, event.toolCallId, clipResult(event.result, event.isError, event.durationMs), false);
+      updateLog(data, event.toolCallId, toolResult(event.result, event.isError, event.durationMs), false);
     }
   });
 }
