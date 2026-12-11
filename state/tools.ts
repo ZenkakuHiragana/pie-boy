@@ -3,10 +3,10 @@
  * features/tools.ts keeps one ToolData per pie-boy instance and feeds it Pi's events.
  *
  * Work that grows with the session is not repeated on every frame: the thinking
- * text keeps only its tail, the tool lists keep their last MAX_TOOLS calls, the
+ * text keeps only its tail, the tool lists keep their last MAX_TOOLS calls, and the
  * execution log keeps a bounded part of each argument and result (clipValue,
- * clipResult), and the branch walk stops after MAX_WALK entries. Clipping reads a
- * bounded amount, except the keys of a huge object (see clipValue).
+ * clipResult). Clipping reads a bounded amount, except the keys of a huge object (see
+ * clipValue). The counts of calls cover the whole branch.
  */
 import { truncateHead, truncateLine, truncateTail } from "@earendil-works/pi-coding-agent";
 import { sanitize } from "./core.ts";
@@ -69,7 +69,7 @@ export interface ToolData {
   log: LogItem[];
   /** Older calls exist than `log` holds. */
   logTrimmed: boolean;
-  /** Successful and failed tool calls among `tools`. */
+  /** Successful and failed tool calls on the branch, those `tools` left out among them. */
   ok: number;
   failed: number;
   /** Time of the most recent live tool failure, for the STATUS logo. */
@@ -82,8 +82,6 @@ export function createToolData(): ToolData {
 
 export const THINKING_TAIL = 4000;
 const MAX_TOOLS = 300;
-/** Session entries the branch walk visits at most. */
-const MAX_WALK = 5000;
 /** Characters of a tool argument looked at for its one-line summary. */
 const SUMMARY_SCAN = 1000;
 /** The execution log keeps this many lines from the start and from the end of each text. */
@@ -326,7 +324,7 @@ export function pushTool(data: ToolData, entry: ToolEntry): void {
   data.tools.push(entry);
   countTool(data, entry, 1);
   while (data.tools.length > MAX_TOOLS) {
-    countTool(data, data.tools.shift()!, -1);
+    data.tools.shift();
     data.toolsTrimmed = true;
   }
   data.toolsVersion++;
@@ -419,9 +417,9 @@ type BranchMessage = {
 /**
  * Rebuild the per-conversation parts of the tool data (thinking, tool lists,
  * counters) from the active branch, so the panels match the conversation after a
- * resume, a new session or a tree jump. Walks back from the leaf and stops once
- * the lists are full and the latest thinking is found, or after MAX_WALK entries.
- * Arguments and results are clipped like those of new calls.
+ * resume, a new session or a tree jump. Walks back from the leaf to the root: past
+ * the MAX_TOOLS calls the lists keep, it only counts. Arguments and results are
+ * clipped like those of new calls.
  */
 export function rebuildFromBranch(data: ToolData, session: BranchReader): void {
   data.lastErrorAt = undefined;
@@ -431,8 +429,10 @@ export function rebuildFromBranch(data: ToolData, session: BranchReader): void {
   const log: LogItem[] = [];
   let thinking: { text: string; trimmed: boolean } | undefined;
   let skipped = false;
+  let ok = 0;
+  let failed = 0;
   let entry = session.getLeafEntry();
-  for (let visited = 0; entry && visited < MAX_WALK; visited++) {
+  while (entry) {
     if (entry.type === "message") {
       const msg = entry.message as BranchMessage;
       if (msg?.role === "toolResult" && typeof msg.toolCallId === "string") {
@@ -443,11 +443,12 @@ export function rebuildFromBranch(data: ToolData, session: BranchReader): void {
         for (let index = blocks.length - 1; index >= 0; index--) {
           const block = blocks[index];
           if (block?.type !== "toolCall" || typeof block.id !== "string") continue;
+          const result = results.get(block.id);
+          if (result) result.isError ? failed++ : ok++;
           if (calls.length >= MAX_TOOLS) {
             skipped = true;
-            break;
+            continue;
           }
-          const result = results.get(block.id);
           const name = sanitize(String(block.name ?? "?"));
           calls.push({
             id: block.id,
@@ -472,20 +473,16 @@ export function rebuildFromBranch(data: ToolData, session: BranchReader): void {
         }
       }
     }
-    // Past MAX_TOOLS calls, keep walking only until one more call shows that older calls exist.
-    if (calls.length >= MAX_TOOLS && thinking?.text && skipped) break;
     entry = entry.parentId ? session.getEntry(entry.parentId) : undefined;
   }
-  // Older calls were left out, or the walk stopped (MAX_WALK) before it could tell.
-  const trimmed = skipped || entry !== undefined;
+  const trimmed = skipped;
   data.thinking = thinking?.text ?? "";
   data.thinkingTrimmed = thinking?.trimmed ?? false;
   data.tools = calls.reverse();
   data.toolsTrimmed = trimmed;
   data.log = log.reverse();
   data.logTrimmed = trimmed;
-  data.ok = 0;
-  data.failed = 0;
-  for (const call of data.tools) countTool(data, call, 1);
+  data.ok = ok;
+  data.failed = failed;
   data.toolsVersion++;
 }

@@ -36,7 +36,7 @@ export interface Vitals extends Versioned {
   outputTokensPerSecond?: number;
   /** Assistant responses in the session. */
   responses: number;
-  /** The latest responses on the branch, oldest first (at most MAX_HISTORY). A new array whenever it is read again. */
+  /** The responses on the branch, oldest first. A new array whenever it is read again. */
   history: readonly ResponseUsage[];
 }
 
@@ -49,9 +49,6 @@ export interface ResponseUsage {
   /** The branch was compacted between the previous response and this one. */
   afterCompaction: boolean;
 }
-
-/** Responses kept for HISTORY; more than any terminal is wide. */
-const MAX_HISTORY = 400;
 
 interface VitalsFeature {
   env: FeatureEnv;
@@ -137,7 +134,7 @@ function readSession(state: Vitals, entries: readonly SessionEntry[], branch: re
     history.push({ input, cacheRead, cacheWrite, output, afterCompaction: compacted });
     compacted = false;
   }
-  state.history = history.length > MAX_HISTORY ? history.slice(-MAX_HISTORY) : history;
+  state.history = history;
   const prompt = latest ? latest.input + latest.cacheRead + latest.cacheWrite : 0;
   state.cacheRatio = latest && prompt > 0 ? latest.cacheRead / prompt : undefined;
   state.outputTokensPerSecond = speed;

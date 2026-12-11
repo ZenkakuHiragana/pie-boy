@@ -19,6 +19,7 @@ await (await import('./git-limits.mjs')).default();
 await (await import('./sessions-limit.mjs')).default();
 await (await import('./list-defaults.mjs')).default();
 await (await import('./exec-log-timer.mjs')).default();
+await (await import('./tool-counts.mjs')).default();
 await (await import('./logo-assets.mjs')).default();
 console.log('panel layout assertions passed');
 
