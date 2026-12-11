@@ -13,9 +13,9 @@
  * track goes on.
  *
  * Stations come from pie-boy/radio.json in Pi's agent directory (stationsFile) and
- * are read again whenever the file changes. No file is an empty list, not an error;
- * adding a station then makes it. npm's postinstall (scripts/postinstall.mjs) puts
- * radio.default.json there when the file is missing. A station with `playlist` plays that playlist shuffled, shuffling
+ * are read again whenever the file changes. No file is the stations of
+ * radio.default.json, not an error; adding or removing a station then makes the file
+ * from them. A station with `playlist` plays that playlist shuffled, shuffling
  * again after each pass; one with `query` plays the YouTube Music radio of the
  * first song the query finds. On the SEARCH page a song found plays its radio, and
  * a YouTube playlist found plays like a playlist station; RADIO adds a playlist to
@@ -43,6 +43,7 @@
 import { mkdirSync, readFileSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
 import { createRequire, findPackageJSON } from "node:module";
 import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { Ytdl } from "@distube/ytdl-core";
 import type { Sdl } from "@kmamal/sdl";
@@ -60,15 +61,17 @@ const require = createRequire(import.meta.url);
 export const NOW_PLAYING_PANEL = "nowplaying";
 export const RADIO_OUTPUT_PANEL = "radiooutput";
 
-/**
- * The station list in Pi's agent directory. scripts/postinstall.mjs puts the first
- * one at the same place; change both together.
- */
+/** The station list in Pi's agent directory. */
 export function stationsFile(agentDir: string = getAgentDir()): string {
   return join(agentDir, "pie-boy", "radio.json");
 }
 
-/** The text of the station list; undefined when the file does not exist (an empty list). Other errors are thrown. */
+/** The stations used while the station list does not exist: radio.default.json in this package. */
+export function defaultStationsText(): string {
+  return readFileSync(fileURLToPath(new URL("../radio.default.json", import.meta.url)), "utf8");
+}
+
+/** The text of the station list; undefined when the file does not exist (the default stations). Other errors are thrown. */
 export function readStationsText(file: string): string | undefined {
   try {
     return readFileSync(file, "utf8");
@@ -81,7 +84,7 @@ export function readStationsText(file: string): string | undefined {
 /**
  * Write the station list, making its folder first. With `create`, the file is
  * expected not to exist and writing fails if it does, so that a list made meanwhile
- * (by chezmoi or the postinstall) is not overwritten by one edited from nothing.
+ * (by chezmoi, say) is not overwritten by one edited from the default stations.
  */
 export function writeStationsText(file: string, text: string, create: boolean): void {
   mkdirSync(dirname(file), { recursive: true });
@@ -1040,7 +1043,7 @@ export function createRadio(): RadioControl {
   const readStations = () => {
     let text: string;
     try {
-      text = readStationsText(file) ?? "[]";
+      text = readStationsText(file) ?? defaultStationsText();
     } catch (error) {
       data.stationsError = `radio.json: ${messageOf(error)}`;
       changed();
@@ -1079,7 +1082,7 @@ export function createRadio(): RadioControl {
   const editStations = (edit: (stations: Station[], items: unknown[]) => boolean): boolean => {
     try {
       const read = readStationsText(file);
-      const text = read ?? "[]";
+      const text = read ?? defaultStationsText();
       // The entries as parseStations keeps them: a file written goes without the others.
       const entries = parseEntries(text);
       const first = firstOfEach(entries);

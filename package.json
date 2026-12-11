@@ -1,10 +1,15 @@
 {
   "name": "pie-boy",
   "version": "0.1.0",
+  "description": "A Pip-Boy-style terminal UI for Pi Coding Agent.",
   "keywords": [
     "pi-package"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZenkakuHiragana/pie-boy.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=26"
@@ -18,13 +23,12 @@
     "state/",
     "vendor/ctok/*.json",
     "themes/",
-    "scripts/postinstall.mjs",
     "radio.default.json",
     "config.schema.json",
     "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
-    "postinstall": "node scripts/postinstall.mjs",
+    "test": "node tests/run.mjs",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
@@ -66,7 +70,11 @@
     "node-pty@1.2.0-beta.19": true
   },
   "pi": {
-    "extensions": ["./index.ts"],
-    "themes": ["./themes/*.json"]
+    "extensions": [
+      "./index.ts"
+    ],
+    "themes": [
+      "./themes/*.json"
+    ]
   }
 }
