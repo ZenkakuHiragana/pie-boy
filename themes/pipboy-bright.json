@@ -16,7 +16,7 @@
         "panel": "#05180c",
         "panelHi": "#0a2a15",
         "panelOk": "#08301a",
-        "panelErr": "#2a0e08",
+        "panelErr": "#48160b",
         "panelWarn": "#2a1e06"
     },
     "colors": {
