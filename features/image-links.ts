@@ -65,7 +65,7 @@ export interface ImageLinkOptions {
    * Renders a local image as terminal lines, or undefined when it cannot. The caller
    * caches: a streaming reply runs the transformer again on every update.
    */
-  renderImage: (path: string, width: number) => string[] | undefined;
+  renderImage: (path: string, width: number) => readonly string[] | undefined;
 }
 
 /**

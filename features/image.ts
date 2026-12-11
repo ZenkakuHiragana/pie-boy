@@ -33,11 +33,11 @@ export function setupImages(pi: ExtensionAPI, env: FeatureEnv): void {
    * for a new size: back at that width the image would stay blank. A new Image is
    * sent with its data.
    */
-  const cache = new Map<string, { width: number; lines: string[]; pass: number }>();
+  const cache = new Map<string, { width: number; lines: readonly string[]; pass: number }>();
   /** Counts the bodies rendered; an entry holds the count of the last body that drew it. */
   let pass = 0;
 
-  const renderImage = (path: string, width: number): string[] | undefined => {
+  const renderImage = (path: string, width: number): readonly string[] | undefined => {
     if (width <= 0) return undefined;
     let modified: number;
     let size: number;
@@ -61,7 +61,7 @@ export function setupImages(pi: ExtensionAPI, env: FeatureEnv): void {
     const mimeType = imageType(path);
     if (!mimeType) return undefined;
     const theme = env.context()?.ui.theme;
-    let lines: string[];
+    let lines: readonly string[];
     try {
       const base64 = readFileSync(path).toString("base64");
       const image = new Image(
