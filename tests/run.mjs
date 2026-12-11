@@ -16,7 +16,7 @@ await (await import('./radio-stations.mjs')).default();
 await (await import('./quota-bin.mjs')).default();
 await (await import('./image-links.mjs')).default();
 await (await import('./git-limits.mjs')).default();
-await (await import('./sessions-limit.mjs')).default();
+await (await import('./sessions-list.mjs')).default();
 await (await import('./list-defaults.mjs')).default();
 await (await import('./exec-log-timer.mjs')).default();
 await (await import('./tool-counts.mjs')).default();

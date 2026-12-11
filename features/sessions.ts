@@ -3,23 +3,21 @@
  *
  * The list is read from the session files themselves, not through
  * SessionManager.list(), which parses every line of every file to count the messages
- * (seconds for a few hundred megabytes). A file is still read through, a megabyte at a
- * time, but few lines are parsed: those up to the first user message (the header is
- * the first), and after it only lines that hold the type of a /name entry, found by
- * searching the bytes, since only the latest name can change the title then. The time
- * and size come from stat, and a file whose size and time did not change is not read
- * again. The format is Pi's docs/session-format.md.
+ * (seconds for a few hundred megabytes). Which files are in the list, and in what
+ * order, comes from each file's first line (its header) and stat; a title is read only
+ * for a session the panel draws (wantTitles), as reading it goes through the whole
+ * file: a megabyte at a time, parsing only the lines up to the first user message and
+ * after it only lines that hold the type of a /name entry, found by searching the
+ * bytes, since only the latest name can change the title then. What is read of a file whose size and
+ * time did not change is not read again. The format is Pi's docs/session-format.md.
  *
  * The folder is the one /resume lists as the current folder: the session manager's,
  * and only the sessions of this directory when it is not the directory's own folder.
  *
- * A read starts only when the SESSIONS panel is drawn and the list is stale: once when
- * first shown, and again after the session changes, it is named, or the agent finishes
- * a run; once started, it runs to its end. Files are read several at a time in the
- * order of the list, and once MAX_SESSIONS are listed the rest are not read (those
- * already being read are read to their end). While nothing is listed yet,
- * a read shows the list after each file it reads; otherwise it changes the shown list
- * only at its end.
+ * A read of the list starts only when the SESSIONS panel is drawn and the list is
+ * stale: once when first shown, and again after the session changes, it is named, or
+ * the agent finishes a run; once started, it runs to its end, and the list changes at
+ * its end. Files are read several at a time.
  *
  * Opening a session switches pi to it. switchSession() is only on the context a
  * command receives, not on the one a panel or shortcut gets, so the panel sends the
@@ -45,8 +43,8 @@ import type { FeatureEnv } from "./env.ts";
 /** One session as the panel shows it. */
 export interface SessionItem {
   path: string;
-  /** The session's name (from /name, --name or an extension), else the start of the first message. */
-  title: string;
+  /** The session's name (from /name, --name or an extension), else the start of the first message; undefined until it is read. */
+  title?: string;
   /** When the file was last written. */
   modified: Date;
   /** The file's size in bytes. */
@@ -59,8 +57,8 @@ export interface SessionItem {
 
 /** Name of the command that switches to a session. */
 const COMMAND = "pie-boy-session";
-/** Sessions listed at most. */
-const MAX_SESSIONS = 200;
+/** Bytes read from a file at a time for its header. */
+const HEADER_CHUNK = 4096;
 /** Files read at the same time. */
 const PARALLEL_READS = 10;
 /** Bytes read from a file at a time. */
@@ -81,8 +79,6 @@ const NEWLINE = 0x0a;
 
 interface SessionList {
   sessions: SessionItem[];
-  /** The list is full, and sessions were left out or files were left unread that may hold some. */
-  cut: boolean;
   /**
    * Changes whenever `sessions`, `loading` or `error` changes, except when a read
    * starts: the panel starts it while it draws, and draws that state itself.
@@ -116,13 +112,12 @@ interface LineState {
   name?: string;
 }
 
-/** A session file as read at a size and time. */
+/** What was read of a file at a size and time: its header (null or undefined when it is not a session), and its title once read. */
 interface ScannedFile {
   size: number;
   mtimeMs: number;
-  /** Undefined or null when the file is not a session. */
   header: Header | null | undefined;
-  title: string;
+  title?: string;
 }
 
 interface SessionFeature {
@@ -131,13 +126,16 @@ interface SessionFeature {
   data: SessionList;
   /** The files the last finished read found, by path. */
   files: Map<string, ScannedFile>;
+  /** The paths whose titles are wanted or being read. */
+  titleQueue: string[];
+  titlesReading: number;
 }
 
 /** Each pie-boy instance's sessions, by its PieBoyState (see FeatureEnv). */
 const features = new WeakMap<PieBoyState, SessionFeature>();
 
 /** Before setupSessions: nothing read. Never changed. */
-const NONE: Readonly<SessionList> = Object.freeze({ sessions: [], cut: false, version: 0, loading: false, stale: false });
+const NONE: Readonly<SessionList> = Object.freeze({ sessions: [], version: 0, loading: false, stale: false });
 
 /** The sessions read so far. */
 export function sessions(state: PieBoyState): Readonly<SessionList> {
@@ -171,14 +169,9 @@ export function refreshSessions(state: PieBoyState): void {
     });
 }
 
-/**
- * Read the session folder into `data.sessions`. A read that starts with nothing listed
- * shows the list after each file; one that starts with a list changes it only at its
- * end, so that a session that stays listed does not drop out of the first MAX_SESSIONS
- * for a while, and lose its selection, because others were read before it.
- */
+/** Read the session folder into `data.sessions`: the header of each file not read before at its size and time; titles as known so far. */
 async function readSessions(feature: SessionFeature, manager: ExtensionContext["sessionManager"]): Promise<void> {
-  const { data, env } = feature;
+  const { data } = feature;
   const cwd = manager.getCwd();
   // As /resume lists the current folder (SessionManager.list): with no folder
   // (--no-session) the default one, and in a folder other than the directory's own,
@@ -206,64 +199,103 @@ async function readSessions(feature: SessionFeature, manager: ExtensionContext["
   const isCurrent = (path: string): boolean => current !== undefined && samePath(path, current);
   const wanted = (header: Header): boolean => onlyCwd === undefined || (header.cwd !== "" && samePath(header.cwd, onlyCwd));
   const files = found.filter((file) => file !== undefined);
-  // The order of the list, and the order the files are read in: the session in
-  // progress first, then the most recently touched. So once the list is full, no file
-  // after can get into it.
+  // The session in progress first, then the most recently touched.
   const rank = (path: string): number => (isCurrent(path) ? Number.POSITIVE_INFINITY : 0);
   files.sort((a, b) => rank(b.path) - rank(a.path) || b.stats.mtimeMs - a.stats.mtimeMs);
 
-  const fromEmpty = data.sessions.length === 0;
-  /** The files read so far, by path. A file that could not be read is left out. */
+  /** The files read, by path. A file that could not be read is left out. */
   const results = new Map<string, ScannedFile>();
-  /** How many of them the list can show. */
-  let listed = 0;
-  const itemOf = (path: string, file: ScannedFile): SessionItem | undefined =>
-    file.header && wanted(file.header)
-      ? {
-          path,
-          title: file.title,
-          modified: new Date(file.mtimeMs),
-          size: file.size,
-          forked: file.header.forked,
-          // getSessionFile() may be relative, or differ in case on Windows.
-          active: isCurrent(path),
-        }
-      : undefined;
-  const publish = (): void => {
-    const items: SessionItem[] = [];
-    for (const { path } of files) {
-      const file = results.get(path);
-      const item = file && itemOf(path, file);
-      if (item) items.push(item);
-      if (items.length === MAX_SESSIONS) break;
-    }
-    data.sessions = items;
-    data.cut = items.length === MAX_SESSIONS && (listed > MAX_SESSIONS || next < files.length);
-  };
-
   let next = 0;
   const reader = async (): Promise<void> => {
-    // Files already being read when the list fills up are read to their end.
-    while (next < files.length && listed < MAX_SESSIONS) {
-      const { path, stats } = files[next++];
+    while (next < files.length) {
+      const { path, stats } = files[next++]!;
       const old = feature.files.get(path);
       const file =
         old && old.size === stats.size && old.mtimeMs === stats.mtimeMs
           ? old
-          : await scanFile(path, stats, wanted).catch(() => undefined);
-      if (!file) continue;
-      results.set(path, file);
-      if (!itemOf(path, file)) continue;
-      listed++;
-      if (!fromEmpty) continue;
-      publish();
-      env.changed(data);
+          : await readHeader(path, stats).catch(() => undefined);
+      if (file) results.set(path, file);
     }
   };
   await Promise.all(Array.from({ length: PARALLEL_READS }, reader));
 
   feature.files = results;
-  publish();
+  const items: SessionItem[] = [];
+  for (const { path } of files) {
+    const file = results.get(path);
+    if (!file?.header || !wanted(file.header)) continue;
+    items.push({
+      path,
+      title: file.title,
+      modified: new Date(file.mtimeMs),
+      size: file.size,
+      forked: file.header.forked,
+      // getSessionFile() may be relative, or differ in case on Windows.
+      active: isCurrent(path),
+    });
+  }
+  data.sessions = items;
+}
+
+/** A session file's header: its first line, read a few kilobytes at a time. */
+async function readHeader(path: string, stats: Stats): Promise<ScannedFile> {
+  const state: LineState = { firstLine: "" };
+  const handle = await open(path, "r");
+  try {
+    const chunk = Buffer.allocUnsafe(HEADER_CHUNK);
+    let pending: Buffer[] = [];
+    let position = 0;
+    while (position < stats.size && state.header === undefined) {
+      const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, stats.size - position), position);
+      if (bytesRead === 0) break;
+      position += bytesRead;
+      const piece = Buffer.from(chunk.subarray(0, bytesRead));
+      const newline = piece.indexOf(NEWLINE);
+      if (newline < 0) {
+        pending.push(piece);
+        continue;
+      }
+      // Blank or invalid lines before the header are skipped, as readLines does.
+      readLines(state, Buffer.concat([...pending, piece.subarray(0, newline + 1)]), true);
+      pending = [piece.subarray(newline + 1)];
+    }
+  } finally {
+    await handle.close();
+  }
+  return { size: stats.size, mtimeMs: stats.mtimeMs, header: state.header };
+}
+
+/**
+ * Read the titles of these sessions, those not read yet, a few files at a time; the
+ * panel asks for the sessions it draws. Each title read changes the list.
+ */
+export function wantTitles(state: PieBoyState, items: readonly SessionItem[]): void {
+  const feature = features.get(state);
+  if (!feature) return;
+  for (const item of items) {
+    if (item.title === undefined && !feature.titleQueue.includes(item.path)) feature.titleQueue.push(item.path);
+  }
+  while (feature.titlesReading < PARALLEL_READS && feature.titleQueue.length) {
+    feature.titlesReading++;
+    void readTitles(feature).finally(() => feature.titlesReading--);
+  }
+}
+
+async function readTitles(feature: SessionFeature): Promise<void> {
+  const { data, env } = feature;
+  for (let path = feature.titleQueue[0]; path !== undefined; path = feature.titleQueue[0]) {
+    feature.titleQueue.shift();
+    const file = feature.files.get(path);
+    if (!file || file.title !== undefined) continue;
+    const stats = await stat(path).catch(() => undefined);
+    const title = stats && (await scanFile(path, stats, () => true).then((scanned) => scanned.title, () => undefined));
+    if (title === undefined) continue;
+    // The size and time read are those of the list, so that the list reads it again once it changed.
+    file.title = title;
+    const index = data.sessions.findIndex((session) => session.path === path);
+    if (index >= 0) data.sessions = data.sessions.with(index, { ...data.sessions[index]!, title });
+    env.changed(data);
+  }
 }
 
 /**
@@ -310,11 +342,11 @@ async function scanFile(path: string, stats: Stats, wanted: (header: Header) => 
  * must be the header. Lines are parsed one by one
  * only until the first user message; after it only the latest /name can change, so
  * the rest is searched from the end for lines holding NAME_BYTES (see there for what
- * this misses).
+ * this misses). With `headerOnly`, only until the header.
  */
-function readLines(state: LineState, bytes: Buffer): void {
+function readLines(state: LineState, bytes: Buffer, headerOnly = false): void {
   let position = 0;
-  while (position < bytes.length && (state.header === undefined || (state.header && !state.firstLine))) {
+  while (position < bytes.length && (state.header === undefined || (!headerOnly && state.header && !state.firstLine))) {
     const lineEnd = endOfLine(bytes, position);
     const entry = parseLine(bytes.subarray(position, lineEnd));
     position = lineEnd + 1;
@@ -332,7 +364,7 @@ function readLines(state: LineState, bytes: Buffer): void {
       state.firstLine = firstLineOf(userText((entry as Partial<SessionMessageEntry>).message));
     }
   }
-  if (!state.header) return;
+  if (!state.header || headerOnly) return;
   const rest = bytes.subarray(position);
   let from = rest.length;
   while (from > 0) {
@@ -415,8 +447,8 @@ export function openSession(state: PieBoyState, session: SessionItem): void {
 }
 
 export function setupSessions(pi: ExtensionAPI, env: FeatureEnv): void {
-  const data: SessionList = { sessions: [], cut: false, version: 0, loading: false, stale: true };
-  features.set(env.state, { pi, env, data, files: new Map() });
+  const data: SessionList = { sessions: [], version: 0, loading: false, stale: true };
+  features.set(env.state, { pi, env, data, files: new Map(), titleQueue: [], titlesReading: 0 });
 
   const markStale = (): void => {
     data.stale = true;

@@ -4,9 +4,10 @@
  */
 import { formatSize } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
-import { openSession, refreshSessions, type SessionItem, sessions } from "../features/sessions.ts";
-import { framed } from "../screen/frame.ts";
-import { ListLines, Selection, withCursor } from "./common.ts";
+import { openSession, refreshSessions, type SessionItem, sessions, wantTitles } from "../features/sessions.ts";
+import { framed, type SizedView } from "../screen/frame.ts";
+import { ItemList } from "../screen/item-list.ts";
+import { Selection, withCursor } from "./common.ts";
 import { type PanelEnv, registerPanel } from "./registry.ts";
 
 registerPanel("sessions", (env) => {
@@ -17,53 +18,57 @@ registerPanel("sessions", (env) => {
       if (session) openSession(env.state, session);
     },
   );
-  const panel = framed(
-    env.theme,
-    () => sessionTitle(env),
-    new ListLines(
-      selection,
-      (width) => {
-        selection.reset();
-        return withCursor(env, selection, "sessions", sessionLines(env, selection, width - 1));
-      },
-      () => [sessions(env.state).version, selection.selectedKey, env.focused("sessions")],
-    ),
-    "top",
-    () => env.focused("sessions"),
-  );
-  selection.view = panel.scroll;
+  /** The sessions drawn in this frame whose titles are not read yet. */
+  let untitled: SessionItem[] = [];
+  let now = Date.now();
+  const list = new ItemList<SessionItem>({
+    items: () => sessions(env.state).sessions,
+    // Two lines per session: its title, then when its file was last written (ACTIVE
+    // for the session in progress) and how big it is. One column for the cursor.
+    draw: (session, _index, width) => {
+      if (session.title === undefined) untitled.push(session);
+      return [truncateToWidth(titleLine(env, session), width - 1), truncateToWidth(metaLine(env, session, now), width - 1)];
+    },
+    empty: (width) => {
+      const t = env.theme();
+      const data = sessions(env.state);
+      if (data.error) return [truncateToWidth(t.fg("error", ` ${data.error}`), width - 1)];
+      return [t.fg("dim", data.loading ? " -- scanning --" : " -- no sessions --")];
+    },
+    follow: "start",
+    theme: env.theme,
+    begin: () => {
+      refreshSessions(env.state);
+      selection.reset();
+      untitled = [];
+      now = Date.now();
+    },
+    placed: (index, top, height) => selection.place(index, top, height),
+    decorate: (rows) => {
+      wantTitles(env.state, untitled);
+      return withCursor(env, selection, "sessions", rows);
+    },
+    click: (index) => {
+      selection.pick(index);
+      selection.activate();
+    },
+  });
+  const panel = framed(env.theme, () => sessionTitle(env), list, "sized", () => env.focused("sessions"));
+  list.sized = panel.scroll as SizedView;
+  selection.items = list as ItemList<unknown>;
   return { ...panel, list: selection };
 });
 
 function sessionTitle(env: PanelEnv): string {
-  const { sessions: list, cut } = sessions(env.state);
+  const { sessions: list, loading } = sessions(env.state);
   if (!list.length) return "SESSIONS";
-  return cut ? `SESSIONS  newest ${list.length}` : `SESSIONS  ${list.length}`;
-}
-
-/**
- * Two lines per session: its title, then when its file was last written (ACTIVE for
- * the session in progress) and how big it is.
- */
-function sessionLines(env: PanelEnv, selection: Selection, width: number): string[] {
-  refreshSessions(env.state);
-  const t = env.theme();
-  const data = sessions(env.state);
-  if (data.error) return [truncateToWidth(t.fg("error", ` ${data.error}`), width)];
-  if (!data.sessions.length) return [t.fg("dim", data.loading ? " -- scanning --" : " -- no sessions --")];
-  const lines: string[] = [];
-  const now = Date.now();
-  data.sessions.forEach((session, index) => {
-    selection.place(index, lines.length, 2);
-    lines.push(truncateToWidth(titleLine(env, session), width));
-    lines.push(truncateToWidth(metaLine(env, session, now), width));
-  });
-  if (data.loading) lines.push(t.fg("dim", " -- updating --"));
-  return lines;
+  return loading ? `SESSIONS  ${list.length}  updating` : `SESSIONS  ${list.length}`;
 }
 
 function titleLine(env: PanelEnv, session: SessionItem): string {
   const t = env.theme();
+  // A title not read yet: the file is read once its row is drawn.
+  if (session.title === undefined) return `${session.active ? t.fg("accent", "◆") : " "}${t.fg("dim", "…")}`;
   if (session.active) return `${t.fg("accent", "◆")}${t.fg("accent", t.bold(session.title))}`;
   return ` ${t.fg("text", session.title)}`;
 }
