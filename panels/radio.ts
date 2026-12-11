@@ -496,7 +496,7 @@ function nowPlayingLines(env: PanelEnv, width: number, height: number): string[]
   if (data.status === "error") {
     // Which track failed, when one did: the reason alone often does not say.
     const error = data.track ? `${data.track.title}: ${data.error ?? ""}` : (data.error ?? "");
-    const reason = `${error} (trying again in ${RETRY_MS / 1000} s)`;
+    const reason = `${error} (trying again in ${(data.retryMs ?? RETRY_MS) / 1000} s)`;
     env.every(120);
     return noSignalLines(env.theme, "NO SIGNAL", width, height, reason).map((line) => truncateToWidth(line, width));
   }

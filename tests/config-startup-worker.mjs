@@ -112,7 +112,7 @@ if (scenario === 'invalid' || scenario === 'invalidPrint') {
   const todo = join(process.env.PI_CODING_AGENT_DIR, 'pie-boy', 'TODO.md');
   if (scenario === 'off') {
     expectLoaded(optional, false);
-    assert.ok(!files.some(p => /imagescript|node-speaker|naudiodon|@discordjs\/opus|@kmamal\/sdl|prism-media|@distube\/ytdl-core/i.test(p)));
+    assert.ok(!files.some(p => /imagescript|node-speaker|naudiodon|opus-decoder|@kmamal\/sdl|prism-media|@distube\/ytdl-core/i.test(p)));
     assert.ok(!process.moduleLoadList.some(name => /discordjs|kmamal|opus|sdl/i.test(name)));
     assert.ok(handlers.has('tool_execution_start'));
     assert.ok(!existsSync(todo));

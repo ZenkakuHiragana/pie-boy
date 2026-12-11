@@ -1,8 +1,8 @@
 /**
  * RADIO: YouTube Music played inside Pi's process, without yt-dlp or a player
  * program. ytdl-core fetches a track's audio (WebM with Opus), prism-media's
- * WebmDemuxer takes the Opus packets out of it, @discordjs/opus turns each
- * packet into PCM, and SDL (@kmamal/sdl) plays the PCM on an output device through
+ * WebmDemuxer takes the Opus packets out of it, opus-decoder (libopus in
+ * WebAssembly) turns each packet into PCM, and SDL (@kmamal/sdl) plays the PCM on an output device through
  * the audio driver SDL picks, which mixes and resamples it like any other program.
  *
  * The device is the system's default (SDL follows it when it changes) until one is
@@ -34,7 +34,7 @@
  * the device is kept: the download pauses once QUEUE_HIGH seconds wait and resumes
  * at QUEUE_LOW.
  *
- * The four packages (@distube/ytdl-core, @discordjs/opus, prism-media and @kmamal/sdl) are
+ * The four packages (@distube/ytdl-core, opus-decoder, prism-media and @kmamal/sdl) are
  * loaded on first use, so that pie-boy's other tabs still load when they are missing
  * or fail to load (a failed npm install, a Node.js version they do not support);
  * RADIO then shows why. On Windows the native ones are loaded from a copy
@@ -42,7 +42,7 @@
  */
 import { mkdirSync, readFileSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
 import { createRequire, findPackageJSON } from "node:module";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { Ytdl } from "@distube/ytdl-core";
@@ -115,8 +115,19 @@ const LEVEL_FRAMES = SAMPLE_RATE / 50;
 export const SEARCH_LIMIT = 20;
 /** Playlists a search shows. */
 export const PLAYLIST_LIMIT = 10;
-/** How long an error shows before the radio tries again. */
+/**
+ * How long an error shows before the radio tries again: RETRY_MS after the first error
+ * in a row, twice as long after each one more, up to RETRY_MAX_MS, so that a source
+ * that cannot be played is not fetched again every few seconds for as long as Pi runs,
+ * while one that comes back (the network) still plays again.
+ */
 export const RETRY_MS = 5000;
+const RETRY_MAX_MS = 5 * 60_000;
+
+/** How long to wait before trying again after `before` errors in a row and one more. */
+export function retryWait(before: number): number {
+  return Math.min(RETRY_MS * 2 ** before, RETRY_MAX_MS);
+}
 /** Opus audio in WebM, the format the demuxer reads. */
 const OPUS_FILTER = { hasAudio: true, hasVideo: false, container: "webm" } as const;
 
@@ -181,6 +192,8 @@ export interface RadioData {
   saveError?: string;
   status: "idle" | "tuning" | "playing" | "error";
   error?: string;
+  /** How long after the error the radio tries again (RETRY_MS). */
+  retryMs?: number;
   source?: Source;
   /** The track playing, or the one that failed. */
   track?: Track;
@@ -246,7 +259,7 @@ export interface RadioControl {
 interface Packages {
   Ytdl: typeof import("@distube/ytdl-core").Ytdl;
   SearchType: typeof import("@distube/ytdl-core").SearchType;
-  OpusEncoder: typeof import("@discordjs/opus").OpusEncoder;
+  OpusDecoder: typeof import("opus-decoder").OpusDecoder;
   WebmDemuxer: typeof import("prism-media").opus.WebmDemuxer;
   audio: Sdl.Audio.Module;
 }
@@ -256,10 +269,10 @@ let packages: Promise<Packages> | undefined;
 /** The packages RADIO plays with, loaded once; a failed load is tried again next time. */
 function loadPackages(): Promise<Packages> {
   packages ??= (async () => {
-    const [ytdl, opus, prism, sdl] = await Promise.all([import("@distube/ytdl-core"), loadOpus(), import("prism-media"), loadSdl()]);
+    const [ytdl, opus, prism, sdl] = await Promise.all([import("@distube/ytdl-core"), import("opus-decoder"), import("prism-media"), loadSdl()]);
     // prism-media is CommonJS; its classes are on the default export.
     const media = (prism as { default?: typeof import("prism-media") }).default ?? prism;
-    return { Ytdl: ytdl.Ytdl, SearchType: ytdl.SearchType, OpusEncoder: opus.OpusEncoder, WebmDemuxer: media.opus.WebmDemuxer, audio: sdl.audio };
+    return { Ytdl: ytdl.Ytdl, SearchType: ytdl.SearchType, OpusDecoder: opus.OpusDecoder, WebmDemuxer: media.opus.WebmDemuxer, audio: sdl.audio };
   })().catch((error: unknown) => {
     packages = undefined;
     throw error;
@@ -286,19 +299,6 @@ async function loadSdl(): Promise<typeof import("@kmamal/sdl")> {
     if (before === undefined) delete process.env[hint];
     else process.env[hint] = before;
   }
-}
-
-/**
- * Load Opus: the native module its package finds with node-pre-gyp, which is all the
- * package gives (lib/index.js), loaded on its own.
- */
-async function loadOpus(): Promise<typeof import("@discordjs/opus")> {
-  const manifest = findPackageJSON("@discordjs/opus", import.meta.url);
-  if (!manifest) throw new Error("Cannot find package '@discordjs/opus'");
-  const { find } = createRequire(manifest)("@discordjs/node-pre-gyp") as { find(manifest: string): string };
-  const binding = find(manifest);
-  const folder = await nativeCopy("discordjs-opus", dirname(binding), [basename(binding)]);
-  return require(join(folder, basename(binding))) as typeof import("@discordjs/opus");
 }
 
 /** The output devices SDL sees now, after SYSTEM_DEFAULT. */
@@ -509,6 +509,20 @@ function parseEntries(text: string): Station[] {
   });
 }
 
+/** One Opus packet as 16-bit interleaved stereo PCM, what SDL plays. A packet that cannot be decoded is an error. */
+function decodePacket(decoder: InstanceType<Packages["OpusDecoder"]>, packet: Uint8Array): Buffer {
+  const { channelData, samplesDecoded, errors } = decoder.decodeFrame(packet);
+  if (errors.length) throw new Error(`Opus: ${errors[0]!.message}`);
+  const pcm = Buffer.alloc(samplesDecoded * FRAME_BYTES);
+  for (let frame = 0; frame < samplesDecoded; frame++) {
+    for (let channel = 0; channel < CHANNELS; channel++) {
+      const sample = Math.max(-1, Math.min(1, channelData[channel]![frame]!));
+      pcm.writeInt16LE(Math.round(sample * 32767), (frame * CHANNELS + channel) * 2);
+    }
+  }
+  return pcm;
+}
+
 /** RMS of 16-bit PCM, 0 to 1. */
 function level(pcm: Buffer): number {
   let sum = 0;
@@ -605,6 +619,8 @@ export function createRadio(): RadioControl {
   /** What trying again after an error does: start the source again until its tracks are found, then the next track. */
   let retry: () => void = () => {};
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Errors in a row since a track last played or the source was started. */
+  let failures = 0;
 
   /** Where the track is, as NOW PLAYING shows it (time and waveform): back to before its start. */
   const clearPosition = () => {
@@ -633,6 +649,7 @@ export function createRadio(): RadioControl {
     refilling = undefined;
     clearTimeout(retryTimer);
     retryTimer = undefined;
+    failures = 0;
     dropTrack();
     closeOutput();
     data.status = "idle";
@@ -647,8 +664,8 @@ export function createRadio(): RadioControl {
 
   /**
    * Stop the track and show why, with the track when the error is that track's, so
-   * that NOW PLAYING can say what failed; then try again after RETRY_MS. The source
-   * keeps its queue.
+   * that NOW PLAYING can say what failed; then try again after RETRY_MS, longer when
+   * errors come in a row. The source keeps its queue.
    */
   const fail = (error: unknown, track?: Track) => {
     dropTrack();
@@ -658,10 +675,12 @@ export function createRadio(): RadioControl {
     clearPosition();
     clearTimeout(retryTimer);
     const signal = session.signal;
+    data.retryMs = retryWait(failures);
+    failures++;
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
       if (!signal.aborted) retry();
-    }, RETRY_MS);
+    }, data.retryMs);
     retryTimer.unref?.();
     changed();
   };
@@ -736,6 +755,12 @@ export function createRadio(): RadioControl {
     changed();
     const { client, loaded } = await ytdl();
     if (signal.aborted) return;
+    const decoder = new loaded.OpusDecoder({ forceStereo: true });
+    await decoder.ready;
+    if (signal.aborted) {
+      decoder.free();
+      return;
+    }
     /** The decoded packets not all played yet, oldest first, at full volume. */
     const waiting: Buffer[] = [];
     let waitingBytes = 0;
@@ -765,7 +790,6 @@ export function createRadio(): RadioControl {
     /** Frames of what the device plays for this track (its PCM and silences) SDL took, with `unplayed` bytes still queued. */
     const takenFrames = (unplayed: number) => data.playedFrames + silentFrames + (waitingBytes - unplayed) / FRAME_BYTES;
     let ended = false;
-    const decoder = new loaded.OpusEncoder(SAMPLE_RATE, CHANNELS);
     if (!output || output.closed) output = openOutput(loaded.audio);
     /** The device the track plays on now; one that closed is an error. */
     const device = () => {
@@ -815,6 +839,7 @@ export function createRadio(): RadioControl {
       }
       if (data.status === "tuning" && unplayed < waitingBytes) {
         data.status = "playing";
+        failures = 0;
         changed();
       }
       if (demuxer.isPaused() && unplayed <= QUEUE_LOW * SAMPLE_RATE * FRAME_BYTES) demuxer.resume();
@@ -826,6 +851,7 @@ export function createRadio(): RadioControl {
       clearInterval(timer);
       download.destroy();
       demuxer.destroy();
+      decoder.free();
       // The device stays open for the next track; what this one left unplayed goes.
       if (output && !output.closed) output.clearQueue();
       signal.removeEventListener("abort", finish);
@@ -858,7 +884,7 @@ export function createRadio(): RadioControl {
     demuxer.on("data", (packet: Buffer) => {
       if (endTrack !== finish) return;
       try {
-        const pcm = decoder.decode(packet);
+        const pcm = decodePacket(decoder, packet);
         const heard = data.heard;
         if (heard && device().queued === 0) {
           // The queue ran dry: the device played silence until this PCM, which is

@@ -25,7 +25,9 @@ async function withEnv(env, body) {
 }
 
 export default async function radioStations() {
-  const { stationsFile, defaultStationsText, readStationsText, writeStationsText, parseStations, createRadio } = await load('features/radio.ts');
+  const { stationsFile, defaultStationsText, readStationsText, writeStationsText, parseStations, createRadio, retryWait } = await load('features/radio.ts');
+  // After an error the radio waits 5 s, twice as long after each error in a row, up to 5 minutes.
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 10].map(retryWait), [5000, 10000, 20000, 40000, 80000, 160000, 300000, 300000]);
   await import('node:fs/promises').then(fs => fs.mkdir(join(tmpdir(), 'pi'), { recursive: true }));
   const dir = await mkdtemp(join(tmpdir(), 'pi', 'pie-boy-radio-'));
   try {

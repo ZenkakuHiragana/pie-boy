@@ -37,12 +37,12 @@
     "gpt-tokenizer": "4.1.2",
     "imagescript": "3.13.1",
     "jsonc-parser": "3.3.1",
+    "opus-decoder": "0.7.12",
     "prism-media": "1.3.5",
     "quota-axi": "0.1.69",
     "yaml": "2.9.0"
   },
   "optionalDependencies": {
-    "@discordjs/opus": "0.11.0",
     "@kmamal/sdl": "0.11.13",
     "node-pty": "1.2.0-beta.19"
   },
@@ -59,22 +59,14 @@
     "@earendil-works/pi-tui": "*"
   },
   "overrides": {
-    "@discordjs/node-pre-gyp": {
-      "tar": "^7.5.22"
-    },
     "@toon-format/toon": "^2.3.1"
   },
   "allowScripts": {
-    "@discordjs/opus@0.11.0": true,
     "@kmamal/sdl@0.11.13": true,
     "node-pty@1.2.0-beta.19": true
   },
   "pi": {
-    "extensions": [
-      "./index.ts"
-    ],
-    "themes": [
-      "./themes/*.json"
-    ]
+    "extensions": ["./index.ts"],
+    "themes": ["./themes/*.json"]
   }
 }
