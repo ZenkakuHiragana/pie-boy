@@ -37,16 +37,21 @@
  * The four packages (@distube/ytdl-core, @discordjs/opus, prism-media and @kmamal/sdl) are
  * loaded on first use, so that pie-boy's other tabs still load when they are missing
  * or fail to load (a failed npm install, a Node.js version they do not support);
- * RADIO then shows why.
+ * RADIO then shows why. On Windows the native ones are loaded from a copy
+ * (native-copy.ts).
  */
 import { mkdirSync, readFileSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { createRequire, findPackageJSON } from "node:module";
+import { basename, dirname, join } from "node:path";
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { Ytdl } from "@distube/ytdl-core";
 import type { Sdl } from "@kmamal/sdl";
 import { type PieBoyState, sanitize } from "../state/core.ts";
 import type { FeatureEnv } from "./env.ts";
 import { RADIO } from "../state/radio-lifetime.ts";
+import { nativeCopy } from "./native-copy.ts";
+
+const require = createRequire(import.meta.url);
 
 /**
  * The ids of NOW PLAYING (panels/radio.ts draws it and asks for its own redraws),
@@ -248,11 +253,10 @@ let packages: Promise<Packages> | undefined;
 /** The packages RADIO plays with, loaded once; a failed load is tried again next time. */
 function loadPackages(): Promise<Packages> {
   packages ??= (async () => {
-    const [ytdl, opus, prism, sdl] = await Promise.all([import("@distube/ytdl-core"), import("@discordjs/opus"), import("prism-media"), loadSdl()]);
-    // @discordjs/opus and prism-media are CommonJS; their classes are on the default export.
-    const codec = (opus as { default?: typeof import("@discordjs/opus") }).default ?? opus;
+    const [ytdl, opus, prism, sdl] = await Promise.all([import("@distube/ytdl-core"), loadOpus(), import("prism-media"), loadSdl()]);
+    // prism-media is CommonJS; its classes are on the default export.
     const media = (prism as { default?: typeof import("prism-media") }).default ?? prism;
-    return { Ytdl: ytdl.Ytdl, SearchType: ytdl.SearchType, OpusEncoder: codec.OpusEncoder, WebmDemuxer: media.opus.WebmDemuxer, audio: sdl.audio };
+    return { Ytdl: ytdl.Ytdl, SearchType: ytdl.SearchType, OpusEncoder: opus.OpusEncoder, WebmDemuxer: media.opus.WebmDemuxer, audio: sdl.audio };
   })().catch((error: unknown) => {
     packages = undefined;
     throw error;
@@ -271,12 +275,27 @@ async function loadSdl(): Promise<typeof import("@kmamal/sdl")> {
   const before = process.env[hint];
   process.env[hint] = "1";
   try {
-    const sdl = await import("@kmamal/sdl");
-    return (sdl as { default?: typeof import("@kmamal/sdl") }).default ?? sdl;
+    const manifest = findPackageJSON("@kmamal/sdl", import.meta.url);
+    if (!manifest) throw new Error("Cannot find package '@kmamal/sdl'");
+    const folder = await nativeCopy("kmamal-sdl", dirname(manifest), ["package.json", "src/javascript", "dist"]);
+    return require(folder) as typeof import("@kmamal/sdl");
   } finally {
     if (before === undefined) delete process.env[hint];
     else process.env[hint] = before;
   }
+}
+
+/**
+ * Load Opus: the native module its package finds with node-pre-gyp, which is all the
+ * package gives (lib/index.js), loaded on its own.
+ */
+async function loadOpus(): Promise<typeof import("@discordjs/opus")> {
+  const manifest = findPackageJSON("@discordjs/opus", import.meta.url);
+  if (!manifest) throw new Error("Cannot find package '@discordjs/opus'");
+  const { find } = createRequire(manifest)("@discordjs/node-pre-gyp") as { find(manifest: string): string };
+  const binding = find(manifest);
+  const folder = await nativeCopy("discordjs-opus", dirname(binding), [basename(binding)]);
+  return require(join(folder, basename(binding))) as typeof import("@discordjs/opus");
 }
 
 /** The output devices SDL sees now, after SYSTEM_DEFAULT. */

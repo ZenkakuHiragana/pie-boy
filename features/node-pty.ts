@@ -4,9 +4,13 @@
  * set up as VS Code sets it up, with the gaps of node-pty 1.2.0-beta.19 filled
  * (windowsPty), and elsewhere able to write bytes as they are (binaryPty).
  *
- * node-pty is an optional native dependency; when it cannot be loaded, loadPty
- * rejects with why, the panels show it, and pie-boy goes on without it.
+ * node-pty is an optional native dependency, loaded from a copy on Windows
+ * (native-copy.ts); when it cannot be loaded, loadPty rejects with why, the panels
+ * show it, and pie-boy goes on without it.
  */
+import { createRequire, findPackageJSON } from "node:module";
+import { dirname } from "node:path";
+import { nativeCopy } from "./native-copy.ts";
 import { type Pty, type PtySpawn, resolveCommand } from "../state/terminal.ts";
 
 /** The fields of node-pty 1.2.0-beta.19's Windows terminal (lib/windowsTerminal.js, lib/windowsPtyAgent.js) that windowsPty uses. */
@@ -95,10 +99,9 @@ let spawnPromise: Promise<PtySpawn> | undefined;
 
 /** node-pty's spawn (see sessionSpawn). A failed load is tried again by the next start. */
 export function loadPty(): Promise<PtySpawn> {
-  spawnPromise ??= import("node-pty").then(
-    (module) => {
-      const pty = module as { spawn?: PtySpawn; default?: { spawn?: PtySpawn } };
-      const spawn = pty.spawn ?? pty.default?.spawn;
+  spawnPromise ??= importPty().then(
+    (pty) => {
+      const spawn = pty.spawn;
       if (!spawn) throw new Error("node-pty has no spawn");
       return sessionSpawn(spawn);
     },
@@ -109,4 +112,13 @@ export function loadPty(): Promise<PtySpawn> {
     },
   );
   return spawnPromise;
+}
+
+/** node-pty, from the files it runs with: its JavaScript, and the native module and ConPTY it finds in build or prebuilds. */
+async function importPty(): Promise<{ spawn?: PtySpawn }> {
+  const require = createRequire(import.meta.url);
+  const manifest = findPackageJSON("node-pty", import.meta.url);
+  if (!manifest) throw new Error("Cannot find package 'node-pty'");
+  const folder = await nativeCopy("node-pty", dirname(manifest), ["package.json", "lib", "build", `prebuilds/${process.platform}-${process.arch}`]);
+  return require(folder) as { spawn?: PtySpawn };
 }
