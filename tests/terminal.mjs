@@ -888,8 +888,8 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   const sh = loader.spawned.at(-1);
   assert.equal(sh.file, 's');
   assert.equal(shell.panelMode(), false);
-  // The mouse. A program that did not ask for it gets none: a drag selects text and
-  // the wheel scrolls as elsewhere in Pi, and a click selects the panel.
+  // The mouse. A program that did not ask for it gets none: a drag selects text, the
+  // wheel scrolls the panel back (below), and a click selects the panel.
   const mouse = (button, x, y, end = 'M') => send(`\x1b[<${button};${x + 1};${y + 1}${end}`);
   const click = (button, x, y) => { mouse(button, x, y); mouse(button, x, y, 'm'); };
   const at = (text) => { const lines = frame(); const y = lines.findIndex((l) => l.includes(text)); assert.notEqual(y, -1, text); return [lines[y].indexOf(text), y]; };
@@ -904,7 +904,7 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   assert.equal(copied[0], 'SHELL');
   assert.equal(shell.panelMode(), false, 'a drag is not a click');
   mouse(65, sx, sy);
-  assert.equal(wheels, 1, 'the wheel is Pi\'s');
+  assert.equal(wheels, 0, 'the wheel is the panel\'s');
   shell.focusPanel('transcript');
   assert.equal(shell.focusedId(), 'transcript');
   click(0, sx + 2, sy + 1);
@@ -924,7 +924,7 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   mouse(64, sx + 2, sy); mouse(65 + 8, sx + 2, sy);
   mouse(35, sx + 1, sy);
   assert.deepEqual(sh.pty.writes, ['\x1b[<0;3;1M', '\x1b[<0;3;1m', '\x1b[<20;4;2M', '\x1b[<20;4;2m', '\x1b[<64;3;1M', '\x1b[<73;3;1M']);
-  assert.equal(wheels, 1);
+  assert.equal(wheels, 0);
   mouse(0, sx, sy); mouse(32, sx + 4, sy); mouse(0, sx + 4, sy, 'm');
   await until(() => copied.length === 2, 'a drag selects text');
   assert.equal(sh.pty.writes.length, 6, 'nothing of a drag goes to the program');
@@ -939,11 +939,12 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   mouse(66, sx + 2, sy); mouse(67, sx + 2, sy); click(2, sx + 2, sy); click(1, sx + 2, sy);
   click(0, sx + 2, sy);
   assert.deepEqual(sh.pty.writes, ['\x1b[<0;3;1M', '\x1b[<0;3;1m']);
-  // X10 tracking (mode 9) reports no wheel: the wheel is Pi's.
+  // X10 tracking (mode 9) reports no wheel: the wheel is the panel's.
   sh.pty.data('\x1b[?9h');
   await until(() => terminalSessionOf(shell, 'sh').term.modes.mouseTrackingMode === 'x10', 'the program asks only for presses');
   mouse(65, sx + 2, sy);
-  assert.equal(wheels, 2);
+  assert.equal(wheels, 0);
+  assert.ok(sh.pty.writes.length > 0 && !sh.pty.writes.some((w) => /<6[45];/.test(w)), 'no wheel report');
   sh.pty.writes.length = 0;
   shell.setPanelMode(false); frame();
   send('a');
@@ -989,6 +990,28 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   assert.deepEqual(sizes.saved.at(-1), ['INV', 'TWO', ['row', 1], '53%'], '64 of 120');
   assert.deepEqual(notices.at(-1), ['pie-boy: the new size is not saved: cannot be written (EACCES)', 'warning']);
   assert.equal(frame()[qy + 2].indexOf('│'), rule - 4);
+  // The wheel scrolls back through the lines above the screen of a program that does
+  // not take it, the title rule says how far, and a key returns to the bottom.
+  shell.selectTab(3);
+  sh.pty.data('\r\n' + Array.from({ length: 60 }, (_, i) => `SCROLLED ${i}`).join('\r\n'));
+  await until(() => has(frame(), 'SCROLLED 59'), 'the output scrolls');
+  assert.ok(!has(frame(), 'SCROLLED 0'));
+  const [wx, wy] = at('SCROLLED 59');
+  for (let i = 0; i < 80; i++) mouse(64, wx + 1, wy);
+  let back = frame();
+  assert.ok(!has(back, 'SCROLLED 59') && has(back, 'SCROLLED 0'), 'the wheel scrolls back');
+  assert.ok(back.some((line) => /SH\b.*↑ \d+/.test(plain(line))), 'the title rule says how far');
+  const scrolled = terminalSessionOf(shell, 'sh').scrolledBack();
+  assert.ok(scrolled > 0);
+  sh.pty.data('\r\nLATER');
+  await until(() => terminalSessionOf(shell, 'sh').scrolledBack() === scrolled + 1, 'the output arrives');
+  assert.ok(has(frame(), 'SCROLLED 0'), 'output leaves the view where it is');
+  click(0, wx + 1, wy);
+  assert.equal(shell.focusedId(), 'term:sh');
+  send('x');
+  await until(() => has(frame(), 'LATER'), 'a key returns to the bottom');
+  back = frame();
+  assert.ok(!back.some((line) => plain(line).includes('↑')), 'the title rule no longer says it');
   // A part that cannot be shown shows why in its place; the transcript beside it stays.
   shell.selectTab(4);
   assert.ok(has(frame(), 'NO PANEL: term:gone') && has(frame(), 'Pi transcript'));

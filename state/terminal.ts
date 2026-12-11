@@ -10,7 +10,9 @@
  * panel starts it again on a fresh screen; Enter also tries again a program that
  * could not start (node-pty missing, no such command).
  *
- * The emulator keeps no lines above the screen: nothing scrolls the panel back.
+ * The emulator keeps SCROLLBACK lines above the screen. The panel scrolls back through
+ * them (scrollBack) and returns to the bottom at the next key or paste, while output
+ * arriving meanwhile leaves the view where it is, as a terminal does.
  *
  * Mouse events go to the program only while it asked for them (mouse tracking), in
  * the form it asked for; the emulator decides both (TerminalSession.mouse).
@@ -32,7 +34,11 @@ import { Terminal } from "@xterm/headless";
 import type { TerminalConfig } from "../config.ts";
 import { encodeKey, type KeyModes } from "./terminal-keys.ts";
 
+/** Lines a terminal panel keeps above its screen, as many as VS Code's terminal keeps by default. */
+const SCROLLBACK = 1000;
+
 /** The part of node-pty's IPty a session uses, and release and writeBinary, which features/node-pty.ts adds. */
+
 export interface Pty {
   onData(listener: (data: string) => void): { dispose(): void };
   onExit(listener: (event: { exitCode: number; signal?: number }) => void): { dispose(): void };
@@ -361,8 +367,26 @@ export class TerminalSession {
     return sent;
   }
 
+  /** Lines above the screen the panel shows, while it is scrolled back. */
+  scrolledBack(): number {
+    const buffer = this.run.term.buffer.active;
+    return buffer.baseY - buffer.viewportY;
+  }
+
+  /**
+   * Scroll back (`lines` below 0) or forward through the lines above the screen, and
+   * whether there are such lines: none on the alternate screen of a full-screen program.
+   */
+  scrollBack(lines: number): boolean {
+    const term = this.run.term;
+    if (term.buffer.active.type !== "normal") return false;
+    term.scrollLines(lines);
+    return true;
+  }
+
   /** A key or a paste, as Pi's terminal reported it. Enter starts a program that exited or failed; other keys do nothing then. */
   input(data: string): void {
+    this.run.term.scrollToBottom();
     if (this.status.kind === "running") {
       const bytes = encodeKey(data, this.keyModes());
       if (bytes) this.run.pty?.write(bytes);
@@ -386,7 +410,12 @@ export class TerminalSession {
 
   /** A fresh emulator at the panel's size, listened to for this run only. */
   private newRun(): Run {
-    const term = new Terminal({ cols: this.cols, rows: this.rows, scrollback: 0, allowProposedApi: true, vtExtensions: { kittyKeyboard: true, win32InputMode: true } });
+    const term = new Terminal({
+      cols: this.cols, rows: this.rows, scrollback: SCROLLBACK, allowProposedApi: true, vtExtensions: { kittyKeyboard: true, win32InputMode: true },
+      // The ConPTY node-pty ships (features/node-pty.ts) is newer than the Windows
+      // build from which xterm reflows lines as other terminals do.
+      ...(process.platform === "win32" ? { windowsPty: { backend: "conpty" as const, buildNumber: 21376 } } : {}),
+    });
     const run: Run = { term, unparsed: 0, paused: false, focusReports: false, listeners: [] };
     run.listeners.push(
       // Answers the program asks its terminal for (cursor position, device attributes).

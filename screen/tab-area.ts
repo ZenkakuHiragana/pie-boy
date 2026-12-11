@@ -28,7 +28,11 @@ function dimLine(line: string): string {
   ) + NORMAL_INTENSITY;
 }
 
-export function tabArea(enabled: () => boolean, cancelDrag: () => void): (component: Component) => Component {
+/**
+ * `clicked` hears each component Pi draws (not a stack or a scroll view) that a left
+ * click lands on, before the component handles the click.
+ */
+export function tabArea(enabled: () => boolean, cancelDrag: () => void, clicked: (component: Component) => void): (component: Component) => Component {
   let on: boolean | undefined;
   let generation = new WeakMap<Component, LayoutComponent>();
 
@@ -91,6 +95,7 @@ export function tabArea(enabled: () => boolean, cancelDrag: () => void): (compon
       // Pi can dispatch against its last rendered layout or a captured target.
       // Never reuse a pre-dialog target (or its click count) after a handoff.
       if (!interactive()) return { handled: true, render: false };
+      if (event.type === "click" && event.button === "left" && !component[LAYOUT_NODE]?.()) clicked(component);
 
       // As in Pi's own layout dispatch, don't send the event to the children
       // twice through a stack's/scroll view's default container handler.

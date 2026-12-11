@@ -36,6 +36,17 @@ export const LAYOUT_NODE = Symbol.for("@earendil-works/pi-tui/layout-node");
 /** A component Pi lays out by its node (a stack or a scroll view) rather than by drawing it. */
 export type LayoutComponent = Component & { [LAYOUT_NODE]?(): LayoutNode | undefined };
 
+/**
+ * The components Pi draws under `component`, through the stacks and scroll views it
+ * lays out: `component` itself when it is neither. A node of a shape not known gives none.
+ */
+export function layoutLeaves(component: Component): Component[] {
+  const node = (component as LayoutComponent)[LAYOUT_NODE]?.();
+  if (!node) return [component];
+  if (node.type === "scroll") return layoutLeaves(node.component);
+  return Array.isArray(node.entries) ? node.entries.flatMap((entry) => layoutLeaves(entry.component)) : [];
+}
+
 /** The root the fullscreen TUI shows now. */
 export function piRoot(tui: ViewportTUI): Component | undefined {
   return (tui as unknown as { layoutRoot?: Component }).layoutRoot;

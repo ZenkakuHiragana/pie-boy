@@ -18,6 +18,7 @@
  * otherwise once a minute for the clock.
  */
 import {
+  type Component,
   Text,
   type TUI,
   TuiAltScreen,
@@ -38,7 +39,7 @@ import type { StatusArt } from "../panels/status-art.ts";
 import type { FeatureEnv } from "../features/env.ts";
 import { PANELS, type PanelEnv, type PanelHandle } from "../panels/registry.ts";
 import { framed } from "../screen/frame.ts";
-import { buildArrangement, type BuiltArrangement, type PageDef, type Resized, type SizeStore, type TabDef } from "../screen/layout.ts";
+import { buildArrangement, type BuiltArrangement, type PageDef, type Resized, type SizeStore, type TabDef, TitleLine } from "../screen/layout.ts";
 import { noSignal } from "../screen/nosignal.ts";
 import { tabArea } from "../screen/tab-area.ts";
 import { TabBar } from "../screen/tabbar.ts";
@@ -50,7 +51,7 @@ import { createPages } from "./pages.ts";
 import { createRedraw } from "./redraw.ts";
 import { createScreenHost } from "./screen-host.ts";
 import { toolImageGuard } from "./tool-images.ts";
-import { internalProblems, piChat } from "../pi-internals.ts";
+import { internalProblems, layoutLeaves, piChat } from "../pi-internals.ts";
 
 /** How long the editor border says how to type after typed text was ignored. */
 const IGNORED_MS = 1000;
@@ -221,7 +222,23 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
   const editorFocused = () =>
     editor !== undefined && (tui instanceof TuiAltScreen || tui instanceof TuiMainScreen) && tui.getFocusedComponent() === editor;
 
-  const tabComponent = tabArea(editorFocused, () => screenHost.cancelDrag());
+  /**
+   * A click in a panel gives it the keys, before the panel acts on the click. Its title rule, the handle of a boundary, is
+   * not in it; nor is the transcript, whose keys work from the editor.
+   */
+  const clickedIn = (component: Component) => {
+    if (component instanceof TitleLine) return;
+    for (const [id, handle] of panelCache) {
+      if (!layoutLeaves(handle.component).includes(component)) continue;
+      if (!(pages.panelMode() && pages.focusedId() === id)) {
+        env.focusPanel(id);
+        requestRender();
+      }
+      return;
+    }
+  };
+
+  const tabComponent = tabArea(editorFocused, () => screenHost.cancelDrag(), clickedIn);
 
   const blinkOn = () => state.termAttention && every(480) % 2 === 0;
 

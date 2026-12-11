@@ -15,10 +15,11 @@
  * switch tabs and the focus-toggle key (shell/input.ts), Esc and ctrl+c among them.
  *
  * The panel takes no press, drag or release: Pi selects text with them (copying it).
- * A click selects the panel (gives it the keys). A program that asked for the mouse
- * gets what its mouse tracking reports of a click (a press and a release of the left
- * button), the wheel, and the pointer moving with no button held; what it does not
- * get, Pi has (the wheel scrolls). Pi makes a click of a press of the left button
+ * A click gives the panel the keys, as in any panel (shell/controller.ts). A program
+ * that asked for the mouse gets what its mouse tracking reports of a click (a press
+ * and a release of the left button), the wheel, and the pointer moving with no button
+ * held. Otherwise the wheel scrolls back through the lines above the screen, and the
+ * title rule says how far; the pointer moving is Pi's. Pi makes a click of a press of the left button
  * that no part took, released where it was pressed. Taking a press would make Pi send
  * the panel every mouse event until a release, which some presses never get (Pi reads
  * a horizontal scroll to the left as a press of the right button), and which does not
@@ -37,7 +38,7 @@ import { PANELS, type PanelEnv, registerPanel } from "./registry.ts";
 class TerminalView implements Component {
   sized?: SizedView;
   /** The lines last drawn, kept while the program holds its screen (TerminalSession.holding). */
-  private last?: { width: number; height: number; lines: string[] };
+  private last?: { width: number; height: number; top: number; lines: string[] };
   /** A frame was asked for after one drawn before the layout gave the panel its height. */
   private askedForHeight = false;
 
@@ -57,16 +58,16 @@ class TerminalView implements Component {
     const at = { col: event.x, row: event.y, shift: event.shift, alt: event.alt, ctrl: event.ctrl };
     switch (event.type) {
       case "click":
-        this.env.focusPanel(this.id);
         session.mouse({ action: "click", ...at });
         return { handled: true };
-      // What the program does not get is Pi's (the wheel scrolls).
       case "move":
         return session.mouse({ action: "move", ...at }) ? { handled: true, render: false } : undefined;
       // One report for each wheel event, as a terminal sends it: the program scrolls by
       // its own steps, not by Pi's (wheelDelta, which Pi speeds up).
+      // What the program does not get scrolls the lines above the screen, by Pi's steps.
       case "wheel":
-        return session.mouse({ action: (event.wheelDelta ?? 0) < 0 ? "wheelUp" : "wheelDown", ...at }) ? { handled: true, render: false } : undefined;
+        if (session.mouse({ action: (event.wheelDelta ?? 0) < 0 ? "wheelUp" : "wheelDown", ...at })) return { handled: true, render: false };
+        return session.scrollBack(Math.trunc(event.wheelDelta ?? 0)) ? { handled: true } : undefined;
       default:
         return undefined;
     }
@@ -93,16 +94,18 @@ class TerminalView implements Component {
     session.resize(width, height);
     const term = session.term;
     const last = this.last;
-    if (session.holding() && last && last.width === width && last.height === height) return last.lines;
-    const t = this.env.theme();
     const buffer = term.buffer.active;
-    // The emulator keeps no lines above the screen, so the screen is rows 0 to height - 1.
+    const top = buffer.viewportY;
+    if (session.holding() && last && last.width === width && last.height === height && last.top === top) return last.lines;
+    const t = this.env.theme();
+    // The screen starts at baseY; the view at viewportY, above it while scrolled back.
+    const cursorRow = buffer.baseY + buffer.cursorY - top;
     const cursorShown = focused && session.status.kind === "running" && term.modes.showCursor;
     const scratch = buffer.getNullCell();
     const lines: string[] = [];
     for (let y = 0; y < height; y++) {
-      const row = buffer.getLine(y);
-      lines.push(renderRow(row, width, session.config.theme, t, cursorShown && y === buffer.cursorY ? buffer.cursorX : undefined, scratch));
+      const row = buffer.getLine(top + y);
+      lines.push(renderRow(row, width, session.config.theme, t, cursorShown && y === cursorRow ? buffer.cursorX : undefined, scratch));
     }
     const status = session.status;
     if (status.kind === "exited" || status.kind === "failed") {
@@ -111,7 +114,7 @@ class TerminalView implements Component {
         : t.fg("error", t.bold(" FAILED: ")) + t.fg("error", sanitize(status.message)) + t.fg("dim", " · ENTER TO RETRY");
       lines[height - 1] = truncateToWidth(line, width);
     }
-    this.last = { width, height, lines };
+    this.last = { width, height, top, lines };
     return lines;
   }
 }
@@ -144,8 +147,8 @@ export function registerTerminalPanels(terminals: Readonly<Record<string, Termin
       const session = terminalSession(env.state, name);
       const view = new TerminalView(env, id, session);
       const panel = framed(env.theme, () => {
-        const state = titleState(session);
-        return state ? `${name.toUpperCase()}  ${state}` : name.toUpperCase();
+        const back = session?.scrolledBack() ?? 0;
+        return [name.toUpperCase(), titleState(session), back > 0 ? `↑ ${back}` : ""].filter(Boolean).join("  ");
       }, view, "sized", () => env.focused(id));
       view.sized = panel.scroll as SizedView;
       return { ...panel, terminal: { input: (data) => session?.input(data) } };
