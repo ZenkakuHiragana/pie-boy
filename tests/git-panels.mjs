@@ -114,11 +114,23 @@ export default async function () {
       }
       assert.fail(`${what}: ${frame(diff, width).join('\n')}`);
     };
+    /** Write a file while git may be reading it: Windows refuses for a moment. */
+    const edit = async (file, text) => {
+      for (let i = 0; ; i++) {
+        try {
+          return writeFileSync(join(root, file), text);
+        } catch (error) {
+          if (i >= 40) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+      }
+    };
     /** Read git again, as after an edit. */
     const reread = async () => {
-      const read = next();
+      const before = gitData(state).git;
       events.get('agent_end')();
-      await read;
+      for (let i = 0; i < 300 && gitData(state).git === before; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.notEqual(gitData(state).git, before, 'git was read again');
     };
 
     // An unchanged file's diff is not read again when git is; a changed one is.
@@ -131,15 +143,23 @@ export default async function () {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     assert.ok(!execs.some((args) => / diff --no-color /.test(args)), 'the diff of an unchanged file is kept');
-    writeFileSync(join(root, 'f001.txt'), 'c\n');
+    await edit('f001.txt', 'c\n');
     await reread();
     await settle((rows) => / c\s/.test(rows), 'the changed file read again');
 
+    // A file whose change is undone: its diff is dropped, and the pick of it too.
+    pickGitFile(state, 'f002.txt');
+    await settle((rows) => /f002\.txt \+1 -1/.test(rows), 'f002.txt read');
+    await edit('f002.txt', 'a\n');
+    await reread();
+    assert.equal(gitData(state).gitPick, undefined, 'the pick goes with the change');
+    assert.equal(gitData(state).diffs.has('f002.txt'), false, 'so does its diff');
+
     // A renamed file's diff is taken against its old path: a change, not a new file.
-    writeFileSync(join(root, 'story.txt'), 'one\ntwo\nthree\nFOUR\n');
+    await edit('story.txt', 'one\ntwo\nthree\nFOUR\n');
     run('mv', 'story.txt', 'renamed.txt');
     // An untracked binary file is told as one; a symbolic link shows where it points.
-    writeFileSync(join(root, 'bin.dat'), Buffer.concat([Buffer.from([0]), Buffer.alloc(100_000, 1)]));
+    await edit('bin.dat', Buffer.concat([Buffer.from([0]), Buffer.alloc(100_000, 1)]));
     let linked = true;
     try {
       symlinkSync('f000.txt', join(root, 'link'));
