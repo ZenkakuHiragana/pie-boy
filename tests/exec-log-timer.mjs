@@ -1,4 +1,5 @@
-// A running call in EXEC LOG counts from when it started, not from when the log was first drawn.
+// A running call in EXEC LOG counts from when it started, not from when the log was first drawn;
+// its clock stops when it ends off screen or leaves the log.
 import assert from 'node:assert/strict';
 import { api, harness, load, plain, renderLayoutFrame } from './support.mjs';
 
@@ -13,7 +14,8 @@ export default async function () {
   const h = await harness();
   setupTools({ on() {} }, { state: h.state, requestRender() {} });
   const bash = api.createBashToolDefinition(process.cwd());
-  const ui = { requestRender() {} };
+  let renders = 0;
+  const ui = { requestRender() { renders++; } };
   const env = { ...h.panelEnv, focusPanel: () => {}, tui: () => ui, renderersFor: () => bash, cwd: () => process.cwd() };
   const data = toolData(h.state);
   pushLog(data, 'c1', 'bash', { command: 'sleep 100' }, Date.now() - 65_000);
@@ -28,6 +30,36 @@ export default async function () {
   // The final result stops the renderer's clock.
   updateLog(data, 'c1', toolResult({ content: [{ type: 'text', text: 'done' }] }, false, 66_000), false);
   assert.match(text(), /Took 1m 6s/);
+
+  // A call that ends while scrolled off screen: its renderer's clock (a 1 s timer) stops.
+  /** Requests to render while waiting a little over the timer's second. */
+  const ticks = async () => {
+    renders = 0;
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    return renders;
+  };
+  for (let i = 0; i < 30; i++) {
+    pushLog(data, `o${i}`, 'bash', { command: `echo ${i}` });
+    updateLog(data, `o${i}`, toolResult({ content: [{ type: 'text', text: 'x' }] }, false, 10), false);
+  }
+  pushLog(data, 'c2', 'bash', { command: 'sleep 200' }, Date.now() - 5000);
+  updateLog(data, 'c2', toolResult({ content: [{ type: 'text', text: 'working' }] }, false), true);
+  assert.match(text(), /Elapsed/);
+  assert.ok((await ticks()) > 0, 'a running call on screen ticks');
+  panel.list.toStart();
+  assert.doesNotMatch(text(), /sleep 200/);
+  updateLog(data, 'c2', toolResult({ content: [{ type: 'text', text: 'done' }] }, false, 6000), false);
+  text();
+  assert.equal(await ticks(), 0, 'a call that ended off screen stops ticking');
+  panel.list.toEnd();
+  assert.match(text(), /sleep 200[\s\S]*Took 6/);
+
+  // A running call that leaves the log (built again for another branch) stops ticking.
+  pushLog(data, 'c3', 'bash', { command: 'sleep 300' }, Date.now() - 5000);
+  updateLog(data, 'c3', toolResult({ content: [{ type: 'text', text: 'working' }] }, false), true);
+  assert.match(text(), /Elapsed/);
   data.log.length = 0;
+  text();
+  assert.equal(await ticks(), 0, 'a call gone from the log stops ticking');
   console.log('exec log timer assertions passed');
 }

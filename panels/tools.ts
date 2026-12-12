@@ -32,7 +32,7 @@ registerPanel("toollog", (env) => {
     theme: env.theme,
     begin: () => {
       selection.reset();
-      calls.begin();
+      calls.begin(toolData(env.state).log);
     },
     placed: (index, top, height) => selection.place(index, top, height),
     decorate: (rows) => withCursor(env, selection, "toollog", rows),
@@ -67,33 +67,50 @@ registerPanel("toollog", (env) => {
  * unless it cannot find the transcript's tool blocks.
  *
  * A component is made when its call is drawn and let go when a frame does not draw
- * it, unless the call runs: a running call's renderer ticks its clock on a timer that
- * stops only once it draws the final result.
+ * it, unless the call runs. A running call's renderer ticks its clock on a timer that
+ * stops only once it draws a final result, so a component that drew the call running
+ * draws it finished once more before it is let go: the call ended off screen, or left
+ * the log (the log was built again for another branch).
  */
 class CallComponents {
-  private readonly components = new Map<LogItem, { component: ToolExecutionComponent; version: number; expanded: boolean; frame: number }>();
+  private readonly components = new Map<
+    LogItem,
+    { component: ToolExecutionComponent; version: number; expanded: boolean; frame: number; width: number; running: boolean }
+  >();
   private frame = 0;
 
   constructor(private readonly env: PanelEnv) {}
 
-  /** A frame begins: let go of the components the last frame did not draw. */
-  begin(): void {
+  /** A frame begins: let go of the components the last frame did not draw, of finished calls or calls not in `log`. */
+  begin(log: readonly LogItem[]): void {
     const last = this.frame++;
+    let inLog: Set<LogItem> | undefined;
     for (const [item, entry] of this.components) {
-      if (entry.frame < last && item.result && !item.partial) this.components.delete(item);
+      if (entry.frame >= last) continue;
+      const finished = !!item.result && !item.partial;
+      if (!finished && (inLog ??= new Set(log)).has(item)) continue;
+      if (entry.running) {
+        // Stops the renderer's timer; the lines are not shown.
+        entry.component.updateResult(item.result ?? { content: [], isError: false }, false);
+        entry.component.render(entry.width);
+      }
+      this.components.delete(item);
     }
   }
 
   lines(item: LogItem, width: number): readonly string[] {
-    const component = this.componentFor(item);
-    return component ? component.render(width) : [];
+    const entry = this.entryFor(item);
+    if (!entry) return [];
+    entry.width = width;
+    entry.running = !item.result || item.partial;
+    return entry.component.render(width);
   }
 
   invalidate(): void {
     for (const entry of this.components.values()) entry.component.invalidate();
   }
 
-  private componentFor(item: LogItem): ToolExecutionComponent | undefined {
+  private entryFor(item: LogItem) {
     let entry = this.components.get(item);
     if (!entry) {
       const tui = this.env.tui();
@@ -111,7 +128,7 @@ class CallComponents {
         component.markExecutionStarted();
         component.setArgsComplete();
       }
-      entry = { component, version: -1, expanded: false, frame: this.frame };
+      entry = { component, version: -1, expanded: false, frame: this.frame, width: 1, running: false };
       this.components.set(item, entry);
     }
     entry.frame = this.frame;
@@ -121,6 +138,6 @@ class CallComponents {
       entry.expanded = item.expanded;
       entry.version = item.version;
     }
-    return entry.component;
+    return entry;
   }
 }
