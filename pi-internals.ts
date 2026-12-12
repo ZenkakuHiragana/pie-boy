@@ -109,7 +109,9 @@ export function internalProblems(tui: TUI): { problems: string[]; tabs: boolean 
     problems.push(what);
     if (stopsTabs) tabs = false;
   };
-  check("the tabs (the fullscreen TUI has no layoutRoot)", () => !isViewportTUI(tui) || Object.hasOwn(tui, "layoutRoot"), true);
+  // `in`, not an own property: Pi hands extensions a Proxy that follows its current
+  // renderer (interactive-mode's createInteractiveTuiReference), which answers `has` only.
+  check("the tabs (the fullscreen TUI has no layoutRoot)", () => !isViewportTUI(tui) || "layoutRoot" in tui, true);
   check("the tabs (pi-tui's layout node is not where it was)", () => {
     const node = (new VStack([]) as LayoutComponent)[LAYOUT_NODE]?.();
     return node?.type === "vstack" && Array.isArray(node.entries);

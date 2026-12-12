@@ -16,6 +16,19 @@ export default async function piInternals() {
   const root = new tui.VStack([]);
   screen.setLayoutRoot(root);
   assert.equal(piRoot(screen), root);
+  // As Pi hands it to extensions: a Proxy that follows its current renderer, with
+  // traps for get, set, has and getPrototypeOf only (createInteractiveTuiReference).
+  const reference = new Proxy({}, {
+    get: (_target, property) => {
+      const value = Reflect.get(screen, property, screen);
+      return typeof value === 'function' ? value.bind(screen) : value;
+    },
+    set: (_target, property, value) => Reflect.set(screen, property, value, screen),
+    has: (_target, property) => Reflect.has(screen, property),
+    getPrototypeOf: () => Reflect.getPrototypeOf(screen),
+  });
+  assert.deepEqual(internalProblems(reference), { problems: [], tabs: true }, "Pi's reference to its current renderer");
+  assert.equal(piRoot(reference), root);
 
   // A fullscreen TUI without layoutRoot: told, and the tabs are not shown.
   const changed = new tui.TuiAltScreen(terminal, true);
