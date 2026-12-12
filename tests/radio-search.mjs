@@ -1,5 +1,5 @@
-// SEARCH reads a page of songs and of playlists; asked for more of a kind, it reads that
-// kind again, twice as many. A new search drops what an older one is still reading, even
+// SEARCH reads a page of songs and of playlists; asked for more of a kind, it reads a page
+// more of it, through a client of its own whose requests go through the pages it kept. A new search drops what an older one is still reading, even
 // when the older read ends after it.
 import assert from 'node:assert/strict';
 import { load } from './support.mjs';
@@ -20,7 +20,12 @@ export default async function () {
     },
   };
   const data = idleData();
-  const search = createSearch({ data, changed() {}, ytdl: async () => ({ client, loaded: { SearchType: { Song: 'song', Playlist: 'playlist' } } }) });
+  const made = [];
+  class Ytdl {
+    constructor(options) { made.push(options); }
+    search(...args) { return client.search(...args); }
+  }
+  const search = createSearch({ data, changed() {}, ytdl: async () => ({ client: {}, loaded: { Ytdl, SearchType: { Song: 'song', Playlist: 'playlist' } } }) });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 
   search.search('jazz');
@@ -29,18 +34,21 @@ export default async function () {
   assert.equal(data.search.results.length, SONG_PAGE);
   assert.equal(data.search.playlists.length, 3);
   assert.deepEqual([data.search.songLimit, data.search.playlistLimit], [SONG_PAGE, PLAYLIST_PAGE]);
+  // One client of its own, made once, with the fetch that keeps the pages.
+  assert.equal(made.length, 1);
+  assert.equal(typeof made[0].fetch, 'function');
 
-  // Twice as many songs, each time; a second ask while it reads is the same read.
+  // A page more of songs, each time; a second ask while it reads is the same read.
   search.more('song');
   search.more('song');
   assert.equal(data.search.loadingMore, 'song');
   await settle();
   search.more('song');
   await settle();
-  assert.equal(data.search.results.length, 4 * SONG_PAGE);
-  assert.equal(data.search.songLimit, 4 * SONG_PAGE);
+  assert.equal(data.search.results.length, 3 * SONG_PAGE);
+  assert.equal(data.search.songLimit, 3 * SONG_PAGE);
   assert.equal(data.search.loadingMore, undefined);
-  assert.deepEqual(asked.filter(([, type]) => type === 'song').map(([, , limit]) => limit), [SONG_PAGE, 2 * SONG_PAGE, 4 * SONG_PAGE]);
+  assert.deepEqual(asked.filter(([, type]) => type === 'song').map(([, , limit]) => limit), [SONG_PAGE, 2 * SONG_PAGE, 3 * SONG_PAGE]);
   assert.equal(data.search.playlists.length, 3, 'the other kind stays');
 
   // A new search while more is read, the older read ending after it: it is dropped.
@@ -55,5 +63,23 @@ export default async function () {
   assert.equal(data.search.query, 'blues');
   assert.equal(data.search.results.length, SONG_PAGE);
   assert.ok(data.search.results.every((track) => track.title.startsWith('blues')));
+  assert.equal(made.length, 1, 'the client stays for the next search');
+
+  // The client's fetch keeps a search's pages until another search starts.
+  const realFetch = globalThis.fetch;
+  let reached = 0;
+  globalThis.fetch = async () => { reached++; return new Response('{}', { status: 200 }); };
+  try {
+    const url = 'https://music.youtube.com/youtubei/v1/search?prettyPrint=false';
+    await made[0].fetch(url, { method: 'POST', body: '{"query":"blues"}' });
+    await made[0].fetch(url, { method: 'POST', body: '{"query":"blues"}' });
+    assert.equal(reached, 1);
+    search.search('blues');
+    await settle();
+    await made[0].fetch(url, { method: 'POST', body: '{"query":"blues"}' });
+    assert.equal(reached, 2, 'a new search drops the pages kept');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
   console.log('radio search assertions passed');
 }

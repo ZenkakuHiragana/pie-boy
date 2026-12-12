@@ -228,7 +228,7 @@ export function searchSongs(state: PieBoyState, query: string): void {
   radios.get(state)?.search(query);
 }
 
-/** Read twice as many of the songs or the playlists SEARCH found. */
+/** Read a page more of the songs or the playlists SEARCH found. */
 export function searchMore(state: PieBoyState, kind: "song" | "playlist"): void {
   radios.get(state)?.searchMore(kind);
 }

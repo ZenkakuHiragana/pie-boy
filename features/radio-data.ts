@@ -65,9 +65,9 @@ export interface Playlist {
  */
 export type Source = { kind: "station"; station: Station } | { kind: "song"; seed: Track } | { kind: "playlist"; playlist: Playlist };
 
-/** Songs a search reads at first; asked for more, it reads twice as many. */
+/** Songs a search reads at first, and more each time it is asked for more. */
 export const SONG_PAGE = 20;
-/** Playlists a search reads at first; asked for more, it reads twice as many. */
+/** Playlists a search reads at first, and more each time it is asked for more. */
 export const PLAYLIST_PAGE = 10;
 
 export interface SearchData {

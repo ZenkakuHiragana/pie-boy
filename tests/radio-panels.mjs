@@ -37,7 +37,8 @@ export default async function () {
       return Array.from({ length: limit }, (_, index) => ({ id: `s${index}`, title: `Song ${index}`, author: { name: 'Artist' }, lengthSeconds: 61 }));
     },
   };
-  const youtube = async () => ({ client, loaded: { SearchType: { Song: 'song', Playlist: 'playlist' } } });
+  // SEARCH makes a client of its own; it searches as the one the player uses.
+  const youtube = async () => ({ client, loaded: { Ytdl: class { search(...args) { return client.search(...args); } }, SearchType: { Song: 'song', Playlist: 'playlist' } } });
   setupRadio({ on: (name, fn) => handlers.set(name, fn) }, {
     state, context: () => undefined, shows: () => false, onShownChange: () => {}, changed: (data) => { data.version++; },
   }, youtube);

@@ -1,18 +1,21 @@
 /**
  * SEARCH: the songs and the YouTube playlists a query finds, in `data.search`. A search
- * reads a page of each kind, as YouTube's search goes on without end. Asked for more of a kind, it reads that
- * kind again from its start, as ytdl-core keeps where a search left off to itself, and
- * twice as many: what is read again over many asks stays about as much as is shown.
+ * reads a page of each kind, as YouTube's search goes on without end. Asked for more of a kind, it reads a
+ * page more of it. ytdl-core reads it from its first page again, as it keeps where a
+ * search left off to itself; the search's own client keeps the pages it read
+ * (radio-pages.ts), so that only the new page is asked of YouTube.
  */
+import type { Ytdl } from "@distube/ytdl-core";
 import { messageOf, PLAYLIST_PAGE, type RadioCore, SONG_PAGE } from "./radio-data.ts";
 import { toPlaylist, toTrack } from "./radio-packages.ts";
+import { searchPages } from "./radio-pages.ts";
 
 export { PLAYLIST_PAGE, SONG_PAGE };
 
 export interface Search {
   /** Search for `query`, dropping the search before. */
   search(query: string): void;
-  /** Read twice as many of one kind of what the search found. */
+  /** Read a page more of one kind of what the search found. */
   more(kind: "song" | "playlist"): void;
   /** Drop the search under way and what was found. */
   clear(): void;
@@ -23,10 +26,14 @@ export interface Search {
 export function createSearch(core: RadioCore): Search {
   const { data, changed } = core;
   let searchAbort: AbortController | undefined;
+  const pages = searchPages();
+  /** The search's own client: its requests go through the pages kept. */
+  let client: Ytdl | undefined;
   const empty = (query: string, loading: boolean) => ({ query, results: [], playlists: [], songLimit: SONG_PAGE, playlistLimit: PLAYLIST_PAGE, loading });
   /** One kind of the search, up to `limit`. */
   const find = async (query: string, kind: "song" | "playlist", limit: number, signal: AbortSignal) => {
-    const { client, loaded } = await core.ytdl();
+    const { loaded } = await core.ytdl();
+    client ??= new loaded.Ytdl({ fetch: pages.fetch });
     if (kind === "song") return { results: (await client.search(query, { type: loaded.SearchType.Song, limit, signal })).map(toTrack) };
     return { playlists: (await client.search(query, { type: loaded.SearchType.Playlist, limit, signal })).map(toPlaylist) };
   };
@@ -34,6 +41,7 @@ export function createSearch(core: RadioCore): Search {
     search: (query) => {
       const text = query.trim();
       searchAbort?.abort();
+      pages.clear();
       data.search = empty(text, text !== "");
       changed();
       if (!text) return;
@@ -57,7 +65,7 @@ export function createSearch(core: RadioCore): Search {
       const search = data.search;
       const signal = searchAbort?.signal;
       if (!search.query || search.loading || search.loadingMore || !signal || signal.aborted) return;
-      const limit = 2 * (kind === "song" ? search.songLimit : search.playlistLimit);
+      const limit = kind === "song" ? search.songLimit + SONG_PAGE : search.playlistLimit + PLAYLIST_PAGE;
       search.loadingMore = kind;
       changed();
       void find(search.query, kind, limit, signal).then(
@@ -75,6 +83,7 @@ export function createSearch(core: RadioCore): Search {
     },
     clear: () => {
       searchAbort?.abort();
+      pages.clear();
       data.search = empty("", false);
     },
     abort: () => searchAbort?.abort(),
