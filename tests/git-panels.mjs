@@ -42,12 +42,17 @@ export default async function () {
     onShown();
     await read;
   };
-  const panel = (id) => PANELS.get(id)({ state, theme: () => theme, focused: () => false });
+  const panel = (id, focused = false) => PANELS.get(id)({ state, theme: () => theme, focused: () => focused });
   const frame = (built, width = 100, height = 12) => {
     renderLayoutFrame(built.component, width, height, () => {});
     return renderLayoutFrame(built.component, width, height, () => {}).lines.map(plain);
   };
   try {
+    // Before git is read, the file list says it is scanning, without the cursor of a selected file.
+    const scanning = frame(panel('gitfiles', true)).join('\n');
+    assert.match(scanning, /-- scanning --/);
+    assert.doesNotMatch(scanning, /▌/, 'no cursor on the scanning line');
+
     run('init', '-q');
     for (const [key, value] of [['user.email', 'test@example.com'], ['user.name', 'test'], ['commit.gpgsign', 'false'], ['core.autocrlf', 'false']]) run('config', key, value);
     for (let i = 0; i < 300; i++) writeFileSync(join(root, `f${String(i).padStart(3, '0')}.txt`), 'a\n');
@@ -100,9 +105,20 @@ export default async function () {
     // The last row: the line's last characters, then blank to the scrollbar.
     assert.match(rows.at(-1), /y {2,}[│┃]$/, 'the end of the long line');
 
-    // The history: LOG_PAGE commits, and more once its last line is drawn.
+    // The history: LOG_PAGE commits, and more once its last line is on screen. A scroll
+    // near the top measures the end of the list, which reads nothing.
     const log = panel('gitlog');
-    assert.equal(gitData(state).git.log.filter((line) => line.includes('*')).length, LOG_PAGE);
+    const commits = () => gitData(state).git.log.filter((line) => line.includes('*')).length;
+    assert.equal(commits(), LOG_PAGE);
+    execs = [];
+    frame(log);
+    for (let i = 0; i < 3; i++) {
+      log.scroll.scrollBy(1);
+      frame(log);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.deepEqual(execs.filter((args) => / log /.test(args)), [], 'no more history while its end is not on screen');
+    assert.equal(commits(), LOG_PAGE);
     log.scroll.scrollToEnd();
     const more = next();
     frame(log);
@@ -110,7 +126,10 @@ export default async function () {
     assert.equal(gitData(state).git.log.filter((line) => line.includes('*')).length, LOG_PAGE + 6, 'every commit, once scrolled to the end');
     assert.equal(gitData(state).git.logMore, false);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    // Stop the re-reads, and let a git still running end, before its repository goes.
+    events.get('session_shutdown')?.();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
   console.log('git panel assertions passed');
 }

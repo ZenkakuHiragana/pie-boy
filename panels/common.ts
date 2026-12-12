@@ -1,12 +1,12 @@
 /**
  * Pieces the panels share, and the NO SIGNAL panel.
  */
-import { backgroundAnsi, colorToRgb, truncateToWidth, visibleWidth, type ScrollView, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
+import { backgroundAnsi, colorToRgb, type Component, truncateToWidth, visibleWidth, type ScrollView, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import type { Origin } from "../features/inv.ts";
-import type { ItemList } from "../screen/item-list.ts";
+import { framed, type SizedView } from "../screen/frame.ts";
 import { Lines, type ThemeRef } from "../screen/lines.ts";
 import { noSignal } from "../screen/nosignal.ts";
-import { type ListControl, type PanelEnv, registerPanel } from "./registry.ts";
+import { type ListControl, type PanelEnv, type PanelHandle, registerPanel } from "./registry.ts";
 
 export const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -106,12 +106,14 @@ const NONE = Symbol("none");
  * item, and selecting an item acts on it (`onActivate` picks it).
  */
 export class Selection implements ListControl {
+  /**
+   * Where each item was drawn, as rows of the lines the list draws: a ScrollView's
+   * content, or the view of an ItemList (negative above it). Recorded by `place`.
+   */
   offsets: number[] = [];
   heights: number[] = [];
-  /** The view the list scrolls in. */
-  view?: ScrollView;
-  /** The list, when it is drawn item by item (screen/item-list.ts) rather than whole in `view`; `place` then takes rows of the view. */
-  items?: ItemList<unknown>;
+  /** How the list scrolls (scrollIn, drawnBy). */
+  private view?: ListView;
   /** The key of the selected item, without `picked`. */
   private selected: unknown = NONE;
 
@@ -121,6 +123,25 @@ export class Selection implements ListControl {
     private readonly onActivate: (index: number) => void,
     private readonly picked?: () => unknown,
   ) {}
+
+  /** The list is drawn whole as the content of `view`. */
+  scrollIn(view: ScrollView | undefined): void {
+    this.view = view && {
+      get viewportHeight() {
+        return view.viewportHeight;
+      },
+      scrollBy: (lines) => view.scrollBy(lines),
+      scrollToStart: () => view.scrollToStart(),
+      scrollToEnd: () => view.scrollToEnd(),
+      itemAt: (edge) => this.contentItemAt(view, edge),
+      reveal: () => this.revealInContent(view),
+    };
+  }
+
+  /** The list is drawn item by item for its view (screen/item-list.ts). */
+  drawnBy(list: ListView): void {
+    this.view = list;
+  }
 
   /** The key of the selected item, for cache keys. */
   get selectedKey(): unknown {
@@ -139,7 +160,7 @@ export class Selection implements ListControl {
     return this.keys().length ? 0 : -1;
   }
 
-  /** Record where an item starts; call while producing the content. */
+  /** Record where an item was drawn (see `offsets`); call while the list draws. */
   place(index: number, offset: number, height: number): void {
     this.offsets[index] = offset;
     this.heights[index] = height;
@@ -151,7 +172,7 @@ export class Selection implements ListControl {
     this.heights = [];
   }
 
-  /** The item drawn at a content line, or -1 (mouse clicks). */
+  /** The item drawn at a row of what the list draws, or -1 (mouse clicks). */
   itemAtLine(line: number): number {
     for (let index = 0; index < this.offsets.length; index++) {
       const top = this.offsets[index];
@@ -165,7 +186,7 @@ export class Selection implements ListControl {
     this.select(index);
   }
 
-  /** Content lines of the selected item, as [first, end). */
+  /** Rows of the selected item in what the list draws, as [first, end). */
   get span(): [number, number] | undefined {
     const index = this.index;
     const top = this.offsets[index];
@@ -177,32 +198,32 @@ export class Selection implements ListControl {
     if (!n) return;
     const index = this.index;
     // Without its item in the list (a pick the list does not show), a move starts from what is on screen.
-    if (index < 0) this.select(delta > 0 ? this.itemAt("top") : this.itemAt("bottom"));
+    if (index < 0) this.select(this.view?.itemAt(delta > 0 ? "top" : "bottom") ?? 0);
     else this.select(Math.max(0, Math.min(n - 1, index + delta)));
-    this.reveal();
+    this.view?.reveal(this.index);
   }
 
   scroll(by: (height: number) => number): void {
     if (!this.keys().length) return;
-    const view = this.items ?? this.view;
+    const view = this.view;
     const lines = by(Math.max(1, view?.viewportHeight ?? 1));
     // At the end already, the view does not move (scrollBy returns the lines it could not
     // scroll): the key goes on to the item at that end.
     if ((view?.scrollBy(lines) ?? lines) === lines) lines > 0 ? this.toEnd() : this.toStart();
-    else this.select(this.itemAt("top"));
+    else this.select(view?.itemAt("top") ?? 0);
   }
 
   toStart(): void {
     if (!this.keys().length) return;
     this.select(0);
-    (this.items ?? this.view)?.scrollToStart();
+    this.view?.scrollToStart();
   }
 
   toEnd(): void {
     const n = this.keys().length;
     if (!n) return;
     this.select(n - 1);
-    (this.items ?? this.view)?.scrollToEnd();
+    this.view?.scrollToEnd();
   }
 
   activate(): void {
@@ -218,12 +239,10 @@ export class Selection implements ListControl {
     else this.selected = keys[index];
   }
 
-  /** The item at the top or bottom edge of the view. */
-  private itemAt(edge: "top" | "bottom"): number {
-    if (this.items) return this.items.itemAt(edge);
-    const view = this.view;
-    const top = view?.scrollTop ?? 0;
-    const line = edge === "top" ? top : top + Math.max(1, view?.viewportHeight ?? 1) - 1;
+  /** The item at the top or bottom edge of a ScrollView whose content is the whole list. */
+  private contentItemAt(view: ScrollView, edge: "top" | "bottom"): number {
+    const top = view.scrollTop;
+    const line = edge === "top" ? top : top + Math.max(1, view.viewportHeight) - 1;
     let found = edge === "top" ? this.keys().length - 1 : 0;
     for (let index = 0; index < this.offsets.length; index++) {
       const start = this.offsets[index];
@@ -234,17 +253,46 @@ export class Selection implements ListControl {
     return found;
   }
 
-  /** Scroll so the selected item is in view; an item taller than the view shows its top. */
-  private reveal(): void {
-    if (this.items) return this.items.reveal(this.index);
-    const view = this.view;
+  /** Scroll a ScrollView so the selected item is in view; an item taller than the view shows its top. */
+  private revealInContent(view: ScrollView): void {
     const span = this.span;
-    if (!view || !span) return;
+    if (!span) return;
     const [top, end] = span;
     const height = Math.max(1, view.viewportHeight);
     if (top < view.scrollTop || end - top > height) view.scrollTo(top, { disableFollow: true });
     else if (end > view.scrollTop + height) view.scrollTo(end - height, { disableFollow: true });
   }
+}
+
+/** How a selection's list scrolls: what an ItemList offers, or a ScrollView seen the same way. */
+interface ListView {
+  readonly viewportHeight: number;
+  /** Scroll by `lines` (up when negative); returns the lines it could not scroll, with their sign. */
+  scrollBy(lines: number): number;
+  scrollToStart(): void;
+  scrollToEnd(): void;
+  /** The item at the top or bottom row of the view. */
+  itemAt(edge: "top" | "bottom"): number;
+  /** Scroll so that the item at `index` is in view. */
+  reveal(index: number): void;
+}
+
+/**
+ * A panel of a list drawn item by item (screen/item-list.ts), in a "sized" frame whose
+ * height the list draws for. Keys scroll the list, or move `selection` over its items.
+ */
+export function itemListPanel(
+  env: PanelEnv,
+  id: string,
+  title: () => string,
+  list: Component & ListView & { sized?: SizedView },
+  selection?: Selection,
+): PanelHandle {
+  const panel = framed(env.theme, title, list, "sized", () => env.focused(id));
+  list.sized = panel.scroll as SizedView;
+  if (!selection) return { ...panel, scroll: list };
+  selection.drawnBy(list);
+  return { ...panel, list: selection };
 }
 
 /** Lines of a list panel: a click on an item selects it and acts on it, as Enter does. */

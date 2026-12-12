@@ -133,7 +133,7 @@ registerPanel("stations", (env) => {
     "top",
     () => env.focused("stations"),
   );
-  selection.view = panel.scroll;
+  selection.scrollIn(panel.scroll);
   return { ...panel, list: selection };
 }, { own: [...RADIO_ACTIONS, "pieBoy.radio.deleteStation"] });
 
@@ -277,7 +277,7 @@ registerPanel("radiosearch", (env) => {
     "top",
     () => env.focused("radiosearch"),
   );
-  selection.view = panel.scroll;
+  selection.scrollIn(panel.scroll);
   return { ...panel, list };
 }, { own: [...RADIO_ACTIONS, "pieBoy.radio.addPlaylist"], field: ["pieBoy.field.cancel"] });
 
@@ -380,7 +380,7 @@ registerPanel(RADIO_OUTPUT_PANEL, (env) => {
     "top",
     () => env.focused(RADIO_OUTPUT_PANEL),
   );
-  selection.view = panel.scroll;
+  selection.scrollIn(panel.scroll);
   return { ...panel, list: selection };
 }, { own: RADIO_ACTIONS });
 

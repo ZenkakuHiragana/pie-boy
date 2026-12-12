@@ -83,7 +83,7 @@ export default async function () {
     decorate: (rows) => withCursor(env, selection, 'list', rows),
     click: (index) => clicked.push(index),
   });
-  selection.items = sel.list;
+  selection.drawnBy(sel.list);
   const firstSel = (rows) => rows[0].slice(1).replace(/[│┃]$/, '').trim();
   const marked = (rows) => rows.filter((row) => row.startsWith('▌')).map((row) => row.slice(1).replace(/[│┃]$/, '').trim());
   assert.deepEqual(marked(sel.rows()), ['99.0'], 'the newest item is selected');
@@ -127,5 +127,21 @@ export default async function () {
   assert.equal(shrinkRows()[0], '2.18');
   tall = false;
   assert.deepEqual(shrinkRows().slice(0, 2), ['2.0', '3.0'], 'collapsed: its last line stays at the top');
+
+  // `seen` tells the items with a row on screen; a scroll that measures the end of the
+  // list draws its last item without telling it seen.
+  let seen = [];
+  items = Array.from({ length: 100 }, (_, index) => index);
+  const told = make('start', { seen: (indices) => { seen = [...indices]; } });
+  told.rows();
+  drawn = new Set();
+  told.list.scrollBy(1);
+  assert.ok(drawn.has(99), 'the scroll measured the end');
+  told.rows();
+  assert.ok(seen.length > 0 && !seen.includes(99), `seen ${seen}`);
+  assert.deepEqual(seen, [...seen].sort((a, b) => a - b));
+  told.list.scrollToEnd();
+  told.rows();
+  assert.equal(seen.at(-1), 99, 'the last item, once on screen');
   console.log('item list assertions passed');
 }

@@ -2,9 +2,8 @@
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { toolData } from "../features/tools.ts";
 import type { ToolEntry } from "../state/tools.ts";
-import { framed, type SizedView } from "../screen/frame.ts";
 import { ItemList } from "../screen/item-list.ts";
-import { spinner } from "./common.ts";
+import { itemListPanel, spinner } from "./common.ts";
 import { type PanelEnv, registerPanel } from "./registry.ts";
 
 registerPanel("tools", (env) => {
@@ -27,18 +26,10 @@ registerPanel("tools", (env) => {
     follow: "end",
     theme: env.theme,
   });
-  const panel = framed(
-    env.theme,
-    () => {
-      const data = toolData(env.state);
-      return `TOOL LOG  ✓ ${data.ok} ✗ ${data.failed}`;
-    },
-    list,
-    "sized",
-    () => env.focused("tools"),
-  );
-  list.sized = panel.scroll as SizedView;
-  return { ...panel, scroll: list };
+  return itemListPanel(env, "tools", () => {
+    const data = toolData(env.state);
+    return `TOOL LOG  ✓ ${data.ok} ✗ ${data.failed}`;
+  }, list);
 });
 
 function toolLine(env: PanelEnv, tool: ToolEntry): string {

@@ -3,22 +3,21 @@
  *
  * Each is an ItemList, drawn item by item as it comes on screen: a file of the list, a part of a diff
  * (split-diff.ts), a line of the history. A diff is read when one of its parts, or the
- * line saying it is being read, is drawn (wantDiffs); the history reads more commits
- * when its last line is drawn (moreLog).
+ * line saying it is being read, is on screen (wantDiffs); the history reads more
+ * commits when its last line is on screen (moreLog).
  */
 import { truncateToWidth } from "@earendil-works/pi-tui";
-import { framed, type SizedView } from "../screen/frame.ts";
 import { ItemList } from "../screen/item-list.ts";
 import { type DiffPart, diffParts, drawDiffPart, parseDiff } from "../split-diff.ts";
 import { GIT_DIFF_PANEL, GIT_FILES_PANEL, GIT_LOG_PANEL, GIT_PANEL, gitData, moreLog, pickGitFile, wantDiffs } from "../features/git.ts";
 import type { GitFile } from "../state/git.ts";
-import { Selection, withCursor } from "./common.ts";
+import { itemListPanel, Selection, withCursor } from "./common.ts";
 import { type PanelEnv, registerPanel } from "./registry.ts";
 
-/** An item of a git panel. */
+/** An item of a git panel; ALL and a file carry their index in the selection (gitSelection). */
 type GitItem =
-  | { kind: "all" }
-  | { kind: "file"; file: GitFile }
+  | { kind: "all"; at: 0 }
+  | { kind: "file"; file: GitFile; at: number }
   | { kind: "note"; text: string; color: "dim" | "error" }
   | { kind: "gap"; key: string }
   | { kind: "reading"; file: GitFile }
@@ -48,8 +47,6 @@ function itemKey(item: GitItem): unknown {
  */
 function gitItems(env: PanelEnv, options: { list: boolean; diff: boolean }) {
   let made: { version: number; width: number; items: GitItem[] } | undefined;
-  /** The files whose diffs this frame drew (or drew as being read). */
-  let drawn = new Set<string>();
   /** The lines of each part drawn, at the width drawn: highlighting a line costs, and frames come several times a second. */
   let partLines = new WeakMap<DiffPart, { width: number; lines: string[] }>();
 
@@ -62,8 +59,8 @@ function gitItems(env: PanelEnv, options: { list: boolean; diff: boolean }) {
     else if (!git.updatedAt) out.push({ kind: "note", text: "-- scanning --", color: "dim" });
     else {
       if (options.list) {
-        out.push({ kind: "all" });
-        for (const file of git.files) out.push({ kind: "file", file });
+        out.push({ kind: "all", at: 0 });
+        for (const [index, file] of git.files.entries()) out.push({ kind: "file", file, at: index + 1 });
         if (!git.files.length) out.push({ kind: "note", text: "-- working tree clean --", color: "dim" });
       }
       if (git.diffError) out.push({ kind: "note", text: `diff unavailable: ${git.diffError}`, color: "error" });
@@ -100,10 +97,8 @@ function gitItems(env: PanelEnv, options: { list: boolean; diff: boolean }) {
       case "gap":
         return [""];
       case "reading":
-        drawn.add(item.file.gitPath);
         return [truncateToWidth(` ${t.fg("accent", t.bold(item.file.path))} ${t.fg("dim", "reading…")}`, width)];
       case "part": {
-        drawn.add(item.file.gitPath);
         const kept = partLines.get(item.part);
         if (kept?.width === width) return kept.lines;
         const lines = drawDiffPart(item.part, width, t);
@@ -116,13 +111,15 @@ function gitItems(env: PanelEnv, options: { list: boolean; diff: boolean }) {
   return {
     items,
     draw,
-    /** A frame begins. */
-    begin: () => {
-      drawn = new Set();
-    },
-    /** A frame was drawn: read the diffs it drew that are not read for the current snapshot. */
-    end: () => {
-      if (drawn.size) wantDiffs(env.state, [...drawn]);
+    /** Read the diffs on screen that are not read for the current snapshot. */
+    seen: (indices: readonly number[]) => {
+      const shown = made?.items ?? [];
+      const paths = new Set<string>();
+      for (const index of indices) {
+        const item = shown[index];
+        if (item?.kind === "part" || item?.kind === "reading") paths.add(item.file.gitPath);
+      }
+      if (paths.size) wantDiffs(env.state, [...paths]);
     },
     // Pi invalidates on a theme change.
     invalidate: () => {
@@ -132,12 +129,16 @@ function gitItems(env: PanelEnv, options: { list: boolean; diff: boolean }) {
   };
 }
 
+/** An item's index in the file list's selection: ALL is 0, a file 1 on; a note has none. */
+function selectionIndex(item: GitItem | undefined): number | undefined {
+  return item?.kind === "all" || item?.kind === "file" ? item.at : undefined;
+}
+
 function registerList(id: string, options: { diff: boolean; besideDiff: boolean }): void {
   registerPanel(id, (env) => {
     const selection = gitSelection(env, options.besideDiff);
     const git = gitItems(env, { list: true, diff: options.diff });
     let width = 1;
-    const fileCount = () => gitData(env.state).git.files.length;
     const list = new ItemList<GitItem>({
       items: () => git.items(width),
       // One column for the cursor.
@@ -148,27 +149,23 @@ function registerList(id: string, options: { diff: boolean; besideDiff: boolean 
       begin: (frameWidth) => {
         width = Math.max(1, frameWidth - 1);
         selection.reset();
-        git.begin();
       },
-      // ALL and the files are the selection's items, in its order.
+      // ALL and the files are the selection's items; a note (an error, a scan) is not.
       placed: (index, top, height) => {
-        if (index <= fileCount()) selection.place(index, top, height);
+        const at = selectionIndex(git.items(width)[index]);
+        if (at !== undefined) selection.place(at, top, height);
       },
-      decorate: (rows) => {
-        git.end();
-        return withCursor(env, selection, id, rows);
-      },
+      seen: git.seen,
+      decorate: (rows) => withCursor(env, selection, id, rows),
       click: (index) => {
-        if (index > fileCount()) return;
-        selection.pick(index);
+        const at = selectionIndex(git.items(width)[index]);
+        if (at === undefined) return;
+        selection.pick(at);
         selection.activate();
       },
       invalidate: git.invalidate,
     });
-    const panel = framed(env.theme, () => gitTitle(env), list, "sized", () => env.focused(id));
-    list.sized = panel.scroll as SizedView;
-    selection.items = list as ItemList<unknown>;
-    return { ...panel, list: selection };
+    return itemListPanel(env, id, () => gitTitle(env), list, selection);
   });
 }
 
@@ -187,30 +184,18 @@ registerPanel(GIT_DIFF_PANEL, (env) => {
     key: itemKey,
     begin: (frameWidth) => {
       width = frameWidth;
-      git.begin();
       // Another file picked: its diff from its start.
       const picked = gitData(env.state).gitPick;
       if (picked !== pick) list.scrollToStart();
       pick = picked;
     },
-    decorate: (rows) => {
-      git.end();
-      return rows;
-    },
+    seen: git.seen,
     invalidate: git.invalidate,
   });
-  const panel = framed(
-    env.theme,
-    () => {
-      const { git: snapshot, gitPick } = gitData(env.state);
-      return `DIFF  ${gitPick === undefined ? "ALL" : (snapshot.files.find((file) => file.gitPath === gitPick)?.path ?? "")}`;
-    },
-    list,
-    "sized",
-    () => env.focused(GIT_DIFF_PANEL),
-  );
-  list.sized = panel.scroll as SizedView;
-  return { ...panel, scroll: list };
+  return itemListPanel(env, GIT_DIFF_PANEL, () => {
+    const { git: snapshot, gitPick } = gitData(env.state);
+    return `DIFF  ${gitPick === undefined ? "ALL" : (snapshot.files.find((file) => file.gitPath === gitPick)?.path ?? "")}`;
+  }, list);
 });
 
 registerPanel(GIT_LOG_PANEL, (env) => {
@@ -220,10 +205,11 @@ registerPanel(GIT_LOG_PANEL, (env) => {
       if (git.logError) return [];
       return git.log ?? [];
     },
-    draw: (line, index, width) => {
-      // The last commit read is on screen: read more, when there are.
-      if (index === (gitData(env.state).git.log?.length ?? 0) - 1) moreLog(env.state);
-      return [truncateToWidth(logLine(env, line), width)];
+    draw: (line, _index, width) => [truncateToWidth(logLine(env, line), width)],
+    // The last commit read is on screen: read more, when there are.
+    seen: (indices) => {
+      const last = (gitData(env.state).git.log?.length ?? 0) - 1;
+      if (last >= 0 && indices.at(-1) === last) moreLog(env.state);
     },
     empty: (width) => {
       const t = env.theme();
@@ -234,9 +220,7 @@ registerPanel(GIT_LOG_PANEL, (env) => {
     follow: "start",
     theme: env.theme,
   });
-  const panel = framed(env.theme, () => "HISTORY", list, "sized", () => env.focused(GIT_LOG_PANEL));
-  list.sized = panel.scroll as SizedView;
-  return { ...panel, scroll: list };
+  return itemListPanel(env, GIT_LOG_PANEL, () => "HISTORY", list);
 });
 
 /**

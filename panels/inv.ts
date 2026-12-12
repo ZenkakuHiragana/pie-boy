@@ -56,7 +56,7 @@ function listPanel(
     () => env.focused(id),
   );
   panel.scroll?.setScrollbar("always");
-  selection.view = panel.scroll;
+  selection.scrollIn(panel.scroll);
   return { ...panel, list: selection };
 }
 

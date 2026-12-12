@@ -20,8 +20,9 @@ interface Place {
 export interface ItemListOptions<T> {
   items: () => readonly T[];
   /**
-   * An item's lines, no wider than `width`. Called for the items on screen and those
-   * a scroll passes, again on every frame: keep what costs to make.
+   * An item's lines, no wider than `width`. Called for the items on screen, and for
+   * items off screen when a scroll or the end of the list is measured, again on every
+   * frame: keep what costs to make. A call does not tell that the item is seen; `seen` does.
    */
   draw: (item: T, index: number, width: number) => readonly string[];
   /** What a list without items shows. */
@@ -38,6 +39,8 @@ export interface ItemListOptions<T> {
   key?: (item: T) => unknown;
   /** Each item drawn, at its first row (negative when its top is above the view). */
   placed?: (index: number, top: number, height: number) => void;
+  /** After each frame: the items with a row on screen, in order. */
+  seen?: (indices: readonly number[]) => void;
   /** The rows of a frame, before the scrollbar goes on them. */
   decorate?: (rows: string[]) => string[];
   /** A left click on an item. */
@@ -83,6 +86,7 @@ export class ItemList<T> implements Component {
         offset = 0;
       }
     }
+    this.options.seen?.(this.shown.map((item) => item.index));
     rows = this.options.decorate ? this.options.decorate(rows) : rows;
     rows = rows.slice(0, height);
     while (rows.length < height) rows.push("");

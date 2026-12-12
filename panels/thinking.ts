@@ -1,9 +1,8 @@
 /** CHAT's optional THINKING panel. */
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { toolData } from "../features/tools.ts";
-import { framed, type SizedView } from "../screen/frame.ts";
 import { ItemList } from "../screen/item-list.ts";
-import { spinner } from "./common.ts";
+import { itemListPanel, spinner } from "./common.ts";
 import { registerPanel } from "./registry.ts";
 
 registerPanel("thinking", (env) => {
@@ -38,13 +37,5 @@ registerPanel("thinking", (env) => {
       wrapped = [];
     },
   });
-  const panel = framed(
-    env.theme,
-    () => (env.state.agentRunning ? `THINKING ${spinner(env.every(120))}` : "THINKING"),
-    list,
-    "sized",
-    () => env.focused("thinking"),
-  );
-  list.sized = panel.scroll as SizedView;
-  return { ...panel, scroll: list };
+  return itemListPanel(env, "thinking", () => (env.state.agentRunning ? `THINKING ${spinner(env.every(120))}` : "THINKING"), list);
 });

@@ -51,7 +51,7 @@ registerPanel("questlist", (env) => {
     "top",
     () => env.focused("questlist"),
   );
-  selection.view = panel.scroll;
+  selection.scrollIn(panel.scroll);
   return { ...panel, list: selection };
 }, { own: ["pieBoy.quest.complete"] });
 
@@ -131,6 +131,6 @@ registerPanel("questdetail", (env) => {
     "top",
     () => env.focused("questdetail"),
   );
-  selection.view = panel.scroll;
+  selection.scrollIn(panel.scroll);
   return { ...panel, list: selection };
 }, { own: ["pieBoy.quest.complete"] });

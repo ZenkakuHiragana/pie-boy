@@ -55,7 +55,7 @@ registerPanel("modellist", (env) => {
     "top",
     () => env.focused("modellist"),
   );
-  selection.view = panel.scroll;
+  selection.scrollIn(panel.scroll);
   return { ...panel, list: selection };
 }, { own: ["pieBoy.models.toggleScope"] });
 

@@ -5,9 +5,8 @@
 import { formatSize } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { openSession, refreshSessions, type SessionItem, sessions, wantTitles } from "../features/sessions.ts";
-import { framed, type SizedView } from "../screen/frame.ts";
 import { ItemList } from "../screen/item-list.ts";
-import { Selection, withCursor } from "./common.ts";
+import { itemListPanel, Selection, withCursor } from "./common.ts";
 import { type PanelEnv, registerPanel } from "./registry.ts";
 
 registerPanel("sessions", (env) => {
@@ -18,15 +17,12 @@ registerPanel("sessions", (env) => {
       if (session) openSession(env.state, session);
     },
   );
-  /** The sessions drawn in this frame whose titles are not read yet. */
-  let untitled: SessionItem[] = [];
   let now = Date.now();
   const list = new ItemList<SessionItem>({
     items: () => sessions(env.state).sessions,
     // Two lines per session: its title, then when its file was last written (ACTIVE
     // for the session in progress) and how big it is. One column for the cursor.
     draw: (session, _index, width) => {
-      if (session.title === undefined) untitled.push(session);
       return [truncateToWidth(titleLine(env, session), width - 1), truncateToWidth(metaLine(env, session, now), width - 1)];
     },
     empty: (width) => {
@@ -40,23 +36,21 @@ registerPanel("sessions", (env) => {
     begin: () => {
       refreshSessions(env.state);
       selection.reset();
-      untitled = [];
       now = Date.now();
     },
     placed: (index, top, height) => selection.place(index, top, height),
-    decorate: (rows) => {
-      wantTitles(env.state, untitled);
-      return withCursor(env, selection, "sessions", rows);
+    // A title is read once its session is on screen.
+    seen: (indices) => {
+      const all = sessions(env.state).sessions;
+      wantTitles(env.state, indices.map((index) => all[index]).filter((session): session is SessionItem => session?.title === undefined));
     },
+    decorate: (rows) => withCursor(env, selection, "sessions", rows),
     click: (index) => {
       selection.pick(index);
       selection.activate();
     },
   });
-  const panel = framed(env.theme, () => sessionTitle(env), list, "sized", () => env.focused("sessions"));
-  list.sized = panel.scroll as SizedView;
-  selection.items = list as ItemList<unknown>;
-  return { ...panel, list: selection };
+  return itemListPanel(env, "sessions", () => sessionTitle(env), list, selection);
 });
 
 function sessionTitle(env: PanelEnv): string {

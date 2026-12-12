@@ -1,11 +1,10 @@
 /** TERM LOG's execution history, also used by CHAT when enabled. */
 import { ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { setStartedAt } from "../pi-internals.ts";
-import { framed, type SizedView } from "../screen/frame.ts";
 import { ItemList } from "../screen/item-list.ts";
 import { toolData } from "../features/tools.ts";
 import { type LogItem, toggleLog } from "../state/tools.ts";
-import { Selection, withCursor } from "./common.ts";
+import { itemListPanel, Selection, withCursor } from "./common.ts";
 import { type PanelEnv, registerPanel } from "./registry.ts";
 
 registerPanel("toollog", (env) => {
@@ -43,20 +42,12 @@ registerPanel("toollog", (env) => {
     },
     invalidate: () => calls.invalidate(),
   });
-  const panel = framed(
-    env.theme,
-    () => {
-      // Counted over the calls in this log (top-level calls only), unlike TOOL LOG.
-      const data = toolData(env.state);
-      return `EXEC LOG  ✓ ${data.logOk} ✗ ${data.logFailed}`;
-    },
-    list,
-    "sized",
-    () => env.focused("toollog"),
-  );
-  list.sized = panel.scroll as SizedView;
-  selection.items = list as ItemList<unknown>;
-  return { ...panel, list: selection };
+  const title = () => {
+    // Counted over the calls in this log (top-level calls only), unlike TOOL LOG.
+    const data = toolData(env.state);
+    return `EXEC LOG  ✓ ${data.logOk} ✗ ${data.logFailed}`;
+  };
+  return itemListPanel(env, "toollog", title, list, selection);
 });
 
 /**
