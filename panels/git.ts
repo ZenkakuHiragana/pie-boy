@@ -7,11 +7,11 @@
  * commits when its last line is on screen (moreLog).
  */
 import { truncateToWidth } from "@earendil-works/pi-tui";
-import { ItemList } from "../screen/item-list.ts";
+import { ItemList, type ItemListOptions } from "../screen/item-list.ts";
 import { type DiffPart, drawDiffPart, parseDiff, readyParts } from "../split-diff.ts";
 import { GIT_DIFF_PANEL, GIT_FILES_PANEL, GIT_LOG_PANEL, GIT_PANEL, gitData, moreLog, pickGitFile, wantDiffs, wantParts } from "../features/git.ts";
 import type { GitFile } from "../state/git.ts";
-import { itemListPanel, Selection, withCursor } from "./common.ts";
+import { itemListPanel, Selection, selectionListPanel } from "./common.ts";
 import { type PanelEnv, registerPanel } from "./registry.ts";
 
 /** An item of a git panel; ALL and a file carry their index in the selection (gitSelection). */
@@ -23,8 +23,6 @@ type GitItem =
   | { kind: "reading"; file: GitFile }
   /** A part of a diff is an item itself: a diff can have millions. */
   | DiffPart;
-
-
 
 function itemKey(item: GitItem): unknown {
   switch (item.kind) {
@@ -167,7 +165,7 @@ function registerList(id: string, options: { diff: boolean; besideDiff: boolean 
     const selection = gitSelection(env, options.besideDiff);
     const git = gitItems(env, { list: true, diff: options.diff });
     let width = 1;
-    const list = new ItemList<GitItem>({
+    const listOptions: ItemListOptions<GitItem> = {
       items: () => git.items(width),
       // One column for the cursor.
       draw: (item) => git.draw(item, width),
@@ -176,24 +174,12 @@ function registerList(id: string, options: { diff: boolean; besideDiff: boolean 
       key: itemKey,
       begin: (frameWidth) => {
         width = Math.max(1, frameWidth - 1);
-        selection.reset();
-      },
-      // ALL and the files are the selection's items; a note (an error, a scan) is not.
-      placed: (index, top, height) => {
-        const at = selectionIndex(git.items(width)[index]);
-        if (at !== undefined) selection.place(at, top, height);
       },
       seen: git.seen,
-      decorate: (rows) => withCursor(env, selection, id, rows),
-      click: (index) => {
-        const at = selectionIndex(git.items(width)[index]);
-        if (at === undefined) return;
-        selection.pick(at);
-        selection.activate();
-      },
       invalidate: git.invalidate,
-    });
-    return itemListPanel(env, id, () => gitTitle(env), list, selection);
+    };
+    // ALL and the files are the selection's items; a note (an error, a scan) is not.
+    return selectionListPanel(env, id, () => gitTitle(env), selection, listOptions, (index) => selectionIndex(git.items(width)[index]));
   });
 }
 

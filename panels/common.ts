@@ -4,9 +4,10 @@
 import { backgroundAnsi, colorToRgb, type Component, truncateToWidth, visibleWidth, type ScrollView, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import type { Origin } from "../features/inv.ts";
 import { framed, type SizedView } from "../screen/frame.ts";
+import { ItemList, type ItemListOptions } from "../screen/item-list.ts";
 import { Lines, type ThemeRef } from "../screen/lines.ts";
 import { noSignal } from "../screen/nosignal.ts";
-import { type ListControl, type PanelEnv, type PanelHandle, registerPanel } from "./registry.ts";
+import { type ListControl, type PanelEnv, type PanelHandle, registerPanel, type Scroller } from "./registry.ts";
 
 export const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -265,12 +266,7 @@ export class Selection implements ListControl {
 }
 
 /** How a selection's list scrolls: what an ItemList offers, or a ScrollView seen the same way. */
-interface ListView {
-  readonly viewportHeight: number;
-  /** Scroll by `lines` (up when negative); returns the lines it could not scroll, with their sign. */
-  scrollBy(lines: number): number;
-  scrollToStart(): void;
-  scrollToEnd(): void;
+interface ListView extends Scroller {
   /** The item at the top or bottom row of the view. */
   itemAt(edge: "top" | "bottom"): number;
   /** Scroll so that the item at `index` is in view. */
@@ -293,6 +289,43 @@ export function itemListPanel(
   if (!selection) return { ...panel, scroll: list };
   selection.drawnBy(list);
   return { ...panel, list: selection };
+}
+
+/**
+ * A panel of a list drawn item by item, with a selection over its items: each item drawn
+ * is placed for the selection, the selected one gets the cursor, and a click selects an
+ * item and acts on it, as Enter does. `at` gives an item's index in the selection;
+ * none for an item that is not one of its items (a note). The cursor takes the list's
+ * first column.
+ */
+export function selectionListPanel<T>(
+  env: PanelEnv,
+  id: string,
+  title: () => string,
+  selection: Selection,
+  options: ItemListOptions<T>,
+  at: (index: number) => number | undefined = (index) => index,
+): PanelHandle {
+  const list = new ItemList<T>({
+    ...options,
+    begin: (width) => {
+      selection.reset();
+      options.begin?.(width);
+    },
+    placed: (index, top, height) => {
+      const selected = at(index);
+      if (selected !== undefined) selection.place(selected, top, height);
+      options.placed?.(index, top, height);
+    },
+    decorate: (rows) => withCursor(env, selection, id, options.decorate ? options.decorate(rows) : rows),
+    click: (index) => {
+      const selected = at(index);
+      if (selected === undefined) return;
+      selection.pick(selected);
+      selection.activate();
+    },
+  });
+  return itemListPanel(env, id, title, list, selection);
 }
 
 /** Lines of a list panel: a click on an item selects it and acts on it, as Enter does. */

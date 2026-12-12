@@ -55,17 +55,19 @@ export async function harness({messages=[system(),user('hello')], allTools=[], s
   const panelEnv={state,theme:()=>theme,focused:()=>false,now:()=>0,cwd:()=>'',every:()=>0,redrawAt:()=>{}};
   return {state,pi,ctx,context,inventory,panelEnv,emit,get invalidations(){return invalidations;},get entries(){return entries;},set entries(v){entries=v;},set fallback(v){fallback=v;},set reported(v){reported=v;},get sessionId(){return id;},set sessionId(v){id=v;},append(message){entries.push({id:'e'+entries.length,message});},async capture(request=entries.map(e=>e.message)){await emit('context_with_system',{messages:request});return context.contextData(state);},
     /** The data once the branch's measure, which can go on over several turns of the event loop, has finished. */
-    async settled(){while(context.contextData(state).counting)await new Promise(r=>setImmediate(r));return context.contextData(state);}};
+    async settled(){const until=Date.now()+30_000;while(context.contextData(state).counting){if(Date.now()>until)throw new Error('the context count did not finish in 30 s');await new Promise(r=>setImmediate(r));}return context.contextData(state);}};
 }
 
 /**
- * A fullscreen screen shaped as Pi's: its root a VStack of the transcript ScrollView
- * (a document holding a header, the loaded resources and the chat) and the dock with
- * the editor; and `ui`, the reference to the screen that Pi hands extensions (a
- * Proxy, interactive-mode's createInteractiveTuiReference), to give the editor factory.
+ * A fullscreen screen built as Pi builds it: its root from Pi's createChatViewport (the
+ * transcript ScrollView over a document holding a header, the loaded resources and the
+ * chat; the dock with the editor's container), and `ui`, the reference to the screen
+ * that Pi hands extensions (a Proxy, createInteractiveTuiReference), to give the editor
+ * factory.
  */
 export async function piScreen(terminal, screenOptions = undefined) {
   const { createInteractiveTuiReference } = await loadPi('pi-coding-agent/dist/modes/interactive/tui-renderer.js');
+  const { createChatViewport } = await loadPi('pi-coding-agent/dist/modes/interactive/chat-viewport.js');
   const screen = new tui.TuiAltScreen(terminal, true, undefined, screenOptions);
   screen.altScreenActive = true;
   const chat = new tui.Container();
@@ -75,6 +77,7 @@ export async function piScreen(terminal, screenOptions = undefined) {
   document.addChild(new tui.Container());
   document.addChild(chat);
   const editorContainer = new tui.Container();
-  screen.setLayoutRoot(new tui.VStack([new tui.ScrollView(document, { primary: true }), editorContainer]));
+  const { root } = createChatViewport({ document, pendingMessages: new tui.Container(), status: new tui.Container(), editor: editorContainer, footer: new tui.Container() });
+  screen.setLayoutRoot(root);
   return { screen, ui: createInteractiveTuiReference(() => screen), editorContainer, chat };
 }

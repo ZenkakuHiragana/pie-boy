@@ -4,8 +4,8 @@
  * The list is read from the session files themselves, not through
  * SessionManager.list(), which parses every line of every file to count the messages
  * (seconds for a few hundred megabytes). Which files are in the list, and in what
- * order, comes from each file's first line (its header) and stat; a title is read only
- * for a session the panel draws (wantTitles), as reading it goes through the whole
+ * order, comes from each file's header (its first valid line) and stat; a title is read
+ * only for a session on screen (wantTitles), as reading it goes through the whole
  * file: a megabyte at a time, parsing only the lines up to the first user message and
  * after it only lines that hold the type of a /name entry, found by searching the
  * bytes, since only the latest name can change the title then. What is read of a file whose size and

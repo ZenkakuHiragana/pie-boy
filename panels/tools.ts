@@ -1,10 +1,9 @@
 /** TERM LOG's execution history, also used by CHAT when enabled. */
 import { ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { setStartedAt } from "../pi-internals.ts";
-import { ItemList } from "../screen/item-list.ts";
 import { toolData } from "../features/tools.ts";
 import { type LogItem, toggleLog } from "../state/tools.ts";
-import { itemListPanel, Selection, withCursor } from "./common.ts";
+import { Selection, selectionListPanel } from "./common.ts";
 import { type PanelEnv, registerPanel } from "./registry.ts";
 
 registerPanel("toollog", (env) => {
@@ -22,32 +21,22 @@ registerPanel("toollog", (env) => {
     },
   );
   const calls = new CallComponents(env);
-  const list = new ItemList<LogItem>({
+  const title = () => {
+    // Counted over the calls in this log (top-level calls only), unlike TOOL LOG.
+    const data = toolData(env.state);
+    return `EXEC LOG  ✓ ${data.logOk} ✗ ${data.logFailed}`;
+  };
+  // A click on a call expands or collapses it, as Enter does.
+  return selectionListPanel(env, "toollog", title, selection, {
     items: () => toolData(env.state).log,
     // One column for the cursor.
     draw: (item, _index, width) => calls.lines(item, Math.max(1, width - 1)),
     empty: () => [env.theme().fg("dim", " -- no tool calls yet --")],
     follow: "end",
     theme: env.theme,
-    begin: () => {
-      selection.reset();
-      calls.begin(toolData(env.state).log);
-    },
-    placed: (index, top, height) => selection.place(index, top, height),
-    decorate: (rows) => withCursor(env, selection, "toollog", rows),
-    // A click on a call expands or collapses it, as Enter does.
-    click: (index) => {
-      selection.pick(index);
-      selection.activate();
-    },
+    begin: () => calls.begin(toolData(env.state).log),
     invalidate: () => calls.invalidate(),
   });
-  const title = () => {
-    // Counted over the calls in this log (top-level calls only), unlike TOOL LOG.
-    const data = toolData(env.state);
-    return `EXEC LOG  ✓ ${data.logOk} ✗ ${data.logFailed}`;
-  };
-  return itemListPanel(env, "toollog", title, list, selection);
 });
 
 /**

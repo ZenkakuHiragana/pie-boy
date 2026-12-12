@@ -174,6 +174,22 @@ export default async function () {
     assert.match(during.at(-1), /LINE 0/);
     assert.ok(during.every((rows) => !/reading…/.test(rows)), 'no "reading…" while the new parts are made');
 
+    // An untracked file's lines: a blank line kept, the last line without its newline too.
+    await edit('multi.txt', 'one\n\nthree');
+    await reread();
+    pickGitFile(state, 'multi.txt');
+    await settle((rows) => /multi\.txt \+3/.test(rows), 'multi.txt read');
+    const multi = gitData(state).diffs.get('multi.txt').file;
+    assert.deepEqual(multi.lines.slice(1), ['untracked file', '@@ -0,0 +1,3 @@', '+one', '+', '+three']);
+    assert.equal(multi.added, 3);
+    // A pipe is not read: reading it would wait for a writer that never comes.
+    if (process.platform !== 'win32') {
+      execFileSync('mkfifo', [join(root, 'pipe')]);
+      await reread();
+      pickGitFile(state, 'pipe');
+      await settle((rows) => /untracked special file, not read/.test(rows), 'the pipe');
+    }
+
     // A file whose change is undone: its diff is dropped, and the pick of it too.
     pickGitFile(state, 'f002.txt');
     await settle((rows) => /f002\.txt \+1 -1/.test(rows), 'f002.txt read');

@@ -212,7 +212,7 @@ export class ItemList<T> implements Component {
     return end;
   }
 
-/**
+  /**
    * The anchor at its item's index now, when items before it came or went. When its item
    * is gone, the place stays and takes the item now there, so that it is searched for once.
    */

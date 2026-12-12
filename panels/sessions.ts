@@ -5,8 +5,7 @@
 import { formatSize } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { openSession, refreshSessions, type SessionItem, sessions, wantTitles } from "../features/sessions.ts";
-import { ItemList } from "../screen/item-list.ts";
-import { itemListPanel, Selection, withCursor } from "./common.ts";
+import { Selection, selectionListPanel } from "./common.ts";
 import { type PanelEnv, registerPanel } from "./registry.ts";
 
 registerPanel("sessions", (env) => {
@@ -18,7 +17,7 @@ registerPanel("sessions", (env) => {
     },
   );
   let now = Date.now();
-  const list = new ItemList<SessionItem>({
+  return selectionListPanel<SessionItem>(env, "sessions", () => sessionTitle(env), selection, {
     items: () => shown(env),
     // Two lines per session: its title, then when its file was last written (ACTIVE
     // for the session in progress) and how big it is. One column for the cursor.
@@ -35,22 +34,14 @@ registerPanel("sessions", (env) => {
     theme: env.theme,
     begin: () => {
       refreshSessions(env.state);
-      selection.reset();
       now = Date.now();
     },
-    placed: (index, top, height) => selection.place(index, top, height),
     // A title is read once its session is on screen.
     seen: (indices) => {
       const all = shown(env);
       wantTitles(env.state, indices.map((index) => all[index]).filter((session): session is SessionItem => session?.title === undefined));
     },
-    decorate: (rows) => withCursor(env, selection, "sessions", rows),
-    click: (index) => {
-      selection.pick(index);
-      selection.activate();
-    },
   });
-  return itemListPanel(env, "sessions", () => sessionTitle(env), list, selection);
 });
 
 /** The sessions listed: none when the folder could not be read, so that the error shows instead of a list that may be stale. */

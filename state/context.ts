@@ -1,4 +1,5 @@
 /** Capture only numeric quantities; measure still-available branch text on demand. */
+import { atOnce } from "./turns.ts";
 import type { Tool } from "@earendil-works/pi-ai";
 import { convertToLlm, estimateTokens } from "@earendil-works/pi-coding-agent";
 import { chars4, counted, type CounterId, counterForModel, TEXT_COUNTERS, type TextCounter, type TokenCounts } from "./tokenizers.ts";
@@ -105,11 +106,7 @@ export class ContextMeter {
     return this.measureSources(Array.from(contributions, (contribution) => ({ contribution })), prompt, tools, model);
   }
   measureSources(sources: Iterable<MessageSource>, prompt: string, tools: readonly Tool[], model: ModelIdentity | undefined): ContextPart[] {
-    const steps = this.measuring(sources, prompt, tools, model);
-    for (;;) {
-      const step = steps.next();
-      if (step.done) return step.value;
-    }
+    return atOnce(this.measuring(sources, prompt, tools, model));
   }
   /**
    * measureSources one piece at a time: it pauses after the prompt and the tools, and

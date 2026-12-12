@@ -1,4 +1,5 @@
 /** Shared current-branch estimate. Observed edits are captured at our context hook, not provider serialization. */
+import { type Running, startTurns } from "../state/turns.ts";
 import type { Tool } from "@earendil-works/pi-ai";
 import type { ContextUsage, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type ContextPart, ContextMeter, nextRequestModel } from "../state/context.ts";
@@ -33,13 +34,8 @@ interface ContextFeature {
   timer?: ReturnType<typeof setImmediate>;
   counting?: Counting;
 }
-/** A measure of the branch that did not finish in one slice; it goes on in later turns of the event loop. */
-interface Counting { steps: Generator<void, ContextPart[]>; timer?: ReturnType<typeof setImmediate> }
-/**
- * The longest a measure runs before giving the event loop back, in milliseconds. It
- * stops only between messages, so one long message can run past it.
- */
-const SLICE_MS = 8;
+/** A measure of the branch that did not finish in its first turn; it goes on in later turns (state/turns.ts). */
+type Counting = Running;
 const features = new WeakMap<PieBoyState, ContextFeature>();
 const NONE: Readonly<ContextData> = Object.freeze({ contextParts: [], counting: false, counter: chars4, prompt: "", tools: [], origin: "built", version: 0 });
 /** Only system evidence survives a session switch, not request-only conversation or image bytes. */
@@ -54,31 +50,8 @@ function invalidate(feature: ContextFeature): void {
   feature.env.changed(feature.data);
 }
 function cancelCounting(feature: ContextFeature): void {
-  if (feature.counting?.timer) clearImmediate(feature.counting.timer);
+  feature.counting?.cancel();
   feature.counting = undefined;
-}
-/** Measures until the slice is used up; true when the measure finished and its parts are in the data. */
-function countSlice(feature: ContextFeature, counting: Counting): boolean {
-  const deadline = performance.now() + SLICE_MS;
-  for (;;) {
-    const step = counting.steps.next();
-    if (step.done) {
-      feature.counting = undefined;
-      feature.data.contextParts = step.value;
-      feature.data.counting = false;
-      return true;
-    }
-    if (performance.now() >= deadline) return false;
-  }
-}
-/** The rest of the measure, a slice per turn of the event loop, unless something newer has replaced it. */
-function countLater(feature: ContextFeature, counting: Counting): void {
-  counting.timer = setImmediate(() => {
-    if (feature.counting !== counting) return;
-    if (countSlice(feature, counting)) feature.env.changed(feature.data);
-    else countLater(feature, counting);
-  });
-  counting.timer.unref?.();
 }
 function cancelPending(feature: ContextFeature): void {
   if (feature.timer) clearImmediate(feature.timer);
@@ -144,11 +117,19 @@ function read(feature: ContextFeature): void {
   const counter = counterForModel(nextModel);
   Object.assign(feature.data, { counter, prompt: current.prompt, tools: current.tools, origin: current.origin, reportedUsage: ctx.getContextUsage() });
   cancelCounting(feature);
-  const counting: Counting = { steps: meter.measuring(current.sources, current.prompt, current.tools, nextModel) };
-  if (!countSlice(feature, counting)) {
+  // Measured in turns (a measure stops only between messages, so one long message can
+  // run past a turn); what finishes later draws the screen again.
+  let later = false;
+  const counting = startTurns(meter.measuring(current.sources, current.prompt, current.tools, nextModel), (parts) => {
+    feature.counting = undefined;
+    feature.data.contextParts = parts;
+    feature.data.counting = false;
+    if (later) feature.env.changed(feature.data);
+  });
+  later = true;
+  if (!counting.finished) {
     Object.assign(feature.data, { contextParts: [], counting: true });
     feature.counting = counting;
-    countLater(feature, counting);
   }
   feature.data.version++;
   key[6] = current.origin === "built" ? fallbackPrompt : undefined;

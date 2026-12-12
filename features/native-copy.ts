@@ -19,7 +19,7 @@ import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
 /** The packages pie-boy loads through nativeCopy, by the name it gives; a copy of any other is of a package no longer used. */
-export const NATIVE_PACKAGES: readonly string[] = ["kmamal-sdl", "node-pty"];
+export const NATIVE_PACKAGES = ["kmamal-sdl", "node-pty"] as const;
 
 /** The folder the copies are in. */
 export function nativeFolder(agentDir: string = getAgentDir()): string {
@@ -32,7 +32,7 @@ export function nativeFolder(agentDir: string = getAgentDir()): string {
  * `name` names the copy's folder, and must not be another package's name followed
  * by "-".
  */
-export async function nativeCopy(name: string, source: string, paths: readonly string[], root: string = nativeFolder(), platform: NodeJS.Platform = process.platform): Promise<string> {
+export async function nativeCopy(name: (typeof NATIVE_PACKAGES)[number], source: string, paths: readonly string[], root: string = nativeFolder(), platform: NodeJS.Platform = process.platform): Promise<string> {
   if (platform !== "win32") return source;
   const files = (await Promise.all(paths.map((path) => filesUnder(source, path)))).flat().sort();
   const hash = createHash("sha256");
