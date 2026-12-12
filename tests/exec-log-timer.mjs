@@ -1,5 +1,5 @@
 // A running call in EXEC LOG counts from when it started, not from when the log was first drawn;
-// its clock stops when it ends off screen or leaves the log. A call opened stays open
+// its clock stops when it ends off screen, while the panel is not drawn, or leaves the log. A call opened stays open
 // when its component is let go off screen and made again.
 import assert from 'node:assert/strict';
 import { api, harness, load, plain, renderLayoutFrame } from './support.mjs';
@@ -62,6 +62,14 @@ export default async function () {
   data.log.length = 0;
   text();
   assert.equal(await ticks(), 0, 'a call gone from the log stops ticking');
+
+  // A call that ends while EXEC LOG is not drawn at all (another tab): its clock stops too.
+  pushLog(data, 'c4', 'bash', { command: 'sleep 400' }, Date.now() - 5000);
+  updateLog(data, 'c4', toolResult({ content: [{ type: 'text', text: 'working' }] }, false), true);
+  panel.list.toEnd();
+  assert.match(text(), /sleep 400/);
+  updateLog(data, 'c4', toolResult({ content: [{ type: 'text', text: 'done' }] }, false, 6000), false);
+  assert.equal(await ticks(), 0, 'a call that ended while the panel was not drawn stops ticking');
 
   // Opened, scrolled off (its component let go), and back: still open.
   const output = Array.from({ length: 40 }, (_, line) => `output line ${line}`).join('\n');

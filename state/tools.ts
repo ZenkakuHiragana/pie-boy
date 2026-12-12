@@ -52,6 +52,12 @@ export interface ToolData {
   toolsVersion: number;
   /** Top-level calls with their results, for the execution log. */
   log: LogItem[];
+  /**
+   * How to stop the clocks of the components that drew a call running (panels/tools.ts).
+   * A renderer's clock stops only when it draws a final result, which a panel not on
+   * screen does not draw; so they are stopped as the call ends, or leaves the log.
+   */
+  clocks: Map<LogItem, Set<() => void>>;
   /** Successful and failed tool calls on the branch, nested ones among them. */
   ok: number;
   failed: number;
@@ -63,7 +69,7 @@ export interface ToolData {
 }
 
 export function createToolData(): ToolData {
-  return { thinking: [], tools: [], active: new Set(), toolsVersion: 0, log: [], ok: 0, failed: 0, logOk: 0, logFailed: 0 };
+  return { thinking: [], tools: [], active: new Set(), toolsVersion: 0, log: [], clocks: new Map(), ok: 0, failed: 0, logOk: 0, logFailed: 0 };
 }
 
 /** Characters of a tool argument looked at for its one-line summary. */
@@ -139,6 +145,7 @@ export function updateLog(data: ToolData, id: string, result: ToolResult, partia
     item.partial = partial;
     countLog(data, item, 1);
     item.version++;
+    if (!partial) stopClocks(data, item);
     return;
   }
 }
@@ -147,6 +154,14 @@ function countLog(data: ToolData, item: LogItem, sign: 1 | -1): void {
   if (!item.result || item.partial) return;
   if (item.result.isError) data.logFailed += sign;
   else data.logOk += sign;
+}
+
+/** Stop the clocks of `item`'s components (ToolData.clocks); of every call without `item`. */
+export function stopClocks(data: ToolData, item?: LogItem): void {
+  for (const [key, stops] of item ? [[item, data.clocks.get(item)] as const] : [...data.clocks]) {
+    for (const stop of stops ?? []) stop();
+    data.clocks.delete(key);
+  }
 }
 
 /** Expand or collapse a logged call. */
@@ -201,6 +216,8 @@ type BranchMessage = {
  * logged calls point to the arguments and results in the session's entries.
  */
 export function rebuildFromBranch(data: ToolData, session: BranchReader): void {
+  // The calls of the log built before leave it.
+  stopClocks(data);
   data.lastErrorAt = undefined;
   data.active.clear();
   const results = new Map<string, BranchMessage>();

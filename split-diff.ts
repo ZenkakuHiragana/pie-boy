@@ -26,7 +26,7 @@
  * - A diff is drawn in parts (readyParts, drawDiffPart) that a list draws as they
  *   come on screen, so that a frame costs the lines on screen, however long the
  *   diff. A long diff is parsed and
- *   made into parts in turns (prepareDiff, prepareParts; state/turns.ts) before it
+ *   made into parts in turns (prepareDiff, startParts; state/turns.ts) before it
  *   is shown, so that Pi does not stop meanwhile: the heading, then each row,
  *   and a line longer than PIECE graphemes in pieces of PIECE. Each part is
  *   highlighted alone, line by line as pi-tidy does; a construct over several lines
@@ -49,6 +49,8 @@ const TAB = "    ";
 /** One file's section of a unified diff, from its `diff --git` line on. */
 export interface DiffSection {
   path: string;
+  /** The path as git gave it, which tells files apart, when it is not `path`. */
+  gitPath?: string;
   lines: readonly string[];
 }
 
@@ -218,10 +220,21 @@ function splitGraphemes(text: string): string[] {
   return ASCII.test(text) ? text.split("") : Array.from(graphemes.segment(text), (part) => part.segment);
 }
 
+/** splitGraphemes, yielding as it goes: a line can be millions of characters (state/turns.ts). */
+function* graphemeSteps(text: string): Generator<void, string[]> {
+  if (ASCII.test(text)) return text.split("");
+  const out: string[] = [];
+  for (const part of graphemes.segment(text)) {
+    out.push(part.segment);
+    if (out.length % (STEP * 64) === 0) yield;
+  }
+  return out;
+}
+
 /** Longest common prefix and suffix, in graphemes, and the length of each text in graphemes. */
-function commonEdges(left: string, right: string): { prefix: number; suffix: number; leftLength: number; rightLength: number } {
-  const a = splitGraphemes(left);
-  const b = splitGraphemes(right);
+function* commonEdges(left: string, right: string): Generator<void, { prefix: number; suffix: number; leftLength: number; rightLength: number }> {
+  const a = yield* graphemeSteps(left);
+  const b = yield* graphemeSteps(right);
   const max = Math.min(a.length, b.length);
   let prefix = 0;
   while (prefix < max && a[prefix] === b[prefix]) prefix++;
@@ -461,13 +474,31 @@ function renderCellLines(
 }
 
 /** The emphasis spans of a paired row, in graphemes of each side's text. */
-function emphasisOf(row: Row): { left?: { start: number; end: number }; right?: { start: number; end: number } } {
+type Emphasis = { left?: { start: number; end: number }; right?: { start: number; end: number } };
+
+/** The emphasis of each long row (longer than PIECE), found as its parts are made; a short row's is found when drawn. */
+const longEmphases = new WeakMap<Row, Emphasis>();
+
+function emphasisOf(row: Row): Emphasis {
+  return longEmphases.get(row) ?? atOnce(emphasisSteps(row));
+}
+
+function* emphasisSteps(row: Row): Generator<void, Emphasis> {
   if (!row.left || !row.right || !row.left.changed || !row.right.changed) return {};
-  const edges = commonEdges(row.left.text, row.right.text);
+  const edges = yield* commonEdges(row.left.text, row.right.text);
   return {
     left: { start: edges.prefix, end: edges.leftLength - edges.suffix },
     right: { start: edges.prefix, end: edges.rightLength - edges.suffix },
   };
+}
+
+/** Find what a long row's parts draw (its pieces and emphasis) in steps, and keep it; nothing for a short row. */
+function* longRowSteps(row: Row): Generator<void, void> {
+  const long = (cell: Cell | undefined) => !!cell && cell.text.length > PIECE;
+  if (!long(row.left) && !long(row.right)) return;
+  if (row.left) yield* piecesSteps(row.left);
+  if (row.right) yield* piecesSteps(row.right);
+  if (!longEmphases.has(row)) longEmphases.set(row, yield* emphasisSteps(row));
 }
 
 /**
@@ -493,7 +524,11 @@ function renderHeading(path: string, add: number, remove: number, width: number,
 /** A file's diff, parsed once: its rows, the header lines worth showing, its counts. */
 export interface ParsedDiff {
   path: string;
+  /** The section's gitPath, or its path. */
+  gitPath: string;
   rows: Row[];
+  /** Characters of code in the rows: what drawing the whole diff takes. */
+  chars: number;
   notes: string[];
   numWidth: number;
   added: number;
@@ -522,10 +557,12 @@ function* parseSteps(section: DiffSection): Generator<void, ParsedDiff> {
   const { rows, notes } = yield* parseSection(section.lines);
   let added = 0;
   let removed = 0;
+  let chars = 0;
   for (const [index, row] of rows.entries()) {
     if (index % STEP === 0) yield;
     if (row.left?.changed) removed++;
     if (row.right?.changed) added++;
+    chars += (row.left?.text.length ?? 0) + (row.right?.text.length ?? 0);
   }
   let language: string | undefined;
   try {
@@ -533,7 +570,7 @@ function* parseSteps(section: DiffSection): Generator<void, ParsedDiff> {
   } catch {
     language = undefined;
   }
-  return { path: sanitize(section.path), rows, notes, numWidth: numberWidth(rows), added, removed, language };
+  return { path: sanitize(section.path), gitPath: section.gitPath ?? section.path, rows, chars, notes, numWidth: numberWidth(rows), added, removed, language };
 }
 
 /**
@@ -551,11 +588,15 @@ export type DiffPart =
 /** The parts of each diff, for two panes (true) and for one column (false), as far as made. */
 const partsMade = new WeakMap<ParsedDiff, Map<boolean, DiffPart[]>>();
 
-/** Rows of a diff whose parts are made at once when it is drawn; a longer one is made in turns (prepareParts). */
+/**
+ * A diff whose parts are made at once when it is drawn: up to this many rows and
+ * characters (a few milliseconds of work); a larger one is made in turns (prepareParts).
+ */
 const AT_ONCE_ROWS = 4096;
+const AT_ONCE_CHARS = 256 * 1024;
 
 /** Whether a diff is drawn in two panes at this width, rather than one column. */
-export function splitAt(diff: ParsedDiff, width: number): boolean {
+function splitAt(diff: ParsedDiff, width: number): boolean {
   return layout(width, diff.numWidth) !== null;
 }
 
@@ -567,14 +608,27 @@ export function splitAt(diff: ParsedDiff, width: number): boolean {
 export function readyParts(diff: ParsedDiff, width: number): readonly DiffPart[] | undefined {
   const split = splitAt(diff, width);
   const made = partsMade.get(diff)?.get(split);
-  if (made || diff.rows.length > AT_ONCE_ROWS) return made;
+  if (made || diff.rows.length > AT_ONCE_ROWS || diff.chars > AT_ONCE_CHARS) return made;
   return keptParts(diff, split, atOnce(partSteps(diff, split)));
 }
 
-/** Make the parts of a diff at a panel width in turns. */
-export async function prepareParts(diff: ParsedDiff, width: number): Promise<void> {
+/** The parts of each diff being made, for two panes (true) and one column (false). */
+const partsMaking = new WeakMap<ParsedDiff, Set<boolean>>();
+
+/**
+ * Start making the parts of a diff at a panel width, in turns. The promise is for when
+ * they are made; none when they are made or being made already.
+ */
+export function startParts(diff: ParsedDiff, width: number): Promise<void> | undefined {
   const split = splitAt(diff, width);
-  if (!partsMade.get(diff)?.has(split)) keptParts(diff, split, await inTurns(partSteps(diff, split)));
+  let making = partsMaking.get(diff);
+  if (partsMade.get(diff)?.has(split) || making?.has(split)) return undefined;
+  if (!making) partsMaking.set(diff, (making = new Set()));
+  making.add(split);
+  return inTurns(partSteps(diff, split)).then((parts) => {
+    keptParts(diff, split, parts);
+    making.delete(split);
+  });
 }
 
 function keptParts(diff: ParsedDiff, split: boolean, parts: DiffPart[]): DiffPart[] {
@@ -596,6 +650,7 @@ function* partSteps(diff: ParsedDiff, split: boolean): Generator<void, DiffPart[
       if (index % STEP === 0) yield;
       if (row.kind === "skip") parts.push({ kind: "skip", diff, row });
       else {
+        yield* longRowSteps(row);
         const pieces = Math.max(row.left ? piecesOf(row.left).length : 0, row.right ? piecesOf(row.right).length : 0, 1);
         for (let piece = 0; piece < pieces; piece++) parts.push({ kind: "row", diff, row, piece });
       }
@@ -619,6 +674,7 @@ function* partSteps(diff: ParsedDiff, split: boolean): Generator<void, DiffPart[
     };
     for (const [index, row] of diff.rows.entries()) {
       if (index % STEP === 0) yield;
+      if (row.kind === "row") yield* longRowSteps(row);
       if (row.kind === "row" && rowIsChanged(row)) {
         change.push(row);
         continue;
@@ -640,22 +696,27 @@ const pieces = new WeakMap<Cell, string[]>();
  * stop Pi as it grows.
  */
 function piecesOf(cell: Cell): string[] {
+  return cell.text.length <= PIECE ? [cell.text] : (pieces.get(cell) ?? atOnce(piecesSteps(cell)));
+}
+
+function* piecesSteps(cell: Cell): Generator<void, string[]> {
   const text = cell.text;
   if (text.length <= PIECE) return [text];
   let made = pieces.get(cell);
   if (made) return made;
+  made = [];
   if (ASCII.test(text)) {
-    made = [];
     for (let at = 0; at < text.length; at += PIECE) made.push(text.slice(at, at + PIECE));
   } else {
-    const all = splitGraphemes(text);
-    made = [];
-    for (let at = 0; at < all.length; at += PIECE) made.push(all.slice(at, at + PIECE).join(""));
+    const all = yield* graphemeSteps(text);
+    for (let at = 0; at < all.length; at += PIECE) {
+      made.push(all.slice(at, at + PIECE).join(""));
+      yield;
+    }
   }
   pieces.set(cell, made);
   return made;
 }
-
 
 /** The emphasis of a cell part's whole line: on a changed line paired with one on the other side. */
 function cellEmphasis(part: Extract<DiffPart, { kind: "cell" }>): { start: number; end: number } | undefined {

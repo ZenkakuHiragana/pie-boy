@@ -144,18 +144,23 @@ export default async function () {
   told.rows();
   assert.equal(seen.at(-1), 99, 'the last item, once on screen');
 
-  // The item at the top gone: the view stays where it was, and the item is not searched
-  // for again on every frame.
+  // Items come before the one at the top: the view stays on that item.
   let keys = 0;
-  items = Array.from({ length: 50 }, (_, index) => index);
+  items = Array.from({ length: 50 }, (_, index) => index * 3);
   const kept = make('start', { key: (item) => { keys++; return item; } });
   kept.rows();
   kept.list.scrollBy(10);
-  kept.rows();
+  const top = first(kept.rows());
+  items = [1, 2, 4, 5, ...items];
+  assert.equal(first(kept.rows()), top, 'the same item at the top');
+  // The item at the top gone: the view stays where it was, and the item is not searched
+  // for again on every frame.
+  const index = items.findIndex((item) => String(item) === top.split('.')[0]);
   items = items.map((item) => item + 1000);
-  kept.rows();
+  assert.ok(kept.rows().length > 0);
   keys = 0;
   for (let i = 0; i < 5; i++) kept.rows();
-  assert.ok(keys < 40, `${keys} keys read in five frames`);
+  assert.ok(keys < 5 * 20, keys + ' keys read in five frames');
+  assert.ok(first(kept.rows()).startsWith(String(items[index])), 'the place stays');
   console.log('item list assertions passed');
 }

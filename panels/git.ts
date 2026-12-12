@@ -8,7 +8,7 @@
  */
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { ItemList } from "../screen/item-list.ts";
-import { type DiffPart, drawDiffPart, type ParsedDiff, parseDiff, readyParts } from "../split-diff.ts";
+import { type DiffPart, drawDiffPart, parseDiff, readyParts } from "../split-diff.ts";
 import { GIT_DIFF_PANEL, GIT_FILES_PANEL, GIT_LOG_PANEL, GIT_PANEL, gitData, moreLog, pickGitFile, wantDiffs, wantParts } from "../features/git.ts";
 import type { GitFile } from "../state/git.ts";
 import { itemListPanel, Selection, withCursor } from "./common.ts";
@@ -24,8 +24,7 @@ type GitItem =
   /** A part of a diff is an item itself: a diff can have millions. */
   | DiffPart;
 
-/** The file (its gitPath) of each diff shown. */
-const gitPathOf = new WeakMap<ParsedDiff, string>();
+
 
 function itemKey(item: GitItem): unknown {
   switch (item.kind) {
@@ -50,6 +49,8 @@ function itemKey(item: GitItem): unknown {
  * the picked file or of every file. Made again when the git data or the width changes.
  */
 function gitItems(env: PanelEnv, options: { list: boolean; diff: boolean }) {
+  /** The parts each file's diff was drawn with last, kept to draw while a new diff of it is made into parts. */
+  let shownParts = new Map<string, { width: number; parts: readonly DiffPart[] }>();
   let made: { version: number; width: number; items: GitItem[] } | undefined;
   /** The lines of each part drawn, at the width drawn: highlighting a line costs, and frames come several times a second. */
   let partLines = new WeakMap<DiffPart, { width: number; lines: string[] }>();
@@ -59,6 +60,7 @@ function gitItems(env: PanelEnv, options: { list: boolean; diff: boolean }) {
     if (made && made.version === data.version && made.width === width) return made.items;
     const { git, gitPick } = data;
     const out: GitItem[] = [];
+    const nextParts = new Map<string, { width: number; parts: readonly DiffPart[] }>();
     if (git.error) out.push({ kind: "note", text: git.error, color: "error" });
     else if (!git.updatedAt) out.push({ kind: "note", text: "-- scanning --", color: "dim" });
     else {
@@ -78,17 +80,23 @@ function gitItems(env: PanelEnv, options: { list: boolean; diff: boolean }) {
             out.push({ kind: "reading", file });
             continue;
           }
-          // Parsed already (features/git.ts); a long diff's parts for this width may still be in the making.
+          // Parsed already (features/git.ts); a long diff's parts for this width may still be
+          // in the making, and until then the parts of the diff read before are drawn.
           const diff = parseDiff(entry.file);
-          const parts = readyParts(diff, width);
+          let parts = readyParts(diff, width);
           if (!parts) {
             wantParts(env.state, diff, width);
+            const before = shownParts.get(file.gitPath);
+            parts = before?.width === width ? before.parts : undefined;
+          }
+          if (!parts) {
             out.push({ kind: "reading", file });
             continue;
           }
-          gitPathOf.set(diff, file.gitPath);
+          nextParts.set(file.gitPath, { width, parts });
           // The diff panel showing one file shows just its parts: no copy of what may be millions of items.
           if (!out.length && files.length === 1) {
+            shownParts = nextParts;
             made = { version: data.version, width, items: parts as GitItem[] };
             return made.items;
           }
@@ -96,6 +104,7 @@ function gitItems(env: PanelEnv, options: { list: boolean; diff: boolean }) {
         }
       }
     }
+    shownParts = nextParts;
     made = { version: data.version, width, items: out };
     return out;
   };
@@ -136,10 +145,7 @@ function gitItems(env: PanelEnv, options: { list: boolean; diff: boolean }) {
       for (const index of indices) {
         const item = shown[index];
         if (item?.kind === "reading") paths.add(item.file.gitPath);
-        else if (item && "diff" in item) {
-          const path = gitPathOf.get(item.diff);
-          if (path !== undefined) paths.add(path);
-        }
+        else if (item && "diff" in item) paths.add(item.diff.gitPath);
       }
       if (paths.size) wantDiffs(env.state, [...paths]);
     },

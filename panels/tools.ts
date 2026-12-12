@@ -60,14 +60,24 @@ registerPanel("toollog", (env) => {
  * A component is made when its call is drawn and let go when a frame does not draw
  * it, unless the call runs. A running call's renderer ticks its clock on a timer that
  * stops only once it draws a final result, so a component that drew the call running
- * draws it finished once more before it is let go: the call ended off screen, or left
- * the log (the log was built again for another branch).
+ * draws it finished once more as the call ends or leaves the log (ToolData.clocks),
+ * whether or not the panel is drawn then.
  */
+interface CallEntry {
+  component: ToolExecutionComponent;
+  /** The item's version the component shows. */
+  version: number;
+  expanded: boolean;
+  /** The frame that drew it last. */
+  frame: number;
+  width: number;
+  /** It drew the call running: its renderer's clock ticks. */
+  running: boolean;
+  stop: () => void;
+}
+
 class CallComponents {
-  private readonly components = new Map<
-    LogItem,
-    { component: ToolExecutionComponent; version: number; expanded: boolean; frame: number; width: number; running: boolean }
-  >();
+  private readonly components = new Map<LogItem, CallEntry>();
   private frame = 0;
 
   constructor(private readonly env: PanelEnv) {}
@@ -80,11 +90,7 @@ class CallComponents {
       if (entry.frame >= last) continue;
       const finished = !!item.result && !item.partial;
       if (!finished && (inLog ??= new Set(log)).has(item)) continue;
-      if (entry.running) {
-        // Stops the renderer's timer; the lines are not shown.
-        entry.component.updateResult(item.result ?? { content: [], isError: false }, false);
-        entry.component.render(entry.width);
-      }
+      entry.stop();
       this.components.delete(item);
     }
   }
@@ -93,15 +99,22 @@ class CallComponents {
     const entry = this.entryFor(item);
     if (!entry) return [];
     entry.width = width;
-    entry.running = !item.result || item.partial;
-    return entry.component.render(width);
+    const lines = entry.component.render(width);
+    if (!item.result || item.partial) {
+      entry.running = true;
+      const clocks = toolData(this.env.state).clocks;
+      let stops = clocks.get(item);
+      if (!stops) clocks.set(item, (stops = new Set()));
+      stops.add(entry.stop);
+    }
+    return lines;
   }
 
   invalidate(): void {
     for (const entry of this.components.values()) entry.component.invalidate();
   }
 
-  private entryFor(item: LogItem) {
+  private entryFor(item: LogItem): CallEntry | undefined {
     let entry = this.components.get(item);
     if (!entry) {
       const tui = this.env.tui();
@@ -119,7 +132,23 @@ class CallComponents {
         component.markExecutionStarted();
         component.setArgsComplete();
       }
-      entry = { component, version: -1, expanded: false, frame: this.frame, width: 1, running: false };
+      const made: CallEntry = {
+        component,
+        version: -1,
+        expanded: false,
+        frame: this.frame,
+        width: 1,
+        running: false,
+        // Draws the call finished once, which stops the renderer's clock; the lines are not shown.
+        stop: () => {
+          if (!made.running) return;
+          made.running = false;
+          made.component.updateResult(item.result && !item.partial ? item.result : { content: [], isError: false }, false);
+          made.component.render(made.width);
+          made.version = item.version;
+        },
+      };
+      entry = made;
       this.components.set(item, entry);
     }
     entry.frame = this.frame;

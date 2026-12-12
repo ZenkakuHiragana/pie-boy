@@ -120,6 +120,7 @@ function failed(result: ExecResult): boolean {
 }
 
 function failure(result: ExecResult, what: string): string {
+  if (result.truncated) return `${what} gave more output than Pi takes from a command`;
   if (result.killed) return `${what} did not finish within ${GIT_TIMEOUT_MS / 1000}s`;
   return sanitize(result.stderr.trim().split(/\r?\n/, 1)[0] || `${what} exited with ${result.code}`);
 }
@@ -298,20 +299,22 @@ function* sameLines(a: readonly string[], b: readonly string[]): Generator<void,
 }
 
 /**
- * What the diff of a tracked file depends on: the base, the index (staged changes), and
+ * What the diff of a tracked file depends on: the base's commit (HEAD moves without the
+ * index or the file changing, on `git reset --soft`), the index (staged changes), and
  * the file in the working tree (and its old path, for a rename); a file's size, change
  * and modification times change when it is written or its mode is. Undefined when the
  * working tree's root or the index is not known.
  */
 async function trackedStamp(snapshot: GitSnapshot, file: GitFile): Promise<string | undefined> {
-  const { root, index, base } = snapshot;
+  const { root, index, base, head } = snapshot;
   if (!root || !index || !base) return undefined;
   const of = (path: string) =>
     lstat(path).then(
       (info) => `${info.size}:${info.mtimeMs}:${info.ctimeMs}`,
       () => "-",
     );
-  const parts = [base, await of(index), await of(join(root, file.gitPath))];
+  // Before the first commit the base is the empty tree, which does not move.
+  const parts = [head ?? base, await of(index), await of(join(root, file.gitPath))];
   if (file.origGitPath) parts.push(await of(join(root, file.origGitPath)));
   return parts.join("|");
 }

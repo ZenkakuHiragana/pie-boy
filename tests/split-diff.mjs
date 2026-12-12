@@ -1,11 +1,12 @@
 // A diff drawn in parts (split-diff.ts): one column shows a change's removed lines before
 // its added ones; a long line is drawn in pieces, numbered on the first, with the emphasis
-// on the piece holding the change; a long diff is parsed and made into parts in turns.
+// on the piece holding the change; a long diff, or a long line, is parsed and made into
+// parts in turns.
 import assert from 'node:assert/strict';
 import { load, plain, theme } from './support.mjs';
 
 export default async function () {
-  const { parseDiff, prepareDiff, prepareParts, readyParts, drawDiffPart } = await load('split-diff.ts');
+  const { parseDiff, prepareDiff, startParts, readyParts, drawDiffPart } = await load('split-diff.ts');
   const section = (body) => ({ path: 'x.txt', lines: ['diff --git a/x.txt b/x.txt', '--- a/x.txt', '+++ b/x.txt', `@@ -1,${body.filter((line) => !line.startsWith('+')).length} +1,${body.filter((line) => !line.startsWith('-')).length} @@`, ...body] });
   const text = (part, width) => drawDiffPart(part, width, theme).map(plain).join('\n');
 
@@ -36,9 +37,25 @@ export default async function () {
   assert.equal(parseDiff(big), parsed, 'parsed once');
   assert.equal(readyParts(parsed, 200), undefined, 'a long diff has no parts until they are made');
   turns = 0;
-  await prepareParts(parsed, 200);
+  await startParts(parsed, 200);
   clearInterval(tick);
   assert.ok(turns > 0, 'making the parts gave Pi turns');
   assert.ok(readyParts(parsed, 200).length > 100_000);
+
+  // A line of two million characters, not ASCII, changed: cut into pieces and its
+  // emphasis found in turns too, so neither making the parts nor drawing one stops Pi.
+  const line = 'あ'.repeat(2_000_000);
+  const wide = parseDiff(section(['-' + line + 'い', '+' + line + 'う']));
+  assert.equal(readyParts(wide, 200), undefined, 'a long line is not made into parts at once');
+  let gap = 0;
+  let at = performance.now();
+  const watch = setInterval(() => { const now = performance.now(); gap = Math.max(gap, now - at); at = now; }, 1);
+  await startParts(wide, 200);
+  clearInterval(watch);
+  assert.ok(gap < 150, 'Pi stopped for ' + Math.round(gap) + ' ms');
+  const piece = readyParts(wide, 200).find((part) => part.kind === 'row' && part.piece === 500);
+  const drawStart = performance.now();
+  drawDiffPart(piece, 200, theme);
+  assert.ok(performance.now() - drawStart < 100, 'a piece is drawn for its own characters');
   console.log('split diff assertions passed');
 }

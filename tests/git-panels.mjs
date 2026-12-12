@@ -147,6 +147,33 @@ export default async function () {
     await reread();
     await settle((rows) => / c\s/.test(rows), 'the changed file read again');
 
+    // HEAD moves without the index or the file changing (git reset --soft): the diff is read again.
+    run('add', 'f003.txt');
+    run('commit', '-q', '-m', 'f003 b');
+    await edit('f003.txt', 'c\n');
+    pickGitFile(state, 'f003.txt');
+    await reread();
+    await settle((rows) => /1 b[\s\S]*1 c/.test(rows), 'f003.txt against the new commit');
+    run('reset', '-q', '--soft', 'HEAD~1');
+    await reread();
+    await settle((rows) => /1 a[\s\S]*1 c/.test(rows), 'f003.txt against HEAD after it moved');
+
+    // A long diff read again: the parts drawn before stay until the new ones are made.
+    const many = (first) => [first, ...Array.from({ length: 4999 }, (_, i) => 'line ' + (i + 1))].join('\n') + '\n';
+    await edit('many.txt', many('line 0'));
+    await reread();
+    pickGitFile(state, 'many.txt');
+    await settle((rows) => /many\.txt \+5000/.test(rows) && /line 0/.test(rows), 'many.txt shown');
+    await edit('many.txt', many('LINE 0'));
+    await reread();
+    const during = [];
+    for (let i = 0; i < 300 && !during.at(-1)?.includes('LINE 0'); i++) {
+      during.push(frame(diff).join('\n'));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.match(during.at(-1), /LINE 0/);
+    assert.ok(during.every((rows) => !/reading…/.test(rows)), 'no "reading…" while the new parts are made');
+
     // A file whose change is undone: its diff is dropped, and the pick of it too.
     pickGitFile(state, 'f002.txt');
     await settle((rows) => /f002\.txt \+1 -1/.test(rows), 'f002.txt read');

@@ -19,7 +19,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type PieBoyState, sanitize } from "../state/core.ts";
 import { type GitData, type GitDiffFile, LOG_PAGE, pickGitFile as pick, readDiffs, readGit, readLineCounts, setGit } from "../state/git.ts";
-import { type ParsedDiff, prepareDiff, prepareParts, splitAt } from "../split-diff.ts";
+import { type ParsedDiff, prepareDiff, startParts } from "../split-diff.ts";
 import type { FeatureEnv } from "./env.ts";
 import { VITALS_PANEL } from "./vitals.ts";
 
@@ -51,7 +51,7 @@ export function pickGitFile(state: PieBoyState, gitPath: string | undefined): vo
   if (data) pick(data, gitPath);
 }
 
-/** What each instance needs to read diffs when a panel asks. */
+/** What each instance needs to read what a panel asks for: diffs, their parts, and more history. */
 const readers = new WeakMap<
   PieBoyState,
   { want: (paths: readonly string[]) => void; parts: (diff: ParsedDiff, width: number) => void; moreLog: () => void }
@@ -77,8 +77,6 @@ export function setupGit(pi: ExtensionAPI, env: FeatureEnv): void {
   collected.set(env.state, data);
   /** The paths asked for and not read yet for the current snapshot. */
   const wanted = new Set<string>();
-  /** The ways (two panes or not) each long diff is being made into parts, or was. */
-  const making = new WeakMap<ParsedDiff, Set<boolean>>();
   let reading = false;
   const readWanted = async () => {
     if (reading) return;
@@ -114,14 +112,7 @@ export function setupGit(pi: ExtensionAPI, env: FeatureEnv): void {
       }
       if (wanted.size) setImmediate(() => void readWanted());
     },
-    parts: (diff, width) => {
-      const key = splitAt(diff, width);
-      let ways = making.get(diff);
-      if (ways?.has(key)) return;
-      if (!ways) making.set(diff, (ways = new Set()));
-      ways.add(key);
-      void prepareParts(diff, width).then(() => env.changed(data));
-    },
+    parts: (diff, width) => void startParts(diff, width)?.then(() => env.changed(data)),
     moreLog: () => {
       if (!data.git.logMore || data.git.logCommits !== data.logCommits) return;
       data.logCommits += LOG_PAGE;
