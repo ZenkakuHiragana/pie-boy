@@ -1,5 +1,6 @@
 // A running call in EXEC LOG counts from when it started, not from when the log was first drawn;
-// its clock stops when it ends off screen or leaves the log.
+// its clock stops when it ends off screen or leaves the log. A call opened stays open
+// when its component is let go off screen and made again.
 import assert from 'node:assert/strict';
 import { api, harness, load, plain, renderLayoutFrame } from './support.mjs';
 
@@ -7,7 +8,7 @@ export default async function () {
   await load('panels/tools.ts');
   const { PANELS } = await load('panels/registry.ts');
   const { toolData, setupTools } = await load('features/tools.ts');
-  const { pushLog, updateLog, toolResult } = await load('state/tools.ts');
+  const { pushLog, updateLog, toolResult, toggleLog } = await load('state/tools.ts');
 
   // Pi's renderers draw with its global theme.
   api.initTheme('dark');
@@ -61,5 +62,27 @@ export default async function () {
   data.log.length = 0;
   text();
   assert.equal(await ticks(), 0, 'a call gone from the log stops ticking');
+
+  // Opened, scrolled off (its component let go), and back: still open.
+  const output = Array.from({ length: 40 }, (_, line) => `output line ${line}`).join('\n');
+  pushLog(data, 'big', 'bash', { command: 'seq 40' });
+  updateLog(data, 'big', toolResult({ content: [{ type: 'text', text: output }] }, false, 5), false);
+  for (let i = 0; i < 30; i++) {
+    pushLog(data, `after${i}`, 'bash', { command: `echo ${i}` });
+    updateLog(data, `after${i}`, toolResult({ content: [{ type: 'text', text: 'x' }] }, false, 10), false);
+  }
+  toggleLog(data.log.find((item) => item.id === 'big'));
+  const tall = () => {
+    renderLayoutFrame(panel.component, 80, 60, () => {});
+    return renderLayoutFrame(panel.component, 80, 60, () => {}).lines.map(plain).join('\n');
+  };
+  panel.list.toEnd();
+  for (let i = 0; i < 31; i++) panel.list.move(-1);
+  assert.match(tall(), /output line 0\b/, 'open: its first line shows');
+  panel.list.toEnd();
+  tall();
+  tall();
+  for (let i = 0; i < 31; i++) panel.list.move(-1);
+  assert.match(tall(), /output line 0\b/, 'still open after its component was made again');
   console.log('exec log timer assertions passed');
 }

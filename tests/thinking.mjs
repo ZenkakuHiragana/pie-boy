@@ -21,6 +21,9 @@ export default async function () {
   appendThinking(data, 'ond line\n\nthird');
   assert.deepEqual(data.thinking, ['first line', 'second line', '', 'third']);
   assert.deepEqual(rows(), ['first line', 'second line', 'third']);
+  // The blank line between paragraphs is drawn.
+  const drawn = () => renderLayoutFrame(panel.component, 60, 8, () => {}).lines.slice(1, 5).map(plain).map((row) => row.replace(/[│┃]\s*$/, '').trim());
+  assert.deepEqual(drawn(), ['first line', 'second line', '', 'third']);
 
   // A long text: the start is not dropped, and the end stays in view as it grows.
   for (let i = 0; i < 20000; i++) appendThinking(data, `\nthought ${i} ${'word '.repeat(20)}`);

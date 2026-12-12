@@ -691,8 +691,8 @@ export default async function () {
     await new Promise((resolve) => setTimeout(resolve, 60));
     assert.equal(renders, 0, 'no draw for a panel off screen');
     shown = true;
+    // Two outputs in one frame (sent together: a wait between them could take a frame on a busy machine).
     loader.spawned[0].pty.data('shown');
-    await new Promise((resolve) => setTimeout(resolve, 2));
     loader.spawned[0].pty.data('again');
     await until(() => renders > 0, 'a draw for a panel on screen');
     await new Promise((resolve) => setTimeout(resolve, 60));
@@ -1010,6 +1010,22 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   await until(() => has(frame(), 'LATER'), 'a key returns to the bottom');
   back = frame();
   assert.ok(!back.some((line) => plain(line).includes('↑')), 'the title rule no longer says it');
+  // While the program holds its screen (synchronized output), the wheel still scrolls back and shows it.
+  sh.pty.data('\x1b[?2026h');
+  await until(() => terminalSessionOf(shell, 'sh').holding(), 'holding');
+  for (let i = 0; i < 80; i++) mouse(64, wx + 1, wy);
+  back = frame();
+  assert.ok(has(back, 'SCROLLED 0') && back.some((line) => /↑ \d+/.test(plain(line))), 'scrolled back while held');
+  sh.pty.data('\x1b[?2026l');
+  send('x');
+  await until(() => !frame().some((line) => plain(line).includes('↑')), 'back at the bottom');
+  // A full-screen program (the alternate screen) has no lines above it: the wheel does not scroll the panel.
+  sh.pty.data('\x1b[?1049hFULL SCREEN');
+  await until(() => has(frame(), 'FULL SCREEN'), 'the alternate screen');
+  for (let i = 0; i < 10; i++) mouse(64, wx + 1, wy);
+  assert.equal(terminalSessionOf(shell, 'sh').scrolledBack(), 0);
+  assert.ok(has(frame(), 'FULL SCREEN') && !frame().some((line) => plain(line).includes('↑')));
+  sh.pty.data('\x1b[?1049l');
   // A part that cannot be shown shows why in its place; the transcript beside it stays.
   shell.selectTab(4);
   assert.ok(has(frame(), 'NO PANEL: term:gone') && has(frame(), 'Pi transcript'));
