@@ -65,9 +65,9 @@ export interface Playlist {
  */
 export type Source = { kind: "station"; station: Station } | { kind: "song"; seed: Track } | { kind: "playlist"; playlist: Playlist };
 
-/** Songs a search reads at first, and more each time more are asked for. */
+/** Songs a search reads at first; asked for more, it reads twice as many. */
 export const SONG_PAGE = 20;
-/** Playlists a search reads at first, and more each time more are asked for. */
+/** Playlists a search reads at first; asked for more, it reads twice as many. */
 export const PLAYLIST_PAGE = 10;
 
 export interface SearchData {
@@ -95,7 +95,7 @@ export interface RadioData {
   saveError?: string;
   status: "idle" | "tuning" | "playing" | "error";
   error?: string;
-  /** When, after the error, the radio tries again (Date.now() time; see retryWait). */
+  /** When, after the error, the radio tries again (Date.now() time; see retryWait); none unless status is "error". */
   retryAt?: number;
   source?: Source;
   /** The track playing, or the one that failed. */

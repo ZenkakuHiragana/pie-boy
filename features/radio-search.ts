@@ -1,7 +1,8 @@
 /**
  * SEARCH: the songs and the YouTube playlists a query finds, in `data.search`. A search
- * reads a page of each kind; asked for more of a kind, it reads that kind again with a
- * page more, as YouTube's search goes on without end.
+ * reads a page of each kind, as YouTube's search goes on without end. Asked for more of a kind, it reads that
+ * kind again from its start, as ytdl-core keeps where a search left off to itself, and
+ * twice as many: what is read again over many asks stays about as much as is shown.
  */
 import { messageOf, PLAYLIST_PAGE, type RadioCore, SONG_PAGE } from "./radio-data.ts";
 import { toPlaylist, toTrack } from "./radio-packages.ts";
@@ -11,7 +12,7 @@ export { PLAYLIST_PAGE, SONG_PAGE };
 export interface Search {
   /** Search for `query`, dropping the search before. */
   search(query: string): void;
-  /** Read a page more of one kind of what the search found. */
+  /** Read twice as many of one kind of what the search found. */
   more(kind: "song" | "playlist"): void;
   /** Drop the search under way and what was found. */
   clear(): void;
@@ -56,7 +57,7 @@ export function createSearch(core: RadioCore): Search {
       const search = data.search;
       const signal = searchAbort?.signal;
       if (!search.query || search.loading || search.loadingMore || !signal || signal.aborted) return;
-      const limit = kind === "song" ? search.songLimit + SONG_PAGE : search.playlistLimit + PLAYLIST_PAGE;
+      const limit = 2 * (kind === "song" ? search.songLimit : search.playlistLimit);
       search.loadingMore = kind;
       changed();
       void find(search.query, kind, limit, signal).then(

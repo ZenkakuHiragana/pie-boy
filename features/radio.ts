@@ -63,7 +63,7 @@ export {
   SYSTEM_DEFAULT,
   type Track,
 } from "./radio-data.ts";
-export { RETRY_MS, retryWait } from "./radio-player.ts";
+export { retryWait } from "./radio-player.ts";
 export { PLAYLIST_PAGE, SONG_PAGE } from "./radio-search.ts";
 export { defaultStationsText, parseStations, readStationsText, stationKey, stationsFile, writeStationsText } from "./radio-stations.ts";
 
@@ -228,7 +228,7 @@ export function searchSongs(state: PieBoyState, query: string): void {
   radios.get(state)?.search(query);
 }
 
-/** Read a page more of the songs or the playlists SEARCH found. */
+/** Read twice as many of the songs or the playlists SEARCH found. */
 export function searchMore(state: PieBoyState, kind: "song" | "playlist"): void {
   radios.get(state)?.searchMore(kind);
 }
@@ -244,7 +244,8 @@ export function pickOutput(state: PieBoyState, device: OutputDevice): void {
 }
 
 /** A new radio, idle, reading radio.json and watching it until it is disposed. Exported for the tests. */
-export function createRadio(): RadioControl {
+/** `ytdl`: the YouTube client, loaded on first use; tests give another. */
+export function createRadio(ytdl: RadioCore["ytdl"] = youtube()): RadioControl {
   /** The env of the pie-boy instance that shows the radio; undefined between two sessions and after dispose. */
   let env: FeatureEnv | undefined;
   const data = idleData();
@@ -254,7 +255,7 @@ export function createRadio(): RadioControl {
       if (env) env.changed(data);
       else data.version++;
     },
-    ytdl: youtube(),
+    ytdl,
   };
   const output = createOutput(core);
   const player = createPlayer(core, output);
@@ -299,7 +300,6 @@ export function createRadio(): RadioControl {
   };
 }
 
-
 /**
  * RADIO for one pie-boy instance. The instance on screen shows the process's radio
  * (see RADIO) from its session_start, making it when there is none. At its shutdown
@@ -307,7 +307,7 @@ export function createRadio(): RadioControl {
  * instance; /reload and quit dispose of it. A subagent's session never shows it, so
  * it never stops it either.
  */
-export function setupRadio(pi: ExtensionAPI, env: FeatureEnv): void {
+export function setupRadio(pi: ExtensionAPI, env: FeatureEnv, ytdl?: RadioCore["ytdl"]): void {
   /** The radio this instance shows, from its session_start until its shutdown. */
   let radio: RadioControl | undefined;
   let outputShown = false;
@@ -326,7 +326,7 @@ export function setupRadio(pi: ExtensionAPI, env: FeatureEnv): void {
       shared[RADIO]?.dispose();
       delete shared[RADIO];
     }
-    radio = shared[RADIO] ??= createRadio();
+    radio = shared[RADIO] ??= createRadio(ytdl);
     radios.set(env.state, radio);
     radio.show(env);
   });

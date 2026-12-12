@@ -47,7 +47,8 @@ export interface Player {
   moveOutput(): void;
 }
 
-export function createPlayer(core: RadioCore, output: AudioOutput): Player {
+/** `play`: how a track is played; tests give another. */
+export function createPlayer(core: RadioCore, output: AudioOutput, play: typeof playTrack = playTrack): Player {
   const { data, changed } = core;
   /** Aborts the current source's track downloads, queue refills and retries; a new one per source. */
   let session = new AbortController();
@@ -84,6 +85,7 @@ export function createPlayer(core: RadioCore, output: AudioOutput): Player {
     output.close();
     data.status = "idle";
     data.error = undefined;
+    data.retryAt = undefined;
     data.source = undefined;
     data.track = undefined;
     data.queue = [];
@@ -184,7 +186,7 @@ export function createPlayer(core: RadioCore, output: AudioOutput): Player {
       try {
         played.add(track.id);
         last = track;
-        await playTrack(track, signal, host);
+        await play(track, signal, host);
       } catch (error) {
         if (!signal.aborted) fail(error, track);
         return;

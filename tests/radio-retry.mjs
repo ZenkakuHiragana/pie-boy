@@ -1,6 +1,7 @@
 // RADIO's Opus packets become 16-bit interleaved stereo PCM, clamped, and a packet that
 // cannot be decoded is an error. A source that keeps failing is tried again after a wait
-// that doubles with each error in a row, and starts from the shortest again once stopped.
+// that doubles with each error in a row, and starts from the shortest again once stopped
+// or once a track is heard.
 import assert from 'node:assert/strict';
 import { load } from './support.mjs';
 
@@ -63,6 +64,34 @@ export default async function () {
     await settle();
     assert.equal(timers.at(-1).ms, RETRY_MS);
     player.halt();
+
+    // A track heard: the wait starts from the shortest again. Three tracks fail, the fourth
+    // is heard and then fails.
+    let plays = 0;
+    const songs = Array.from({ length: 10 }, (_, index) => ({ id: 'v' + index, title: 'Song ' + index, author: { name: 'A' }, lengthSeconds: 60 }));
+    const playing = idleData();
+    playing.stations = [{ name: 'Music', query: 'anything' }];
+    const client = { search: async () => [songs[0]], getRelated: async () => songs.slice(1) };
+    const heardPlayer = createPlayer(
+      { data: playing, changed() {}, ytdl: async () => ({ client, loaded: { SearchType: { Song: 'song' } } }) },
+      output,
+      async (_track, _signal, host) => {
+        plays++;
+        if (plays === 4) host.heard();
+        throw new Error('cut off');
+      },
+    );
+    timers.length = 0;
+    heardPlayer.playStation(0);
+    const heardWaits = [];
+    for (let i = 0; i < 4; i++) {
+      for (let tries = 0; tries < 20 && !timers.length; tries++) await settle();
+      const timer = timers.pop();
+      heardWaits.push(timer.ms);
+      timer.fn();
+    }
+    assert.deepEqual(heardWaits, [RETRY_MS, 2 * RETRY_MS, 4 * RETRY_MS, RETRY_MS]);
+    heardPlayer.halt();
   } finally {
     globalThis.setTimeout = realSetTimeout;
     globalThis.clearTimeout = realClearTimeout;

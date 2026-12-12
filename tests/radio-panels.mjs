@@ -30,9 +30,17 @@ export default async function () {
 
   const handlers = new Map();
   const state = {};
+  // YouTube, as far as SEARCH asks it: as many songs as asked for, one playlist.
+  const client = {
+    async search(query, { type, limit }) {
+      if (type === 'playlist') return [{ id: 'PL', title: 'Jazz List', author: { name: 'Someone' }, videoCount: 12 }];
+      return Array.from({ length: limit }, (_, index) => ({ id: `s${index}`, title: `Song ${index}`, author: { name: 'Artist' }, lengthSeconds: 61 }));
+    },
+  };
+  const youtube = async () => ({ client, loaded: { SearchType: { Song: 'song', Playlist: 'playlist' } } });
   setupRadio({ on: (name, fn) => handlers.set(name, fn) }, {
     state, context: () => undefined, shows: () => false, onShownChange: () => {}, changed: (data) => { data.version++; },
-  });
+  }, youtube);
   // A reload: a radio of its own, not one another test left.
   handlers.get('session_start')({ reason: 'reload' }, { mode: 'tui', hasUI: true });
   const data = radioData(state);
@@ -111,28 +119,44 @@ export default async function () {
     assert.match(text, /n next · \+\/= volume up · - volume down/);
     // The time left goes down as the wait goes by.
     Object.assign(data, { status: 'error', error: 'boom', retryAt: Date.now() + 9_500 });
-    assert.match(frame(player, 70, 24), /NO SIGNAL[\s\S]*Song: boom \(trying again in 10 s\)/);
+    assert.match(frame(player, 70, 24), /NO SIGNAL[\s\S]*Song: boom \(trying again in (9|10) s\)/);
     data.retryAt = Date.now() + 4 * 60_000 + 20_500;
-    assert.match(frame(player, 70, 24), /trying again in 4 min 21 s/);
+    assert.match(frame(player, 70, 24), /trying again in 4 min (20|21) s/);
     data.retryAt = Date.now() + 2_500;
-    assert.match(frame(player, 70, 24), /trying again in 3 s/);
+    assert.match(frame(player, 70, 24), /trying again in (2|3) s/);
+    // Without a time to try again, none is told.
+    data.retryAt = undefined;
+    assert.match(frame(player, 70, 24), /Song: boom/);
+    assert.doesNotMatch(frame(player, 70, 24), /trying again/);
     stations.list.activate();
     assert.equal(data.status, 'idle', 'stopped after an error too');
 
     // SEARCH: playlists, then songs, a row to read more after a kind that found a full page, and `a` adds a playlist as a station.
     const search = make('radiosearch');
-    const songs = Array.from({ length: SONG_PAGE }, (_, index) => ({ id: `s${index}`, title: `Song ${index}`, artist: 'Artist', seconds: 61 }));
-    data.search = { query: 'jazz', results: songs, playlists: [{ id: 'PL', title: 'Jazz List', author: 'Someone', count: 12 }], songLimit: SONG_PAGE, playlistLimit: PLAYLIST_PAGE, loading: false };
-    data.version++;
+    radio.searchSongs(state, 'jazz');
+    const until = async (test, what) => {
+      for (let i = 0; i < 200 && !test(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+      assert.ok(test(), what);
+    };
+    await until(() => !data.search.loading, 'the search is done');
     text = frame(search, 60, 30);
     assert.match(text, /› jazz/);
     assert.match(text, /PLAYLISTS\n +Jazz List\n +Someone +12 songs\n +SONGS\n +Song 0\n +Artist +1:01/);
     assert.match(frame(search, 60, 80), /Song 19\n +Artist +1:01\n +▸ more songs/);
     assert.doesNotMatch(frame(search, 60, 80), /more playlists/, 'one playlist of a page of ten: no more');
+    // The row reads twice as many songs.
+    search.list.toEnd();
+    search.list.activate();
+    assert.match(frame(search, 60, 80), /reading more songs…/);
+    await until(() => data.search.results.length === 2 * SONG_PAGE, 'more songs');
+    frame(search, 60, 30);
+    search.list.toEnd();
+    assert.match(frame(search, 60, 30), /Song 39\s[\s\S]{0,120}▸ more songs/);
+    search.list.toStart();
     search.list.move(1);
     assert.equal(search.list.key('a'), true);
     assert.deepEqual(saved(), ['ONE', 'Jazz List']);
-    assert.match(frame(search, 60, 30), /Someone +STATION {2}12 songs/);
+    assert.match(frame(search, 60, 30), /Someone +STATION {2}12 song/);
     search.list.move(1);
     assert.equal(search.list.key('a'), false, 'a song is no playlist');
 

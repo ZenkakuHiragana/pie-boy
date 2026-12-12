@@ -28,7 +28,6 @@ import {
   playsSong,
   playsStation,
   RADIO_OUTPUT_PANEL,
-  RETRY_MS,
   type RadioData,
   radioData,
   removeStation,
@@ -522,7 +521,7 @@ function nowPlayingLines(env: PanelEnv, width: number, height: number): string[]
     const error = data.track ? `${data.track.title}: ${data.error ?? ""}` : (data.error ?? "");
     // NO SIGNAL moves (env.every), so the time left is drawn again as it goes down.
     env.every(120);
-    const reason = `${error} (trying again in ${timeLeft((data.retryAt ?? Date.now() + RETRY_MS) - Date.now())})`;
+    const reason = data.retryAt === undefined ? error : `${error} (trying again in ${timeLeft(data.retryAt - Date.now())})`;
     return noSignalLines(env.theme, "NO SIGNAL", width, height, reason).map((line) => truncateToWidth(line, width));
   }
   const lines = playerLines(env, data, width, height);
