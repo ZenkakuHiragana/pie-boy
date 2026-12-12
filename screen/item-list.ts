@@ -212,13 +212,18 @@ export class ItemList<T> implements Component {
     return end;
   }
 
-  /** The anchor at its item's index now, when items before it came or went; as it was when its item is gone. */
+/**
+   * The anchor at its item's index now, when items before it came or went. When its item
+   * is gone, the place stays and takes the item now there, so that it is searched for once.
+   */
   private refind(items: readonly T[], anchor: Place): Place {
     const key = this.options.key;
     if (!key || anchor.key === undefined) return anchor;
-    const at = anchor.index < items.length && key(items[anchor.index]!) === anchor.key ? anchor.index : items.findIndex((item) => key(item) === anchor.key);
-    if (at < 0 || at === anchor.index) return anchor;
-    return (this.anchor = { ...anchor, index: at });
+    if (anchor.index < items.length && key(items[anchor.index]!) === anchor.key) return anchor;
+    const at = items.findIndex((item) => key(item) === anchor.key);
+    if (at >= 0) return (this.anchor = { ...anchor, index: at });
+    const index = Math.min(anchor.index, items.length - 1);
+    return (this.anchor = index < 0 ? { index: 0, offset: 0 } : { index, offset: 0, key: key(items[index]!) });
   }
 
   /** A place with the key of its item. */

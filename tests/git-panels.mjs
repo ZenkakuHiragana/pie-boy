@@ -3,7 +3,7 @@
 // scrolled to its end.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { load, plain, renderLayoutFrame, theme } from './support.mjs';
 
@@ -57,6 +57,7 @@ export default async function () {
     for (const [key, value] of [['user.email', 'test@example.com'], ['user.name', 'test'], ['commit.gpgsign', 'false'], ['core.autocrlf', 'false']]) run('config', key, value);
     for (let i = 0; i < 300; i++) writeFileSync(join(root, `f${String(i).padStart(3, '0')}.txt`), 'a\n');
     writeFileSync(join(root, 'long.js'), `${'x'.repeat(5000)}\n`);
+    writeFileSync(join(root, 'story.txt'), 'one\ntwo\nthree\nfour\n');
     run('add', '.');
     run('commit', '-q', '-m', 'base');
     // Empty commits on top, in one go.
@@ -104,6 +105,57 @@ export default async function () {
     rows = frame(diff, 200, 12);
     // The last row: the line's last characters, then blank to the scrollbar.
     assert.match(rows.at(-1), /y {2,}[│┃]$/, 'the end of the long line');
+
+    /** Draw the diff panel until `test` holds of its rows (the reads are asynchronous). */
+    const settle = async (test, what, width = 100) => {
+      for (let i = 0; i < 300; i++) {
+        if (test(frame(diff, width).join('\n'))) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.fail(`${what}: ${frame(diff, width).join('\n')}`);
+    };
+    /** Read git again, as after an edit. */
+    const reread = async () => {
+      const read = next();
+      events.get('agent_end')();
+      await read;
+    };
+
+    // An unchanged file's diff is not read again when git is; a changed one is.
+    pickGitFile(state, 'f001.txt');
+    await settle((rows) => /f001\.txt \+1 -1/.test(rows), 'f001.txt read');
+    execs = [];
+    await reread();
+    for (let i = 0; i < 5; i++) {
+      frame(diff);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(!execs.some((args) => / diff --no-color /.test(args)), 'the diff of an unchanged file is kept');
+    writeFileSync(join(root, 'f001.txt'), 'c\n');
+    await reread();
+    await settle((rows) => / c\s/.test(rows), 'the changed file read again');
+
+    // A renamed file's diff is taken against its old path: a change, not a new file.
+    writeFileSync(join(root, 'story.txt'), 'one\ntwo\nthree\nFOUR\n');
+    run('mv', 'story.txt', 'renamed.txt');
+    // An untracked binary file is told as one; a symbolic link shows where it points.
+    writeFileSync(join(root, 'bin.dat'), Buffer.concat([Buffer.from([0]), Buffer.alloc(100_000, 1)]));
+    let linked = true;
+    try {
+      symlinkSync('f000.txt', join(root, 'link'));
+    } catch {
+      // Windows without the right to make links.
+      linked = false;
+    }
+    await reread();
+    pickGitFile(state, 'renamed.txt');
+    await settle((rows) => /renamed\.txt \+1 -1/.test(rows), 'the rename');
+    pickGitFile(state, 'bin.dat');
+    await settle((rows) => /untracked binary file/.test(rows), 'the binary file');
+    if (linked) {
+      pickGitFile(state, 'link');
+      await settle((rows) => /untracked symbolic link[\s\S]*f000\.txt/.test(rows), 'the link');
+    }
 
     // The history: LOG_PAGE commits, and more once its last line is on screen. A scroll
     // near the top measures the end of the list, which reads nothing.

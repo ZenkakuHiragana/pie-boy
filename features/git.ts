@@ -9,14 +9,17 @@
  * reads the history again; the other reads keep it.
  *
  * A re-read takes the changed files and their line counts, not their diffs: a panel
- * asks for the diffs of the files it draws (wantDiffs), and those are read, at most
- * once for each re-read. Until then it
- * draws the diff read before. The history reads LOG_PAGE commits, and LOG_PAGE more
- * each time it is drawn to its end (moreLog).
+ * asks for the diffs of the files on screen (wantDiffs), and those are read, at most
+ * once for each re-read and only when what they depend on changed. A diff read is parsed in turns before
+ * it is shown, and a long one is made into parts for the panel's width when asked
+ * (wantParts), so that Pi does not stop on a diff of a million lines. Until then the
+ * panel draws the diff read before. The history reads LOG_PAGE commits, and LOG_PAGE
+ * more each time its end is on screen (moreLog).
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type PieBoyState, sanitize } from "../state/core.ts";
 import { type GitData, type GitDiffFile, LOG_PAGE, pickGitFile as pick, readDiffs, readGit, readLineCounts, setGit } from "../state/git.ts";
+import { type ParsedDiff, prepareDiff, prepareParts, splitAt } from "../split-diff.ts";
 import type { FeatureEnv } from "./env.ts";
 import { VITALS_PANEL } from "./vitals.ts";
 
@@ -49,11 +52,19 @@ export function pickGitFile(state: PieBoyState, gitPath: string | undefined): vo
 }
 
 /** What each instance needs to read diffs when a panel asks. */
-const readers = new WeakMap<PieBoyState, { want: (paths: readonly string[]) => void; moreLog: () => void }>();
+const readers = new WeakMap<
+  PieBoyState,
+  { want: (paths: readonly string[]) => void; parts: (diff: ParsedDiff, width: number) => void; moreLog: () => void }
+>();
 
-/** Read the diffs of these files (gitPaths), those not read for the current snapshot; a panel asks for the files it draws. */
+/** Read the diffs of these files (gitPaths), those not read for the current snapshot; a panel asks for the files on screen. */
 export function wantDiffs(state: PieBoyState, paths: readonly string[]): void {
   readers.get(state)?.want(paths);
+}
+
+/** Make the parts of a long diff for a panel width (split-diff.ts readyParts gives none until then). */
+export function wantParts(state: PieBoyState, diff: ParsedDiff, width: number): void {
+  readers.get(state)?.parts(diff, width);
 }
 
 /** Read LOG_PAGE more commits of the history, when there are more; HISTORY asks when it is drawn to its end. */
@@ -66,6 +77,8 @@ export function setupGit(pi: ExtensionAPI, env: FeatureEnv): void {
   collected.set(env.state, data);
   /** The paths asked for and not read yet for the current snapshot. */
   const wanted = new Set<string>();
+  /** The ways (two panes or not) each long diff is being made into parts, or was. */
+  const making = new WeakMap<ParsedDiff, Set<boolean>>();
   let reading = false;
   const readWanted = async () => {
     if (reading) return;
@@ -81,10 +94,10 @@ export function setupGit(pi: ExtensionAPI, env: FeatureEnv): void {
         const kept = new Map<string, GitDiffFile>();
         for (const [path, entry] of data.diffs) kept.set(path, entry.file);
         const read = await readDiffs(pi, ctx.cwd, abort.signal, snapshot, files, kept);
+        for (const file of read) await prepareDiff(file);
         if (abort.signal.aborted) return;
         // A diff read for a snapshot replaced meanwhile is kept, to draw until it is read again.
         for (const file of read) data.diffs.set(file.gitPath, { file, at: snapshot.updatedAt });
-        data.version++;
         env.changed(data);
       }
     } catch {
@@ -100,6 +113,14 @@ export function setupGit(pi: ExtensionAPI, env: FeatureEnv): void {
         if (!entry || entry.at !== data.git.updatedAt) wanted.add(path);
       }
       if (wanted.size) setImmediate(() => void readWanted());
+    },
+    parts: (diff, width) => {
+      const key = splitAt(diff, width);
+      let ways = making.get(diff);
+      if (ways?.has(key)) return;
+      if (!ways) making.set(diff, (ways = new Set()));
+      ways.add(key);
+      void prepareParts(diff, width).then(() => env.changed(data));
     },
     moreLog: () => {
       if (!data.git.logMore || data.git.logCommits !== data.logCommits) return;

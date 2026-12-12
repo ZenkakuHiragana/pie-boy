@@ -23,9 +23,11 @@
  *   the next screen lines instead of being cut (pi-tidy cuts it). Text is lost
  *   only in a panel too narrow for the line number and a character of code (a
  *   few columns).
- * - A diff is drawn in parts (diffParts, drawDiffPart) that a list draws as they
+ * - A diff is drawn in parts (readyParts, drawDiffPart) that a list draws as they
  *   come on screen, so that a frame costs the lines on screen, however long the
- *   diff: the heading, then each row,
+ *   diff. A long diff is parsed and
+ *   made into parts in turns (prepareDiff, prepareParts; state/turns.ts) before it
+ *   is shown, so that Pi does not stop meanwhile: the heading, then each row,
  *   and a line longer than PIECE graphemes in pieces of PIECE. Each part is
  *   highlighted alone, line by line as pi-tidy does; a construct over several lines
  *   (a block comment, a template string) is coloured as if each line stood alone.
@@ -33,6 +35,7 @@
 
 import { getLanguageFromPath, highlightCode, type Theme } from "@earendil-works/pi-coding-agent";
 import { backgroundAnsi, type Color, colorToRgb, rgbColor, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { atOnce, inTurns, STEP } from "./state/turns.ts";
 
 /** Blank cells on each side of the panes. */
 const PAD = 1;
@@ -97,7 +100,7 @@ function sanitize(text: string): string {
  * changes, renames, "Binary files ... differ"). A run of removed lines followed
  * by a run of added lines pairs by index, as in pi-tidy.
  */
-function parseSection(lines: readonly string[]): { rows: Row[]; notes: string[] } {
+function* parseSection(lines: readonly string[]): Generator<void, { rows: Row[]; notes: string[] }> {
   const rows: Row[] = [];
   const notes: string[] = [];
   let oldNo = 0;
@@ -105,9 +108,11 @@ function parseSection(lines: readonly string[]): { rows: Row[]; notes: string[] 
   let inHunk = false;
   let removed: string[] = [];
   let added: string[] = [];
-  const flush = () => {
+  // A change can be every line of a file: it yields as the lines do.
+  const flush = function* () {
     const pairs = Math.max(removed.length, added.length);
     for (let k = 0; k < pairs; k++) {
+      if (k % STEP === STEP - 1) yield;
       rows.push({
         kind: "row",
         ...(k < removed.length ? { left: { num: oldNo++, text: removed[k]!, changed: true } } : {}),
@@ -117,10 +122,11 @@ function parseSection(lines: readonly string[]): { rows: Row[]; notes: string[] 
     removed = [];
     added = [];
   };
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
+    if (index % STEP === 0) yield;
     const hunk = HUNK.exec(line);
     if (hunk) {
-      flush();
+      yield* flush();
       oldNo = Number(hunk[1]);
       newNo = Number(hunk[2]);
       // Lines above the first hunk, or between two hunks, are not in the diff.
@@ -134,18 +140,18 @@ function parseSection(lines: readonly string[]): { rows: Row[]; notes: string[] 
     }
     const sign = line[0];
     if (sign === "-") {
-      if (added.length) flush();
+      if (added.length) yield* flush();
       removed.push(sanitize(line.slice(1)));
     } else if (sign === "+") {
       added.push(sanitize(line.slice(1)));
     } else if (sign === " " || line === "") {
-      flush();
+      yield* flush();
       const text = sanitize(line.slice(1));
       rows.push({ kind: "row", left: { num: oldNo++, text, changed: false }, right: { num: newNo++, text, changed: false } });
     }
     // "\ No newline at end of file" and anything else inside a hunk is not drawn.
   }
-  flush();
+  yield* flush();
   return { rows, notes };
 }
 
@@ -502,13 +508,27 @@ export interface ParsedDiff {
 
 const parsed = new WeakMap<DiffSection, ParsedDiff>();
 
+/** A file's diff, parsed: at once the first time, then kept. */
 export function parseDiff(section: DiffSection): ParsedDiff {
-  let diff = parsed.get(section);
-  if (diff) return diff;
-  const { rows, notes } = parseSection(section.lines);
+  return parsed.get(section) ?? kept(section, atOnce(parseSteps(section)));
+}
+
+/** A file's diff, parsed in turns; parseDiff gives it at once afterwards. */
+export async function prepareDiff(section: DiffSection): Promise<ParsedDiff> {
+  return parsed.get(section) ?? kept(section, await inTurns(parseSteps(section)));
+}
+
+function kept(section: DiffSection, diff: ParsedDiff): ParsedDiff {
+  parsed.set(section, diff);
+  return diff;
+}
+
+function* parseSteps(section: DiffSection): Generator<void, ParsedDiff> {
+  const { rows, notes } = yield* parseSection(section.lines);
   let added = 0;
   let removed = 0;
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
+    if (index % STEP === 0) yield;
     if (row.left?.changed) removed++;
     if (row.right?.changed) added++;
   }
@@ -518,9 +538,7 @@ export function parseDiff(section: DiffSection): ParsedDiff {
   } catch {
     language = undefined;
   }
-  diff = { path: sanitize(section.path), rows, notes, numWidth: numberWidth(rows), added, removed, language };
-  parsed.set(section, diff);
-  return diff;
+  return { path: sanitize(section.path), rows, notes, numWidth: numberWidth(rows), added, removed, language };
 }
 
 /**
@@ -533,30 +551,54 @@ export type DiffPart =
   | { kind: "columns"; diff: ParsedDiff }
   | { kind: "skip"; diff: ParsedDiff; row: Row }
   | { kind: "row"; diff: ParsedDiff; row: Row; piece: number }
-  | { kind: "cell"; diff: ParsedDiff; cell: Cell; cellKind: CellKind; emphasis?: { start: number; end: number }; piece: number };
+  | { kind: "cell"; diff: ParsedDiff; cell: Cell; cellKind: CellKind; row: Row; piece: number };
 
-const partsMade = new WeakMap<ParsedDiff, { split: boolean; parts: DiffPart[] }>();
+/** The parts of each diff, for two panes (true) and for one column (false), as far as made. */
+const partsMade = new WeakMap<ParsedDiff, Map<boolean, DiffPart[]>>();
+
+/** Rows of a diff whose parts are made at once when it is drawn; a longer one is made in turns (prepareParts). */
+const AT_ONCE_ROWS = 4096;
 
 /** Whether a diff is drawn in two panes at this width, rather than one column. */
-function splitAt(diff: ParsedDiff, width: number): boolean {
+export function splitAt(diff: ParsedDiff, width: number): boolean {
   return layout(width, diff.numWidth) !== null;
 }
 
 /**
  * The parts of a diff at a panel width: two panes, or one column when the panes would
  * be too narrow. The same array while the diff and the way it is drawn stay the same.
+ * Undefined for a long diff whose parts for this way are not made yet: prepareParts makes them.
  */
-export function diffParts(diff: ParsedDiff, width: number): readonly DiffPart[] {
+export function readyParts(diff: ParsedDiff, width: number): readonly DiffPart[] | undefined {
   const split = splitAt(diff, width);
-  const made = partsMade.get(diff);
-  if (made?.split === split) return made.parts;
+  const made = partsMade.get(diff)?.get(split);
+  if (made || diff.rows.length > AT_ONCE_ROWS) return made;
+  return keptParts(diff, split, atOnce(partSteps(diff, split)));
+}
+
+/** Make the parts of a diff at a panel width in turns. */
+export async function prepareParts(diff: ParsedDiff, width: number): Promise<void> {
+  const split = splitAt(diff, width);
+  if (!partsMade.get(diff)?.has(split)) keptParts(diff, split, await inTurns(partSteps(diff, split)));
+}
+
+function keptParts(diff: ParsedDiff, split: boolean, parts: DiffPart[]): DiffPart[] {
+  let made = partsMade.get(diff);
+  if (!made) partsMade.set(diff, (made = new Map()));
+  made.set(split, parts);
+  return parts;
+}
+
+function* partSteps(diff: ParsedDiff, split: boolean): Generator<void, DiffPart[]> {
   const parts: DiffPart[] = [{ kind: "heading", diff }];
   if (split && diff.rows.length) parts.push({ kind: "columns", diff });
-  const cell = (cell: Cell, cellKind: CellKind, emphasis: { start: number; end: number } | undefined) => {
-    for (let piece = 0; piece < piecesOf(cell).length; piece++) parts.push({ kind: "cell", diff, cell, cellKind, emphasis, piece });
+  const cell = (cell: Cell, cellKind: CellKind, row: Row) => {
+    const count = piecesOf(cell).length;
+    for (let piece = 0; piece < count; piece++) parts.push({ kind: "cell", diff, cell, cellKind, row, piece });
   };
   if (split) {
-    for (const row of diff.rows) {
+    for (const [index, row] of diff.rows.entries()) {
+      if (index % STEP === 0) yield;
       if (row.kind === "skip") parts.push({ kind: "skip", diff, row });
       else {
         const pieces = Math.max(row.left ? piecesOf(row.left).length : 0, row.right ? piecesOf(row.right).length : 0, 1);
@@ -569,35 +611,45 @@ export function diffParts(diff: ParsedDiff, width: number): readonly DiffPart[] 
     // changes with a context line or a hunk header, and parseSection pairs a change's
     // removed and added lines into its rows.
     let change: Row[] = [];
-    const flush = () => {
-      for (const row of change) if (row.left) cell(row.left, "remove", emphasisOfRow(row).left);
-      for (const row of change) if (row.right) cell(row.right, "add", emphasisOfRow(row).right);
+    const flush = function* () {
+      for (const [index, row] of change.entries()) {
+        if (index % STEP === STEP - 1) yield;
+        if (row.left) cell(row.left, "remove", row);
+      }
+      for (const [index, row] of change.entries()) {
+        if (index % STEP === STEP - 1) yield;
+        if (row.right) cell(row.right, "add", row);
+      }
       change = [];
     };
-    for (const row of diff.rows) {
+    for (const [index, row] of diff.rows.entries()) {
+      if (index % STEP === 0) yield;
       if (row.kind === "row" && rowIsChanged(row)) {
         change.push(row);
         continue;
       }
-      flush();
+      yield* flush();
       if (row.kind === "skip") parts.push({ kind: "skip", diff, row });
-      else if (row.left) cell(row.left, "context", undefined);
+      else if (row.left) cell(row.left, "context", row);
     }
-    flush();
+    yield* flush();
   }
-  partsMade.set(diff, { split, parts });
   return parts;
 }
 
 const pieces = new WeakMap<Cell, string[]>();
 
-/** A cell's text in pieces of at most PIECE graphemes; one piece for most lines. */
+/**
+ * A cell's text in pieces of at most PIECE graphemes; one piece for most lines. Only
+ * the pieces of a longer line are kept: a table of every line of a long diff would
+ * stop Pi as it grows.
+ */
 function piecesOf(cell: Cell): string[] {
+  const text = cell.text;
+  if (text.length <= PIECE) return [text];
   let made = pieces.get(cell);
   if (made) return made;
-  const text = cell.text;
-  if (text.length <= PIECE) made = [text];
-  else if (ASCII.test(text)) {
+  if (ASCII.test(text)) {
     made = [];
     for (let at = 0; at < text.length; at += PIECE) made.push(text.slice(at, at + PIECE));
   } else {
@@ -609,12 +661,12 @@ function piecesOf(cell: Cell): string[] {
   return made;
 }
 
-const emphases = new WeakMap<Row, ReturnType<typeof emphasisOf>>();
 
-function emphasisOfRow(row: Row): ReturnType<typeof emphasisOf> {
-  let found = emphases.get(row);
-  if (!found) emphases.set(row, (found = emphasisOf(row)));
-  return found;
+/** The emphasis of a cell part's whole line: on a changed line paired with one on the other side. */
+function cellEmphasis(part: Extract<DiffPart, { kind: "cell" }>): { start: number; end: number } | undefined {
+  if (part.cellKind === "context") return undefined;
+  const found = emphasisOf(part.row);
+  return part.cellKind === "remove" ? found.left : found.right;
 }
 
 /** The emphasis of a whole line, in graphemes of piece `piece`; none when it is outside the piece. */
@@ -675,7 +727,7 @@ export function drawDiffPart(part: DiffPart, width: number, theme: Theme): strin
       const lay = layout(width, diff.numWidth);
       if (!lay) return [];
       const { row, piece } = part;
-      const emphasis = emphasisOfRow(row);
+      const emphasis = emphasisOf(row);
       const side = (cell: Cell | undefined, kind: CellKind, whole: { start: number; end: number } | undefined) => {
         const one = cell && pieceCell(cell, piece);
         if (!cell || !one) return undefined;
@@ -700,7 +752,7 @@ export function drawDiffPart(part: DiffPart, width: number, theme: Theme): strin
       const content = Math.max(1, width - PAD * 2 - diff.numWidth - 3);
       const one = pieceCell(part.cell, part.piece);
       if (!one) return [];
-      const chunks = cellChunks(one.cell, part.cellKind, content, palette, highlighted(diff, one.cell), emphasisIn(part.emphasis, part.piece, one.length));
+      const chunks = cellChunks(one.cell, part.cellKind, content, palette, highlighted(diff, one.cell), emphasisIn(cellEmphasis(part), part.piece, one.length));
       return renderCellLines(one.cell, part.cellKind, diff.numWidth, content, palette, chunks, chunks.length, part.piece === 0).map((line) => pad(`${" ".repeat(PAD)}${line}`, width));
     }
   }

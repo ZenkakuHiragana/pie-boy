@@ -25,6 +25,7 @@ await (await import('./usage.mjs')).default();
 await (await import('./history.mjs')).default();
 await (await import('./image-links.mjs')).default();
 await (await import('./git-panels.mjs')).default();
+await (await import('./split-diff.mjs')).default();
 await (await import('./git-refresh.mjs')).default();
 await (await import('./sessions-list.mjs')).default();
 await (await import('./sessions.mjs')).default();

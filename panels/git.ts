@@ -8,8 +8,8 @@
  */
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { ItemList } from "../screen/item-list.ts";
-import { type DiffPart, diffParts, drawDiffPart, parseDiff } from "../split-diff.ts";
-import { GIT_DIFF_PANEL, GIT_FILES_PANEL, GIT_LOG_PANEL, GIT_PANEL, gitData, moreLog, pickGitFile, wantDiffs } from "../features/git.ts";
+import { type DiffPart, drawDiffPart, type ParsedDiff, parseDiff, readyParts } from "../split-diff.ts";
+import { GIT_DIFF_PANEL, GIT_FILES_PANEL, GIT_LOG_PANEL, GIT_PANEL, gitData, moreLog, pickGitFile, wantDiffs, wantParts } from "../features/git.ts";
 import type { GitFile } from "../state/git.ts";
 import { itemListPanel, Selection, withCursor } from "./common.ts";
 import { type PanelEnv, registerPanel } from "./registry.ts";
@@ -21,7 +21,11 @@ type GitItem =
   | { kind: "note"; text: string; color: "dim" | "error" }
   | { kind: "gap"; key: string }
   | { kind: "reading"; file: GitFile }
-  | { kind: "part"; file: GitFile; part: DiffPart };
+  /** A part of a diff is an item itself: a diff can have millions. */
+  | DiffPart;
+
+/** The file (its gitPath) of each diff shown. */
+const gitPathOf = new WeakMap<ParsedDiff, string>();
 
 function itemKey(item: GitItem): unknown {
   switch (item.kind) {
@@ -35,8 +39,8 @@ function itemKey(item: GitItem): unknown {
       return item.key;
     case "reading":
       return `reading:${item.file.gitPath}`;
-    case "part":
-      return item.part;
+    default:
+      return item;
   }
 }
 
@@ -74,7 +78,21 @@ function gitItems(env: PanelEnv, options: { list: boolean; diff: boolean }) {
             out.push({ kind: "reading", file });
             continue;
           }
-          for (const part of diffParts(parseDiff(entry.file), width)) out.push({ kind: "part", file, part });
+          // Parsed already (features/git.ts); a long diff's parts for this width may still be in the making.
+          const diff = parseDiff(entry.file);
+          const parts = readyParts(diff, width);
+          if (!parts) {
+            wantParts(env.state, diff, width);
+            out.push({ kind: "reading", file });
+            continue;
+          }
+          gitPathOf.set(diff, file.gitPath);
+          // The diff panel showing one file shows just its parts: no copy of what may be millions of items.
+          if (!out.length && files.length === 1) {
+            made = { version: data.version, width, items: parts as GitItem[] };
+            return made.items;
+          }
+          for (const part of parts) out.push(part);
         }
       }
     }
@@ -98,11 +116,11 @@ function gitItems(env: PanelEnv, options: { list: boolean; diff: boolean }) {
         return [""];
       case "reading":
         return [truncateToWidth(` ${t.fg("accent", t.bold(item.file.path))} ${t.fg("dim", "reading…")}`, width)];
-      case "part": {
-        const kept = partLines.get(item.part);
+      default: {
+        const kept = partLines.get(item);
         if (kept?.width === width) return kept.lines;
-        const lines = drawDiffPart(item.part, width, t);
-        partLines.set(item.part, { width, lines });
+        const lines = drawDiffPart(item, width, t);
+        partLines.set(item, { width, lines });
         return lines;
       }
     }
@@ -117,7 +135,11 @@ function gitItems(env: PanelEnv, options: { list: boolean; diff: boolean }) {
       const paths = new Set<string>();
       for (const index of indices) {
         const item = shown[index];
-        if (item?.kind === "part" || item?.kind === "reading") paths.add(item.file.gitPath);
+        if (item?.kind === "reading") paths.add(item.file.gitPath);
+        else if (item && "diff" in item) {
+          const path = gitPathOf.get(item.diff);
+          if (path !== undefined) paths.add(path);
+        }
       }
       if (paths.size) wantDiffs(env.state, [...paths]);
     },

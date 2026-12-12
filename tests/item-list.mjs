@@ -143,5 +143,19 @@ export default async function () {
   told.list.scrollToEnd();
   told.rows();
   assert.equal(seen.at(-1), 99, 'the last item, once on screen');
+
+  // The item at the top gone: the view stays where it was, and the item is not searched
+  // for again on every frame.
+  let keys = 0;
+  items = Array.from({ length: 50 }, (_, index) => index);
+  const kept = make('start', { key: (item) => { keys++; return item; } });
+  kept.rows();
+  kept.list.scrollBy(10);
+  kept.rows();
+  items = items.map((item) => item + 1000);
+  kept.rows();
+  keys = 0;
+  for (let i = 0; i < 5; i++) kept.rows();
+  assert.ok(keys < 40, `${keys} keys read in five frames`);
   console.log('item list assertions passed');
 }
