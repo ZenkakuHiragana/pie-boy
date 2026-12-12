@@ -53,6 +53,8 @@ export interface SessionItem {
   forked: boolean;
   /** The session pi is in now. */
   active: boolean;
+  /** Why the title could not be read. */
+  unreadable?: string;
 }
 
 /** Name of the command that switches to a session. */
@@ -118,6 +120,8 @@ interface ScannedFile {
   mtimeMs: number;
   header: Header | null | undefined;
   title?: string;
+  /** Why the title could not be read; it is not read again until the file changes. */
+  unreadable?: string;
 }
 
 interface SessionFeature {
@@ -126,8 +130,10 @@ interface SessionFeature {
   data: SessionList;
   /** The files the last finished read found, by path. */
   files: Map<string, ScannedFile>;
-  /** The paths whose titles are wanted or being read. */
+  /** The paths whose titles are wanted, in order. */
   titleQueue: string[];
+  /** The paths in titleQueue or being read, so that a title is read once at a time. */
+  titlesWanted: Set<string>;
   titlesReading: number;
 }
 
@@ -227,6 +233,7 @@ async function readSessions(feature: SessionFeature, manager: ExtensionContext["
     items.push({
       path,
       title: file.title,
+      unreadable: file.unreadable,
       modified: new Date(file.mtimeMs),
       size: file.size,
       forked: file.header.forked,
@@ -237,43 +244,25 @@ async function readSessions(feature: SessionFeature, manager: ExtensionContext["
   data.sessions = items;
 }
 
-/** A session file's header: its first line, read a few kilobytes at a time. */
+/** A session file's header: its first valid line, read a few kilobytes at a time. */
 async function readHeader(path: string, stats: Stats): Promise<ScannedFile> {
   const state: LineState = { firstLine: "" };
-  const handle = await open(path, "r");
-  try {
-    const chunk = Buffer.allocUnsafe(HEADER_CHUNK);
-    let pending: Buffer[] = [];
-    let position = 0;
-    while (position < stats.size && state.header === undefined) {
-      const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, stats.size - position), position);
-      if (bytesRead === 0) break;
-      position += bytesRead;
-      const piece = Buffer.from(chunk.subarray(0, bytesRead));
-      const newline = piece.indexOf(NEWLINE);
-      if (newline < 0) {
-        pending.push(piece);
-        continue;
-      }
-      // Blank or invalid lines before the header are skipped, as readLines does.
-      readLines(state, Buffer.concat([...pending, piece.subarray(0, newline + 1)]), true);
-      pending = [piece.subarray(newline + 1)];
-    }
-  } finally {
-    await handle.close();
-  }
+  await readFileLines(path, stats.size, HEADER_CHUNK, state, true);
   return { size: stats.size, mtimeMs: stats.mtimeMs, header: state.header };
 }
 
 /**
  * Read the titles of these sessions, those not read yet, a few files at a time; the
- * panel asks for the sessions it draws. Each title read changes the list.
+ * panel asks for the sessions on screen. Each title read, or found unreadable, changes the list.
  */
 export function wantTitles(state: PieBoyState, items: readonly SessionItem[]): void {
   const feature = features.get(state);
   if (!feature) return;
   for (const item of items) {
-    if (item.title === undefined && !feature.titleQueue.includes(item.path)) feature.titleQueue.push(item.path);
+    if (item.title === undefined && !item.unreadable && !feature.titlesWanted.has(item.path)) {
+      feature.titlesWanted.add(item.path);
+      feature.titleQueue.push(item.path);
+    }
   }
   while (feature.titlesReading < PARALLEL_READS && feature.titleQueue.length) {
     feature.titlesReading++;
@@ -282,39 +271,56 @@ export function wantTitles(state: PieBoyState, items: readonly SessionItem[]): v
 }
 
 async function readTitles(feature: SessionFeature): Promise<void> {
-  const { data, env } = feature;
-  for (let path = feature.titleQueue[0]; path !== undefined; path = feature.titleQueue[0]) {
-    feature.titleQueue.shift();
-    const file = feature.files.get(path);
-    if (!file || file.title !== undefined) continue;
-    const stats = await stat(path).catch(() => undefined);
-    const title = stats && (await scanFile(path, stats, () => true).then((scanned) => scanned.title, () => undefined));
-    if (title === undefined) continue;
-    // The size and time read are those of the list, so that the list reads it again once it changed.
-    file.title = title;
-    const index = data.sessions.findIndex((session) => session.path === path);
-    if (index >= 0) data.sessions = data.sessions.with(index, { ...data.sessions[index]!, title });
-    env.changed(data);
+  for (let path = feature.titleQueue.shift(); path !== undefined; path = feature.titleQueue.shift()) {
+    try {
+      await readTitleOf(feature, path);
+    } finally {
+      feature.titlesWanted.delete(path);
+    }
   }
 }
 
-/**
- * Read a session file up to its size in `stats`, READ_CHUNK bytes at a time; the
- * complete lines of each piece are handled before the next is read, so only a piece
- * and a line not yet complete are held. Reading stops once the header shows that the
- * file is not a session, or not one `wanted`.
- */
-async function scanFile(path: string, stats: Stats, wanted: (header: Header) => boolean): Promise<ScannedFile> {
+/** Read one session's title into what was read of its file, and into the list. */
+async function readTitleOf(feature: SessionFeature, path: string): Promise<void> {
+  const { data, env } = feature;
+  const file = feature.files.get(path);
+  if (!file || file.title !== undefined || file.unreadable !== undefined) return;
+  // The size read is that of the list, so that the list reads it again once it changed.
+  const title = await readTitle(path, file.size).catch((error: unknown) => {
+    file.unreadable = sanitize(error instanceof Error ? error.message : String(error));
+    return undefined;
+  });
+  if (title !== undefined) file.title = title;
+  const index = data.sessions.findIndex((session) => session.path === path);
+  if (index >= 0) data.sessions = data.sessions.with(index, { ...data.sessions[index]!, title, unreadable: file.unreadable });
+  env.changed(data);
+}
+
+/** A session's title: its name, else the start of its first message. */
+async function readTitle(path: string, size: number): Promise<string> {
   const state: LineState = { firstLine: "" };
-  const unlisted = (): boolean => state.header === null || (state.header !== undefined && !wanted(state.header));
+  await readFileLines(path, size, READ_CHUNK, state, false);
+  // "(no messages)" is what SessionManager.list gave as the first message of such a session.
+  return titleOf(state.name, state.firstLine || "(no messages)");
+}
+
+/**
+ * Read a session file's lines up to `size` into `state` (readLines), `chunkSize`
+ * bytes at a time: the complete lines of each piece are read before the next piece, so
+ * only a piece and a line not yet complete are held. With `headerOnly` reading stops
+ * at the header, otherwise once the file is found not to be a session. A last line
+ * without its newline is still being written (Pi ends each line with one) and is not read.
+ */
+async function readFileLines(path: string, size: number, chunkSize: number, state: LineState, headerOnly: boolean): Promise<void> {
+  const done = (): boolean => (headerOnly ? state.header !== undefined : state.header === null);
   let position = 0;
   /** The bytes read after the last newline: a line not yet complete. */
   let pending: Buffer[] = [];
   const handle = await open(path, "r");
   try {
-    const chunk = Buffer.allocUnsafe(Math.min(READ_CHUNK, Math.max(1, stats.size)));
-    while (position < stats.size && !unlisted()) {
-      const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, stats.size - position), position);
+    const chunk = Buffer.allocUnsafe(Math.min(chunkSize, Math.max(1, size)));
+    while (position < size && !done()) {
+      const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, size - position), position);
       if (bytesRead === 0) break;
       position += bytesRead;
       const piece = chunk.subarray(0, bytesRead);
@@ -325,16 +331,12 @@ async function scanFile(path: string, stats: Stats, wanted: (header: Header) => 
         continue;
       }
       const complete = piece.subarray(0, newline + 1);
-      readLines(state, pending.length ? Buffer.concat([...pending, complete]) : complete);
+      readLines(state, pending.length ? Buffer.concat([...pending, complete]) : complete, headerOnly);
       pending = [Buffer.from(piece.subarray(newline + 1))];
     }
   } finally {
     await handle.close();
   }
-  // A last line without its newline is still being written: Pi ends each line with one.
-  // "(no messages)" is what SessionManager.list gave as the first message of such a session.
-  const title = titleOf(state.name, state.firstLine || "(no messages)");
-  return { size: stats.size, mtimeMs: stats.mtimeMs, header: state.header, title };
 }
 
 /**
@@ -448,7 +450,7 @@ export function openSession(state: PieBoyState, session: SessionItem): void {
 
 export function setupSessions(pi: ExtensionAPI, env: FeatureEnv): void {
   const data: SessionList = { sessions: [], version: 0, loading: false, stale: true };
-  features.set(env.state, { pi, env, data, files: new Map(), titleQueue: [], titlesReading: 0 });
+  features.set(env.state, { pi, env, data, files: new Map(), titleQueue: [], titlesWanted: new Set(), titlesReading: 0 });
 
   const markStale = (): void => {
     data.stale = true;

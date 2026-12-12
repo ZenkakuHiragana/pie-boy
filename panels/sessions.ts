@@ -11,15 +11,15 @@ import { type PanelEnv, registerPanel } from "./registry.ts";
 
 registerPanel("sessions", (env) => {
   const selection = new Selection(
-    () => sessions(env.state).sessions.map((session) => session.path),
+    () => shown(env).map((session) => session.path),
     (index) => {
-      const session = sessions(env.state).sessions[index];
+      const session = shown(env)[index];
       if (session) openSession(env.state, session);
     },
   );
   let now = Date.now();
   const list = new ItemList<SessionItem>({
-    items: () => sessions(env.state).sessions,
+    items: () => shown(env),
     // Two lines per session: its title, then when its file was last written (ACTIVE
     // for the session in progress) and how big it is. One column for the cursor.
     draw: (session, _index, width) => {
@@ -41,7 +41,7 @@ registerPanel("sessions", (env) => {
     placed: (index, top, height) => selection.place(index, top, height),
     // A title is read once its session is on screen.
     seen: (indices) => {
-      const all = sessions(env.state).sessions;
+      const all = shown(env);
       wantTitles(env.state, indices.map((index) => all[index]).filter((session): session is SessionItem => session?.title === undefined));
     },
     decorate: (rows) => withCursor(env, selection, "sessions", rows),
@@ -53,15 +53,23 @@ registerPanel("sessions", (env) => {
   return itemListPanel(env, "sessions", () => sessionTitle(env), list, selection);
 });
 
+/** The sessions listed: none when the folder could not be read, so that the error shows instead of a list that may be stale. */
+function shown(env: PanelEnv): readonly SessionItem[] {
+  const data = sessions(env.state);
+  return data.error ? [] : data.sessions;
+}
+
 function sessionTitle(env: PanelEnv): string {
-  const { sessions: list, loading } = sessions(env.state);
+  const list = shown(env);
+  const { loading } = sessions(env.state);
   if (!list.length) return "SESSIONS";
   return loading ? `SESSIONS  ${list.length}  updating` : `SESSIONS  ${list.length}`;
 }
 
 function titleLine(env: PanelEnv, session: SessionItem): string {
   const t = env.theme();
-  // A title not read yet: the file is read once its row is drawn.
+  if (session.unreadable !== undefined) return `${session.active ? t.fg("accent", "◆") : " "}${t.fg("error", session.unreadable)}`;
+  // A title not read yet: the file is read once its row is on screen.
   if (session.title === undefined) return `${session.active ? t.fg("accent", "◆") : " "}${t.fg("dim", "…")}`;
   if (session.active) return `${t.fg("accent", "◆")}${t.fg("accent", t.bold(session.title))}`;
   return ` ${t.fg("text", session.title)}`;
