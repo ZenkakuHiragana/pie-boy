@@ -491,13 +491,20 @@ function waveform(levels: readonly number[], cells: number, rows: number): strin
   return out.map((row) => row.join(""));
 }
 
+/** A wait as the error line tells it: seconds, then minutes and seconds. */
+function timeLeft(ms: number): string {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
 function nowPlayingLines(env: PanelEnv, width: number, height: number): string[] {
   const data = radioData(env.state);
   if (data.status === "error") {
     // Which track failed, when one did: the reason alone often does not say.
     const error = data.track ? `${data.track.title}: ${data.error ?? ""}` : (data.error ?? "");
-    const reason = `${error} (trying again in ${(data.retryMs ?? RETRY_MS) / 1000} s)`;
+    // NO SIGNAL moves (env.every), so the time left is drawn again as it goes down.
     env.every(120);
+    const reason = `${error} (trying again in ${timeLeft((data.retryAt ?? Date.now() + RETRY_MS) - Date.now())})`;
     return noSignalLines(env.theme, "NO SIGNAL", width, height, reason).map((line) => truncateToWidth(line, width));
   }
   const lines = playerLines(env, data, width, height);

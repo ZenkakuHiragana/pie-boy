@@ -7,8 +7,9 @@
  * A copy's folder is named by its package and a hash of the files copied, so that a
  * changed file makes a new folder and the same files find the folder already there.
  * Each load also removes the package's other copies that no Pi has loaded: those whose
- * .node files can be deleted. One that a running Pi has loaded stays, and goes at a
- * load of that package after that Pi quits.
+ * .node files can be deleted; and so the copies of a package pie-boy no longer uses (not
+ * in NATIVE_PACKAGES). One that a running Pi has loaded stays, and goes at a later load
+ * after that Pi quits.
  *
  * Elsewhere a file in use can be deleted, and the package is loaded where it is.
  */
@@ -16,6 +17,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+
+/** The packages pie-boy loads through nativeCopy, by the name it gives; a copy of any other is of a package no longer used. */
+export const NATIVE_PACKAGES: readonly string[] = ["kmamal-sdl", "node-pty"];
 
 /** The folder the copies are in. */
 export function nativeFolder(agentDir: string = getAgentDir()): string {
@@ -75,8 +79,8 @@ async function place(source: string, files: readonly string[], root: string, fol
 }
 
 /**
- * Remove `name`'s copies other than `keep` that no Pi has loaded, and the partial
- * copies of processes that have ended. Nothing here fails: what is not removed now is
+ * Remove `name`'s copies other than `keep` and the copies of packages no longer used,
+ * those that no Pi has loaded, and their partial copies of processes that have ended. Nothing here fails: what is not removed now is
  * tried again next time.
  */
 async function sweep(root: string, name: string, keep: string): Promise<void> {
@@ -85,9 +89,9 @@ async function sweep(root: string, name: string, keep: string): Promise<void> {
     if (entry === keep) continue;
     const path = join(root, entry);
     const partialOf = /^\.(.+)\.(\d+)\.[0-9a-f]{8}$/.exec(entry);
-    const remove = partialOf
-      ? partialOf[1]!.startsWith(`${name}-`) && !alive(Number(partialOf[2]))
-      : entry.startsWith(`${name}-`) && (await unloaded(path));
+    // Another package in use sweeps its own copies when it is loaded.
+    const swept = (folder: string) => folder.startsWith(`${name}-`) || !NATIVE_PACKAGES.some((other) => folder.startsWith(`${other}-`));
+    const remove = partialOf ? swept(partialOf[1]!) && !alive(Number(partialOf[2])) : swept(entry) && (await unloaded(path));
     if (remove) await rm(path, { recursive: true, force: true }).catch(() => undefined);
   }
 }

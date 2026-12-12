@@ -38,7 +38,6 @@ import { encodeKey, type KeyModes } from "./terminal-keys.ts";
 const SCROLLBACK = 1000;
 
 /** The part of node-pty's IPty a session uses, and release and writeBinary, which features/node-pty.ts adds. */
-
 export interface Pty {
   onData(listener: (data: string) => void): { dispose(): void };
   onExit(listener: (event: { exitCode: number; signal?: number }) => void): { dispose(): void };

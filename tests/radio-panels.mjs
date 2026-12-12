@@ -109,8 +109,13 @@ export default async function () {
     assert.match(text, /VOL .* 70 +ONE/);
     assert.match(text, /NEXT {2}After — Band/);
     assert.match(text, /n next · \+\/= volume up · - volume down/);
-    Object.assign(data, { status: 'error', error: 'boom', retryMs: 10_000 });
+    // The time left goes down as the wait goes by.
+    Object.assign(data, { status: 'error', error: 'boom', retryAt: Date.now() + 9_500 });
     assert.match(frame(player, 70, 24), /NO SIGNAL[\s\S]*Song: boom \(trying again in 10 s\)/);
+    data.retryAt = Date.now() + 4 * 60_000 + 20_500;
+    assert.match(frame(player, 70, 24), /trying again in 4 min 21 s/);
+    data.retryAt = Date.now() + 2_500;
+    assert.match(frame(player, 70, 24), /trying again in 3 s/);
     stations.list.activate();
     assert.equal(data.status, 'idle', 'stopped after an error too');
 

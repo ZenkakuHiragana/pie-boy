@@ -3,7 +3,8 @@
  * on SEARCH, play the playlist shuffled, shuffling again after each pass; a station
  * with `query` plays the YouTube Music radio of the first song the query finds, and
  * a song found on SEARCH plays its radio. An error shows on NOW PLAYING and is tried
- * again after RETRY_MS: the next track, or what failed to be fetched.
+ * again after a wait (retryWait) that grows while errors follow each other: the next
+ * track, or what failed to be fetched.
  */
 import { clearPosition, messageOf, type Playlist, type RadioCore, type Source, type Track } from "./radio-data.ts";
 import type { AudioOutput } from "./radio-output.ts";
@@ -104,12 +105,13 @@ export function createPlayer(core: RadioCore, output: AudioOutput): Player {
     clearPosition(data);
     clearTimeout(retryTimer);
     const signal = session.signal;
-    data.retryMs = retryWait(failures);
+    const wait = retryWait(failures);
+    data.retryAt = Date.now() + wait;
     failures++;
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
       if (!signal.aborted) retry();
-    }, data.retryMs);
+    }, wait);
     retryTimer.unref?.();
     changed();
   };

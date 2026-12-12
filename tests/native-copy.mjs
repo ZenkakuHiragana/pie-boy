@@ -1,8 +1,8 @@
 // native-copy.ts: on Windows a package's files are copied to a folder named by the
 // package and a hash of the files, the same files find that folder again, changed
-// files make a new one and the package's old copy that no process has loaded goes,
-// another package's copies and a partial copy of a running process stay, and a partial
-// copy of an ended process goes. Elsewhere the package's own folder is used. The files
+// files make a new one and the package's old copy that no process has loaded goes, as
+// does a copy of a package no longer used; another package's copies and a partial copy
+// of a running process stay, and a partial copy of an ended process goes. Elsewhere the package's own folder is used. The files
 // are real, in a scratch folder; no native module is loaded.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,7 +31,9 @@ export default async function () {
     assert.ok(!existsSync(join(first, 'docs')));
     assert.equal(await nativeCopy('pkg', source, ['package.json', 'lib', 'dist'], root, 'win32'), first);
 
-    mkdirSync(join(root, 'other-0000000000000000'), { recursive: true });
+    mkdirSync(join(root, 'node-pty-0000000000000000'), { recursive: true });
+    mkdirSync(join(root, 'discordjs-opus-0000000000000000', 'build'), { recursive: true });
+    writeFileSync(join(root, 'discordjs-opus-0000000000000000', 'build', 'opus.node'), 'binary');
     const running = '.pkg-1111111111111111.' + process.pid + '.abcdef01';
     const ended = '.pkg-2222222222222222.999999999.abcdef01';
     mkdirSync(join(root, running));
@@ -40,7 +42,7 @@ export default async function () {
     const second = await nativeCopy('pkg', source, ['package.json', 'lib', 'dist'], root, 'win32');
     assert.notEqual(second, first);
     assert.equal(readFileSync(join(second, 'lib/index.js'), 'utf8'), 'two');
-    assert.deepEqual(readdirSync(root).sort(), [running, second.slice(root.length + 1), 'other-0000000000000000'].sort());
+    assert.deepEqual(readdirSync(root).sort(), [running, second.slice(root.length + 1), 'node-pty-0000000000000000'].sort());
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

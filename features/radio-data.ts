@@ -85,8 +85,8 @@ export interface RadioData {
   saveError?: string;
   status: "idle" | "tuning" | "playing" | "error";
   error?: string;
-  /** How long after the error the radio tries again (RETRY_MS). */
-  retryMs?: number;
+  /** When, after the error, the radio tries again (Date.now() time; see retryWait). */
+  retryAt?: number;
   source?: Source;
   /** The track playing, or the one that failed. */
   track?: Track;

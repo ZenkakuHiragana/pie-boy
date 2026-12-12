@@ -5,7 +5,7 @@
 # 'git clean -fdx' and 'npm install' in the same directory the running sessions
 # loaded their code from. 'git clean' has to delete node_modules, and on Windows it
 # cannot delete the native modules another Pi session holds open (@kmamal/sdl,
-# @discordjs/opus), so an update while Pi runs leaves new code next to old
+# node-pty), so an update while Pi runs leaves new code next to old
 # dependencies (earendil-works/pi#11597, earendil-works/pi#8215).
 #
 # This script does only the code half: fetch, reset --hard, and remove Pi's

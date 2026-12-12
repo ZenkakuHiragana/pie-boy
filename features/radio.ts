@@ -26,7 +26,7 @@
  * The four packages (@distube/ytdl-core, opus-decoder, prism-media and @kmamal/sdl) are
  * loaded on first use, so that pie-boy's other tabs still load when they are missing
  * or fail to load (a failed npm install, a Node.js version they do not support);
- * RADIO then shows why. On Windows the native ones are loaded from a copy
+ * RADIO then shows why. On Windows the native one, @kmamal/sdl, is loaded from a copy
  * (native-copy.ts).
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";

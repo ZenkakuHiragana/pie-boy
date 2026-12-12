@@ -209,11 +209,6 @@ function buildPalette(theme: Theme): Palette {
 
 // ── text ────────────────────────────────────────────────────────────────────
 
-/**
- * Highlighted text of every cell, one highlighter call for each side. A side
- * whose highlighted lines do not come back one for one is left plain.
- */
-
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** Printable ASCII is one grapheme per character; anything else goes through Intl.Segmenter. */
@@ -413,10 +408,10 @@ function cellChunks(
   kind: CellKind,
   content: number,
   palette: Palette,
-  highlighted: ReadonlyMap<Cell, string>,
+  highlighted: string | undefined,
   emphasis: { start: number; end: number } | undefined,
 ): Chunk[] {
-  let body = highlighted.get(cell) ?? cell.text;
+  let body = highlighted ?? cell.text;
   // The emphasis counts graphemes of the whole line, so it goes on before the cut.
   if (cell.changed && emphasis) {
     body = emphasize(body, emphasis.start, emphasis.end, kind === "add" ? palette.addedEmphasis : palette.removedEmphasis, rowFill(kind, palette));
@@ -694,13 +689,12 @@ function pieceCell(cell: Cell, piece: number): { cell: Cell; length: number } | 
 }
 
 /** A piece of code highlighted on its own, by the diff's language. */
-function highlighted(diff: ParsedDiff, cell: Cell): ReadonlyMap<Cell, string> {
-  if (!diff.language) return new Map();
+function highlighted(diff: ParsedDiff, cell: Cell): string | undefined {
+  if (!diff.language) return undefined;
   try {
-    const [line] = highlightCode(cell.text, diff.language);
-    return line === undefined ? new Map() : new Map([[cell, line]]);
+    return highlightCode(cell.text, diff.language)[0];
   } catch {
-    return new Map();
+    return undefined;
   }
 }
 

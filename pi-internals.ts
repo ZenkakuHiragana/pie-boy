@@ -2,7 +2,7 @@
  * The Pi internals pie-boy depends on without a public API, in one place, each with
  * what stops working when it does not match:
  *
- * - The private \`layoutRoot\` field of the fullscreen TUI (piRoot): the root Pi shows,
+ * - The private `layoutRoot` field of the fullscreen TUI (piRoot): the root Pi shows,
  *   which the tabs swap (shell/mount.ts). ViewportTUI offers setLayoutRoot but no
  *   getter; extensions that rearrange the fullscreen screen (pi-split-view,
  *   pi-magi-theme) read the same field, and a public getter was asked for in
@@ -13,17 +13,18 @@
  * - A stack's layout node hands out the stack's own entries, and Pi reads their
  *   basis, grow and minSize on every layout (followEntry): the sizes of the parts of
  *   a page and the dragged boundaries (screen/layout.ts).
- * - The private \`child\` field of a ScrollView, and the transcript's document, whose
+ * - The private `child` field of a ScrollView, and the transcript's document, whose
  *   last child holds the chat blocks (piChat): hiding the images of tool results
  *   (shell/tool-images.ts).
- * - The private \`rendererState\` of a ToolExecutionComponent (setStartedAt): the
+ * - The private `rendererState` of a ToolExecutionComponent (setStartedAt): the
  *   running time of a call in EXEC LOG (panels/tools.ts).
  *
  * Each of them does nothing, or gives undefined, when the shape does not match, rather
  * than throw while Pi draws. internalProblems tries them on components of its own as
- * the session starts, so that what does not work is told once. Copies of Pi's code,
- * which no check can see go stale: CustomEditor's shortcuts in shell/editor.ts
- * (piShortcut), and the shape of Pi's fullscreen root, checked by shell/mount.ts.
+ * the session starts, so that what does not work is told once. Copies of Pi's code and
+ * values, which no check can see go stale: CustomEditor's shortcuts in shell/editor.ts
+ * (piShortcut), and pi-tui's double-click interval in panels/tree.ts (DOUBLE_CLICK_MS).
+ * The shape of Pi's fullscreen root is checked where the tabs attach (shell/mount.ts).
  */
 import { type Component, isViewportTUI, ScrollView, type TUI, type ViewportTUI, VStack } from "@earendil-works/pi-tui";
 import { ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
@@ -67,7 +68,7 @@ export function piChat(transcript: Component): readonly Component[] | undefined 
 
 /**
  * Make a stack's entry read its basis, grow and minSize from the getters, on every
- * layout. \`entry\` is one of the stack's own entries (its protected \`entries\`).
+ * layout. `entry` is one of the stack's own entries (its protected `entries`).
  */
 export function followEntry(entry: object, read: { basis: () => number; grow: () => number; minSize: () => number }): void {
   const live = (get: () => number) => ({ get, enumerable: true, configurable: true });
@@ -92,7 +93,7 @@ class ProbeStack extends VStack {
 
 /**
  * What does not work with this Pi, each told as the part of pie-boy it stops, and
- * whether the tabs can be shown at all. Tried on components made here, with \`tui\`
+ * whether the tabs can be shown at all. Tried on components made here, with `tui`
  * for the one a tool block needs.
  */
 export function internalProblems(tui: TUI): { problems: string[]; tabs: boolean } {
