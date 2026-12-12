@@ -334,6 +334,10 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
       state,
       context: () => ctxRef,
       requestRender,
+      invalidate: () => {
+        tui?.invalidate();
+        requestRender();
+      },
       changed,
       shows: (panel) => mount.tabsShown() && pages.visiblePanels().includes(panel),
       onShownChange: (listener) => {

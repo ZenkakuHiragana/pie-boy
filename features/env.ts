@@ -30,6 +30,11 @@ export interface FeatureEnv {
   context(): ExtensionContext | undefined;
   /** Ask Pi to draw the screen again. */
   requestRender(): void;
+  /**
+   * Have every component on screen make its lines again, and draw the screen again: Pi's
+   * components keep their lines (its markdown runs the markdown transformers only then).
+   */
+  invalidate(): void;
   /** `data` changed: give it a new version and draw the screen again. */
   changed(data: Versioned): void;
   /** Whether a panel is on screen now: the tabs are shown, and the page shows it at the current width. */
