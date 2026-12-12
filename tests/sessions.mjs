@@ -1,0 +1,122 @@
+// MAP › SESSIONS: which files are listed (sessions of this directory, the one in progress
+// first), what a session's title is (its latest name, else the first line of its first
+// message), and switching to a session: only one the list shows, only while the agent is idle.
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { load, plain, renderLayoutFrame, theme } from './support.mjs';
+
+export default async function () {
+  const { setupSessions, sessions } = await load('features/sessions.ts');
+  await load('panels/sessions.ts');
+  const { PANELS } = await load('panels/registry.ts');
+  const root = mkdtempSync(join(process.env.PI_SCRATCHPAD, 'sessions-'));
+  const dir = join(root, 'sessions');
+  const cwd = join(root, 'work');
+  mkdirSync(dir);
+  const header = (extra = {}) => ({ type: 'session', version: 3, id: 'h', timestamp: new Date(0).toISOString(), cwd, ...extra });
+  const message = (content, role = 'user') => ({ type: 'message', id: 'm', parentId: null, timestamp: new Date(0).toISOString(), message: { role, content, timestamp: 0 } });
+  const name = (text) => ({ type: 'session_info', id: 'n', parentId: null, timestamp: new Date(0).toISOString(), name: text });
+  let age = 0;
+  /** A session file of these lines, each newer than the last written. */
+  const write = (file, lines) => {
+    const path = join(dir, file);
+    writeFileSync(path, lines.map((line) => (typeof line === 'string' ? line : JSON.stringify(line))).join('\n') + '\n');
+    utimesSync(path, 1_000_000 + age, 1_000_000 + age++);
+    return path;
+  };
+  // The latest name wins; a message whose text is the word session_info is no name.
+  write('named.jsonl', [header(), message('first message'), name('Old'), name('  New  '), message('session_info'), message('later')]);
+  write('cleared.jsonl', [header(), message([{ type: 'image' }, { type: 'text', text: '\n\n  hello\tthere\nsecond line' }]), name('Gone'), name('')]);
+  write('empty.jsonl', [header()]);
+  write('not-a-session.jsonl', [message('no header')]);
+  write('elsewhere.jsonl', [header({ cwd: join(root, 'other') }), message('another directory')]);
+  write('forked.jsonl', [header({ parentSession: 'named.jsonl' }), message('a fork', 'assistant'), message('from the fork')]);
+  const current = write('current.jsonl', [header(), message('in progress')]);
+
+  const handlers = new Map();
+  let command;
+  let sent = [];
+  let commands = [{ name: 'pie-boy-session' }];
+  const pi = {
+    on: (event, fn) => handlers.set(event, fn),
+    registerCommand: (_name, options) => { command = options; },
+    getCommands: () => commands,
+    sendUserMessage: async (text) => { sent.push(text); },
+  };
+  const state = {};
+  const ctx = { sessionManager: { getCwd: () => cwd, getSessionDir: () => dir, getSessionFile: () => current } };
+  setupSessions(pi, { state, context: () => ctx, changed: (data) => { data.version++; } });
+  const panel = PANELS.get('sessions')({ state, theme: () => theme, focused: () => true });
+  const frame = () => {
+    renderLayoutFrame(panel.component, 60, 20, () => {});
+    return renderLayoutFrame(panel.component, 60, 20, () => {}).lines.map(plain);
+  };
+  /** Draw until the list is read and every title drawn is. */
+  const settle = async () => {
+    for (let tries = 0; tries < 200; tries++) {
+      frame();
+      const data = sessions(state);
+      if (!data.loading && !data.stale && data.sessions.every((session) => session.title !== undefined)) return frame();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.fail('the sessions were not read');
+  };
+  try {
+    const lines = await settle();
+    assert.deepEqual(sessions(state).sessions.map((session) => [session.title, session.active, session.forked]), [
+      ['in progress', true, false],
+      ['from the fork', false, true],
+      ['(no messages)', false, false],
+      ['hello there', false, false],
+      ['New', false, false],
+    ], 'sessions of this directory only, the one in progress first, then the newest');
+    const text = lines.join('\n');
+    assert.match(text, /◆in progress\s*\n▌ +ACTIVE · \d+B\n/);
+    assert.match(text, /from the fork\s*\n +1970-01-12 · \d+B · forked\n/, 'a date past a month');
+
+    // Enter switches through the command; the session in progress, or without the command, nothing is sent.
+    panel.list.activate();
+    assert.deepEqual(sent, [], 'the session in progress');
+    panel.list.move(1);
+    panel.list.activate();
+    assert.deepEqual(sent, [`/pie-boy-session ${join(dir, 'forked.jsonl')}`]);
+    commands = [];
+    panel.list.activate();
+    assert.equal(sent.length, 1, 'without the command the path would go to the model');
+
+    // The command switches only to a listed session, and only while the agent is idle.
+    const notes = [];
+    let switched;
+    let idle = false;
+    const commandCtx = { isIdle: () => idle, ui: { notify: (text) => notes.push(text) }, switchSession: async (path) => { switched = path; } };
+    await command.handler(join(dir, 'forked.jsonl'), commandCtx);
+    assert.match(notes.pop(), /Wait for the agent/);
+    idle = true;
+    await command.handler(join(dir, 'elsewhere.jsonl'), commandCtx);
+    assert.match(notes.pop(), /not in the session list/);
+    await command.handler(` ${join(dir, 'forked.jsonl')} `, commandCtx);
+    assert.equal(switched, join(dir, 'forked.jsonl'));
+
+    // The end of a run reads the list again.
+    write('newer.jsonl', [header(), message('newest')]);
+    handlers.get('agent_end')();
+    await settle();
+    assert.equal(sessions(state).sessions[1].title, 'newest');
+
+    // A session folder that cannot be read says why.
+    const broken = {};
+    const brokenCtx = { sessionManager: { ...ctx.sessionManager, getSessionDir: () => current } };
+    setupSessions(pi, { state: broken, context: () => brokenCtx, changed: (data) => { data.version++; } });
+    const brokenPanel = PANELS.get('sessions')({ state: broken, theme: () => theme, focused: () => false });
+    for (let tries = 0; tries < 200 && !sessions(broken).error; tries++) {
+      renderLayoutFrame(brokenPanel.component, 60, 6, () => {});
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    renderLayoutFrame(brokenPanel.component, 60, 6, () => {});
+    assert.match(renderLayoutFrame(brokenPanel.component, 60, 6, () => {}).lines.map(plain).join('\n'), /ENOTDIR/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+  console.log('sessions assertions passed');
+}
