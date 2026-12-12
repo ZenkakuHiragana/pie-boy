@@ -9,7 +9,7 @@ import { load, plain, renderLayoutFrame, theme } from './support.mjs';
 
 export default async function () {
   const radio = await load('features/radio.ts');
-  const { setupRadio, radioData, heardLevels, SYSTEM_DEFAULT, SEARCH_LIMIT } = radio;
+  const { setupRadio, radioData, heardLevels, SYSTEM_DEFAULT, SONG_PAGE, PLAYLIST_PAGE } = radio;
   await load('panels/radio.ts');
   const { PANELS } = await load('panels/registry.ts');
   const agent = mkdtempSync(join(process.env.PI_SCRATCHPAD, 'radio-panels-'));
@@ -119,14 +119,16 @@ export default async function () {
     stations.list.activate();
     assert.equal(data.status, 'idle', 'stopped after an error too');
 
-    // SEARCH: playlists, then songs, a full kind says so, and `a` adds a playlist as a station.
+    // SEARCH: playlists, then songs, a row to read more after a kind that found a full page, and `a` adds a playlist as a station.
     const search = make('radiosearch');
-    const songs = Array.from({ length: SEARCH_LIMIT }, (_, index) => ({ id: `s${index}`, title: `Song ${index}`, artist: 'Artist', seconds: 61 }));
-    data.search = { query: 'jazz', results: songs, playlists: [{ id: 'PL', title: 'Jazz List', author: 'Someone', count: 12 }], loading: false };
+    const songs = Array.from({ length: SONG_PAGE }, (_, index) => ({ id: `s${index}`, title: `Song ${index}`, artist: 'Artist', seconds: 61 }));
+    data.search = { query: 'jazz', results: songs, playlists: [{ id: 'PL', title: 'Jazz List', author: 'Someone', count: 12 }], songLimit: SONG_PAGE, playlistLimit: PLAYLIST_PAGE, loading: false };
     data.version++;
     text = frame(search, 60, 30);
     assert.match(text, /› jazz/);
-    assert.match(text, /PLAYLISTS\n +Jazz List\n +Someone +12 songs\n +SONGS {2}first 20\n +Song 0\n +Artist +1:01/);
+    assert.match(text, /PLAYLISTS\n +Jazz List\n +Someone +12 songs\n +SONGS\n +Song 0\n +Artist +1:01/);
+    assert.match(frame(search, 60, 80), /Song 19\n +Artist +1:01\n +▸ more songs/);
+    assert.doesNotMatch(frame(search, 60, 80), /more playlists/, 'one playlist of a page of ten: no more');
     search.list.move(1);
     assert.equal(search.list.key('a'), true);
     assert.deepEqual(saved(), ['ONE', 'Jazz List']);

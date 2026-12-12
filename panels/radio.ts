@@ -23,7 +23,6 @@ import {
   pickOutput,
   type Playlist,
   playedSeconds,
-  PLAYLIST_LIMIT,
   playsOn,
   playsPlaylist,
   playsSong,
@@ -33,8 +32,8 @@ import {
   type RadioData,
   radioData,
   removeStation,
-  SEARCH_LIMIT,
   type SearchData,
+  searchMore,
   searchSongs,
   type Station,
   stationKey,
@@ -233,7 +232,13 @@ registerPanel("radiosearch", (env) => {
   const selection = new RadioSelection(
     () =>
       searchItems(radioData(env.state).search).map((item) =>
-        item.kind === "box" ? undefined : item.kind === "playlist" ? `playlist:${item.playlist.id}` : `song:${item.track.id}`,
+        item.kind === "box"
+          ? undefined
+          : item.kind === "more"
+            ? `more:${item.of}`
+            : item.kind === "playlist"
+              ? `playlist:${item.playlist.id}`
+              : `song:${item.track.id}`,
       ),
     (index) => {
       const item = itemAt(index);
@@ -241,7 +246,8 @@ registerPanel("radiosearch", (env) => {
         env.focusPanel("radiosearch");
         typing = true;
         input.focused = true;
-      } else if (item?.kind === "playlist") togglePlaylist(env.state, item.playlist);
+      } else if (item?.kind === "more") searchMore(env.state, item.of);
+      else if (item?.kind === "playlist") togglePlaylist(env.state, item.playlist);
       else if (item?.kind === "song") toggleSong(env.state, item.track);
     },
     (data) => {
@@ -270,7 +276,7 @@ registerPanel("radiosearch", (env) => {
         selection.reset();
         return withCursor(env, selection, "radiosearch", searchLines(env, selection, input, typing, width - 1));
       },
-      () => [radioData(env.state).version, selection.selectedKey, env.focused("radiosearch"), typing, typed, radioData(env.state).search.loading && env.every(120)],
+      () => [radioData(env.state).version, selection.selectedKey, env.focused("radiosearch"), typing, typed, (radioData(env.state).search.loading || radioData(env.state).search.loadingMore !== undefined) && env.every(120)],
       // The search box's line carries the cursor marker, which clipping must not cut.
       true,
     ),
@@ -308,16 +314,24 @@ function searchLines(env: PanelEnv, selection: Selection, input: Input, typing: 
   if (search.loading) lines.push(` ${t.fg("warning", spinner(env.every(120)))} ${t.fg("muted", "searching…")}`);
   else if (search.error) for (const line of wrapTextWithAnsi(search.error, Math.max(1, width - 2))) lines.push(` ${t.fg("error", line)}`);
   else if (search.query && !search.results.length && !search.playlists.length) lines.push(t.fg("dim", " -- nothing found --"));
-  // The playlists, then the songs, each kind under its heading.
+  // The playlists, then the songs, each kind under its heading, and a row that reads more of it.
   let heading: string | undefined;
   searchItems(search).forEach((item, index) => {
     if (item.kind === "box") return;
+    if (item.kind === "more") {
+      selection.place(index, lines.length, 1);
+      const what = item.of === "playlist" ? "playlists" : "songs";
+      lines.push(
+        search.loadingMore === item.of
+          ? `  ${t.fg("warning", spinner(env.every(120)))} ${t.fg("muted", `reading more ${what}…`)}`
+          : `  ${t.fg("accent", "▸")} ${t.fg("muted", `more ${what}`)}`,
+      );
+      return;
+    }
     const label = item.kind === "playlist" ? "PLAYLISTS" : "SONGS";
     if (label !== heading) {
       heading = label;
-      // A kind that filled the search's limit may have more.
-      const full = item.kind === "playlist" ? search.playlists.length >= PLAYLIST_LIMIT : search.results.length >= SEARCH_LIMIT;
-      lines.push(` ${t.fg("dim", full ? `${label}  first ${item.kind === "playlist" ? PLAYLIST_LIMIT : SEARCH_LIMIT}` : label)}`);
+      lines.push(` ${t.fg("dim", label)}`);
     }
     selection.place(index, lines.length, 2);
     if (item.kind === "playlist") {
@@ -340,15 +354,19 @@ function searchLines(env: PanelEnv, selection: Selection, input: Input, typing: 
 }
 
 /** An item of the SEARCH list; its index in searchItems is its index in the selection. */
-type SearchItem = { kind: "box" } | { kind: "playlist"; playlist: Playlist } | { kind: "song"; track: Track };
+type SearchItem = { kind: "box" } | { kind: "playlist"; playlist: Playlist } | { kind: "song"; track: Track } | { kind: "more"; of: "playlist" | "song" };
 
-/** The SEARCH list in order: the search box, then the playlists, then the songs. */
+/**
+ * The SEARCH list in order: the search box, then the playlists, then the songs; after a
+ * kind that found as many as were asked for, a row that reads more of it.
+ */
 function searchItems(search: SearchData): SearchItem[] {
-  return [
-    { kind: "box" },
-    ...search.playlists.map((playlist): SearchItem => ({ kind: "playlist", playlist })),
-    ...search.results.map((track): SearchItem => ({ kind: "song", track })),
-  ];
+  const items: SearchItem[] = [{ kind: "box" }];
+  for (const playlist of search.playlists) items.push({ kind: "playlist", playlist });
+  if (search.playlists.length && search.playlists.length >= search.playlistLimit) items.push({ kind: "more", of: "playlist" });
+  for (const track of search.results) items.push({ kind: "song", track });
+  if (search.results.length && search.results.length >= search.songLimit) items.push({ kind: "more", of: "song" });
+  return items;
 }
 
 /* ------------------------------------------------------------ OUTPUT */

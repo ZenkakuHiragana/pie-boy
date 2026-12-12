@@ -21,6 +21,7 @@ await (await import('./foreground.mjs')).default();
 await (await import('./radio-stations.mjs')).default();
 await (await import('./radio-panels.mjs')).default();
 await (await import('./radio-retry.mjs')).default();
+await (await import('./radio-search.mjs')).default();
 await (await import('./quota-bin.mjs')).default();
 await (await import('./usage.mjs')).default();
 await (await import('./history.mjs')).default();

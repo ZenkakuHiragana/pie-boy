@@ -65,12 +65,22 @@ export interface Playlist {
  */
 export type Source = { kind: "station"; station: Station } | { kind: "song"; seed: Track } | { kind: "playlist"; playlist: Playlist };
 
+/** Songs a search reads at first, and more each time more are asked for. */
+export const SONG_PAGE = 20;
+/** Playlists a search reads at first, and more each time more are asked for. */
+export const PLAYLIST_PAGE = 10;
+
 export interface SearchData {
   query: string;
   /** The songs found. */
   results: Track[];
   playlists: Playlist[];
+  /** The songs and playlists asked for; a kind that found as many may have more. */
+  songLimit: number;
+  playlistLimit: number;
   loading: boolean;
+  /** The kind whose next page is being read. */
+  loadingMore?: "song" | "playlist";
   /** Why a search failed; the results of the other search, songs or playlists, still show. */
   error?: string;
 }
@@ -130,7 +140,7 @@ export function idleData(): RadioData {
     playedFrames: 0,
     levels: [],
     levelsFrom: 0,
-    search: { query: "", results: [], playlists: [], loading: false },
+    search: { query: "", results: [], playlists: [], songLimit: SONG_PAGE, playlistLimit: PLAYLIST_PAGE, loading: false },
     outputs: { devices: [], loading: false },
   };
 }

@@ -64,7 +64,7 @@ export {
   type Track,
 } from "./radio-data.ts";
 export { RETRY_MS, retryWait } from "./radio-player.ts";
-export { PLAYLIST_LIMIT, SEARCH_LIMIT } from "./radio-search.ts";
+export { PLAYLIST_PAGE, SONG_PAGE } from "./radio-search.ts";
 export { defaultStationsText, parseStations, readStationsText, stationKey, stationsFile, writeStationsText } from "./radio-stations.ts";
 
 /**
@@ -87,6 +87,7 @@ export interface RadioControl {
   next(): void;
   setVolume(volume: number): void;
   search(query: string): void;
+  searchMore(kind: "song" | "playlist"): void;
   /** Whether the music plays on `device`, or will. */
   playsOn(device: OutputDevice): boolean;
   /** Play on `device` from now on, moving the track playing to it. */
@@ -227,6 +228,11 @@ export function searchSongs(state: PieBoyState, query: string): void {
   radios.get(state)?.search(query);
 }
 
+/** Read a page more of the songs or the playlists SEARCH found. */
+export function searchMore(state: PieBoyState, kind: "song" | "playlist"): void {
+  radios.get(state)?.searchMore(kind);
+}
+
 /** Whether the music plays on `device`, or will. */
 export function playsOn(device: OutputDevice): boolean {
   return shared[RADIO]?.playsOn(device) ?? device.name === null;
@@ -266,6 +272,7 @@ export function createRadio(): RadioControl {
     next: player.next,
     setVolume: player.setVolume,
     search: search.search,
+    searchMore: search.more,
     playsOn: output.playsOn,
     pickOutput: (device) => {
       if (!output.pick(device)) return;
