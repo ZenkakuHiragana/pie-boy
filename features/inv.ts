@@ -3,7 +3,7 @@
  * and declarations. It owns only inventory presentation: picks, namespace folds,
  * loaded skill metadata and bounded background reads of skill bodies.
  */
-import { open } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { stripFrontmatter, type ExtensionAPI, type ToolNamespace } from "@earendil-works/pi-coding-agent";
 import { textTokens, toolTokens } from "../state/context.ts";
 import { type PieBoyState, sanitize, type Versioned } from "../state/core.ts";
@@ -75,17 +75,13 @@ export interface SkillItem extends Versioned {
   invocable?: boolean;
   /** Tokens of the skill's block in that list; 0 when the prompt lists no such block. */
   tokens: number;
-  /** The skill file, read in the background; at most BODY_BYTES of it. */
+  /** The skill file, read in the background, whole: Pi gives the model all of it when the skill loads. */
   body?: string;
-  bodyCut?: boolean;
   bodyTokens?: number;
   bodyError?: string;
 }
 
 type LoadedSkill = Omit<SkillItem, "listed" | "tokens" | "bodyTokens"> & { bodyCounts?: TokenCounts };
-
-/** Bytes read of each skill file. */
-const BODY_BYTES = 256 * 1024;
 
 /**
  * Evidence for the shared estimate: request edits still applicable to this branch
@@ -594,17 +590,9 @@ async function readBodies(inv: Inventory, items: LoadedSkill[]): Promise<void> {
     // A newer set of skills replaced this one.
     if (inv.skills !== items) return;
     try {
-      const handle = await open(item.filePath, "r");
-      try {
-        const buffer = Buffer.alloc(BODY_BYTES + 1);
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-        item.bodyCut = bytesRead > BODY_BYTES;
-        const text = buffer.subarray(0, Math.min(bytesRead, BODY_BYTES)).toString("utf8");
-        item.body = sanitize(skillBodyPreview(text)).replace(/\t/g, "    ");
-        item.bodyCounts = countText(text);
-      } finally {
-        await handle.close();
-      }
+      const text = await readFile(item.filePath, "utf8");
+      item.body = sanitize(skillBodyPreview(text)).replace(/\t/g, "    ");
+      item.bodyCounts = countText(text);
     } catch (error) {
       item.bodyError = sanitize(String((error as Error)?.message ?? error));
     }

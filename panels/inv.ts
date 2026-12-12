@@ -447,7 +447,6 @@ registerPanel("skilltext", (env) =>
       else if (item.body === undefined) lines.push(t.fg("dim", " -- reading --"));
       else {
         lines.push(...wrap(item.body, width, (line) => t.fg("text", line)));
-        if (item.bodyCut) lines.push(t.fg("warning", " -- the file is longer; the rest is not shown --"));
       }
       return lines;
     },
