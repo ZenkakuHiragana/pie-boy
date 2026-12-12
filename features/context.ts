@@ -9,7 +9,10 @@ import type { FeatureEnv } from "./env.ts";
 
 export const CONTEXT_PANEL = "context";
 export interface ContextData extends Versioned {
+  /** Empty while `counting`. */
   contextParts: readonly ContextPart[];
+  /** The branch is still being measured: contextParts are not known yet. */
+  counting: boolean;
   counter: TextCounter;
   prompt: string;
   tools: readonly Tool[];
@@ -28,9 +31,17 @@ interface ContextFeature {
   runLoadout?: { leafId: string | null; hidden: ReadonlySet<string> };
   pending?: { build: () => RequestSnapshot; sessionId: string; hidden: ReadonlySet<string> };
   timer?: ReturnType<typeof setImmediate>;
+  counting?: Counting;
 }
+/** A measure of the branch that did not finish in one slice; it goes on in later turns of the event loop. */
+interface Counting { steps: Generator<void, ContextPart[]>; timer?: ReturnType<typeof setImmediate> }
+/**
+ * The longest a measure runs before giving the event loop back, in milliseconds. It
+ * stops only between messages, so one long message can run past it.
+ */
+const SLICE_MS = 8;
 const features = new WeakMap<PieBoyState, ContextFeature>();
-const NONE: Readonly<ContextData> = Object.freeze({ contextParts: [], counter: chars4, prompt: "", tools: [], origin: "built", version: 0 });
+const NONE: Readonly<ContextData> = Object.freeze({ contextParts: [], counting: false, counter: chars4, prompt: "", tools: [], origin: "built", version: 0 });
 /** Only system evidence survives a session switch, not request-only conversation or image bytes. */
 const remembered = new Map<string, CapturedContext>();
 const MAX_REMEMBERED = 16;
@@ -39,7 +50,35 @@ const meter = new ContextMeter();
 
 function invalidate(feature: ContextFeature): void {
   feature.key = undefined;
+  cancelCounting(feature);
   feature.env.changed(feature.data);
+}
+function cancelCounting(feature: ContextFeature): void {
+  if (feature.counting?.timer) clearImmediate(feature.counting.timer);
+  feature.counting = undefined;
+}
+/** Measures until the slice is used up; true when the measure finished and its parts are in the data. */
+function countSlice(feature: ContextFeature, counting: Counting): boolean {
+  const deadline = performance.now() + SLICE_MS;
+  for (;;) {
+    const step = counting.steps.next();
+    if (step.done) {
+      feature.counting = undefined;
+      feature.data.contextParts = step.value;
+      feature.data.counting = false;
+      return true;
+    }
+    if (performance.now() >= deadline) return false;
+  }
+}
+/** The rest of the measure, a slice per turn of the event loop, unless something newer has replaced it. */
+function countLater(feature: ContextFeature, counting: Counting): void {
+  counting.timer = setImmediate(() => {
+    if (feature.counting !== counting) return;
+    if (countSlice(feature, counting)) feature.env.changed(feature.data);
+    else countLater(feature, counting);
+  });
+  counting.timer.unref?.();
 }
 function cancelPending(feature: ContextFeature): void {
   if (feature.timer) clearImmediate(feature.timer);
@@ -103,8 +142,14 @@ function read(feature: ContextFeature): void {
   const current = projectContext(projection, snapshotApplies ? captured : undefined, fallbackPrompt, fallbackTools, runApplies ? run.hidden : undefined);
   const nextModel = nextRequestModel(selected, current.branchMessages);
   const counter = counterForModel(nextModel);
-  const contextParts = meter.measureSources(current.sources, current.prompt, current.tools, nextModel);
-  Object.assign(feature.data, { contextParts, counter, prompt: current.prompt, tools: current.tools, origin: current.origin, reportedUsage: ctx.getContextUsage() });
+  Object.assign(feature.data, { counter, prompt: current.prompt, tools: current.tools, origin: current.origin, reportedUsage: ctx.getContextUsage() });
+  cancelCounting(feature);
+  const counting: Counting = { steps: meter.measuring(current.sources, current.prompt, current.tools, nextModel) };
+  if (!countSlice(feature, counting)) {
+    Object.assign(feature.data, { contextParts: [], counting: true });
+    feature.counting = counting;
+    countLater(feature, counting);
+  }
   feature.data.version++;
   key[6] = current.origin === "built" ? fallbackPrompt : undefined;
   key[7] = current.origin === "built" ? definitionKey() : undefined;
@@ -166,6 +211,7 @@ export function setupContext(pi: ExtensionAPI, env: FeatureEnv): void {
   pi.on("agent_settled", () => { runOptions = undefined; });
   pi.on("session_shutdown", () => {
     cancelPending(feature);
+    cancelCounting(feature);
     feature.snapshot = undefined;
     feature.runLoadout = undefined;
     runOptions = undefined;

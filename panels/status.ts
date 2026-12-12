@@ -89,9 +89,10 @@ function contextLines(env: PanelEnv, width: number): string[] {
   const window = usage?.contextWindow;
   if (usage) {
     const isEstimate = usage.tokens === null;
-    const count = isEstimate ? `≈${compactNumber(estimated)}` : compactNumber(usage.tokens!);
+    // While the branch is being measured there is no sum to show.
+    const count = isEstimate ? (data.counting ? "≈--" : `≈${compactNumber(estimated)}`) : compactNumber(usage.tokens!);
     const percent = isEstimate
-      ? (window && window > 0 ? Math.round(estimated / window * 100) : undefined)
+      ? (window && window > 0 && !data.counting ? Math.round(estimated / window * 100) : undefined)
       : (usage.percent === null ? undefined : Math.round(usage.percent));
     const right = `${count}/${compactNumber(usage.contextWindow)} ${percent === undefined ? "--" : `${percent}%`}`;
     const ratio = (percent ?? 0) / 100;
@@ -125,7 +126,7 @@ function contextLines(env: PanelEnv, width: number): string[] {
   const axis = barWidth ? `0${" ".repeat(barWidth - 1 - visibleWidth(limitText))}${limitText}` : "";
   lines.push(alignedRow(t.fg("muted", barWidth ? label("") + axis : ""), t.fg("dim", columns("≈tok", percentHeading)), width));
   if (!parts.length) {
-    lines.push(t.fg("dim", " -- no estimated parts --"));
+    lines.push(t.fg("dim", data.counting ? " -- counting --" : " -- no estimated parts --"));
     return lines;
   }
   for (const { part, count, percent } of values) {

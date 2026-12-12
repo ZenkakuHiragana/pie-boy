@@ -9,6 +9,7 @@ await (await import('./tokenizer-runtime.mjs')).default();
 await (await import('./tokenizer-panels.mjs')).default();
 await (await import('./panels.mjs')).default();
 await (await import('./context-layout.mjs')).default();
+await (await import('./context-counting.mjs')).default();
 await (await import('./skills.mjs')).default();
 await (await import('./skill-preview.mjs')).default();
 await (await import('./foreground.mjs')).default();

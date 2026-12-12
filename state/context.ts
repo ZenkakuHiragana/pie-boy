@@ -105,15 +105,30 @@ export class ContextMeter {
     return this.measureSources(Array.from(contributions, (contribution) => ({ contribution })), prompt, tools, model);
   }
   measureSources(sources: Iterable<MessageSource>, prompt: string, tools: readonly Tool[], model: ModelIdentity | undefined): ContextPart[] {
+    const steps = this.measuring(sources, prompt, tools, model);
+    for (;;) {
+      const step = steps.next();
+      if (step.done) return step.value;
+    }
+  }
+  /**
+   * measureSources one piece at a time: it pauses after the prompt and the tools, and
+   * after each message, so that a caller can give the event loop back between
+   * messages. Its parts are known only when it finishes.
+   */
+  *measuring(sources: Iterable<MessageSource>, prompt: string, tools: readonly Tool[], model: ModelIdentity | undefined): Generator<void, ContextPart[]> {
     const counter = counterForModel(model), totals = new Map<string, number>();
     const add = (label: string, tokens: number) => totals.set(label, (totals.get(label) ?? 0) + tokens);
     add("SYSTEM", textTokens(prompt, counter));
+    yield;
     add("TOOLS", tools.reduce((sum, tool) => sum + toolTokens(tool, counter), 0));
+    yield;
     for (const source of sources) {
       const contribution = "message" in source ? this.measureMessage(source.message, counter) : measureSource(source, counter);
       for (const part of contribution.parts) add(part.label, part.tokens);
       const thought = contribution.thinking;
       if (thought && (!model || (thought.model.provider === model.provider && thought.model.api === model.api && thought.model.id === model.id))) add("THINKING", thought.tokens);
+      yield;
     }
     return [...totals].filter(([, tokens]) => tokens > 0).map(([label, tokens]) => ({ label, tokens })).sort((a, b) => b.tokens - a.tokens);
   }
