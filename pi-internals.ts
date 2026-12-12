@@ -21,10 +21,18 @@
  *
  * Each of them does nothing, or gives undefined, when the shape does not match, rather
  * than throw while Pi draws. internalProblems tries them on components of its own as
- * the session starts, so that what does not work is told once. Copies of Pi's code and
- * values, which no check can see go stale: CustomEditor's shortcuts in shell/editor.ts
- * (piShortcut), and pi-tui's double-click interval in panels/tree.ts (DOUBLE_CLICK_MS).
- * The shape of Pi's fullscreen root is checked where the tabs attach (shell/mount.ts).
+ * the session starts, so that what does not work is told once. The shape of Pi's
+ * fullscreen root is checked where the tabs attach (shell/mount.ts).
+ *
+ * Copies of Pi's code and values, and behaviour relied on, that no check can see go
+ * stale; to look over when Pi changes:
+ * - CustomEditor's shortcuts, in shell/editor.ts (piShortcut).
+ * - pi-tui's double-click interval, in panels/tree.ts (DOUBLE_CLICK_MS).
+ * - The two columns pi-tui's Image leaves of its width (imageMargin): the size an image
+ *   is shrunk to, and the rows kept for it meanwhile (features/image.ts).
+ * - pi-tui's renderImage registering nothing for Kitty without an image ID, which
+ *   features/image.ts relies on to count an image's rows. Whether the terminal shows
+ *   images is not known yet as the session starts, so it cannot be tried then.
  */
 import { type Component, isViewportTUI, ScrollView, type TUI, type ViewportTUI, VStack } from "@earendil-works/pi-tui";
 import { ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
@@ -47,6 +55,9 @@ export function layoutLeaves(component: Component): Component[] {
   if (node.type === "scroll") return layoutLeaves(node.component);
   return Array.isArray(node.entries) ? node.entries.flatMap((entry) => layoutLeaves(entry.component)) : [];
 }
+
+/** Columns of its width that pi-tui's Image leaves empty (components/image.js: width - 2). */
+export const imageMargin = 2;
 
 /** The root the fullscreen TUI shows now. */
 export function piRoot(tui: ViewportTUI): Component | undefined {
@@ -111,7 +122,8 @@ export function internalProblems(tui: TUI): { problems: string[]; tabs: boolean 
     if (stopsTabs) tabs = false;
   };
   // `in`, not an own property: Pi hands extensions a Proxy that follows its current
-  // renderer (interactive-mode's createInteractiveTuiReference), which answers `has` only.
+  // renderer (createInteractiveTuiReference), which answers get, set, has and
+  // getPrototypeOf, not what asks for own properties.
   check("the tabs (the fullscreen TUI has no layoutRoot)", () => !isViewportTUI(tui) || "layoutRoot" in tui, true);
   check("the tabs (pi-tui's layout node is not where it was)", () => {
     const node = (new VStack([]) as LayoutComponent)[LAYOUT_NODE]?.();

@@ -155,15 +155,20 @@ export function replaceImageLinks(markdown: string, options: ImageLinkOptions): 
 /**
  * An image as markdown that keeps the rows it needs.
  *
- * pi-tui returns one line per row: the escape sequence, then empty rows. Markdown drops
- * the empty ones, so they are replaced by a following paragraph of zero-width spaces.
- * Markdown puts one blank line between the two paragraphs, which covers one row, so the
- * paragraph holds two rows fewer than the image, and at least one: without a second
- * paragraph there is no blank line either.
+ * pi-tui returns one line per row: the escape sequence on one of them (the first for
+ * Kitty; the last for iTerm2, which moves the cursor up to the image's top first), the
+ * others empty. Markdown drops empty lines, so every row but the sequence's holds a
+ * zero-width space: the first row is a paragraph, and the rows after the next one are a
+ * second paragraph of hard breaks. Markdown puts one blank line between the two, which
+ * covers the second row. The second paragraph holds one row at least: without it there
+ * is no blank line either.
  */
 function imageBlock(rendered: readonly string[]): string {
-  const first = rendered[0]!;
-  if (rendered.length <= 1) return first;
-  const fillers = Math.max(1, rendered.length - 2);
-  return `${first}\n\n${Array.from({ length: fillers }, () => ZERO_WIDTH).join("  \n")}`;
+  if (rendered.length <= 1) return rendered[0] ?? "";
+  const sequence = rendered.findIndex((line) => line !== "");
+  // The second row is the blank line between the paragraphs and can hold nothing: a
+  // sequence there goes on the row after it.
+  const at = sequence === 1 ? 2 : sequence;
+  const rows = Array.from({ length: Math.max(3, rendered.length) }, (_, index) => (index === at ? rendered[sequence]! : ZERO_WIDTH));
+  return `${rows[0]}\n\n${rows.slice(2).join("  \n")}`;
 }

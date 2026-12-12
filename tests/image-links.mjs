@@ -1,11 +1,12 @@
 // An image link inside a code block stays a link: a fence closes as CommonMark closes it.
 // An image with more pixels than its cells show is sent shrunk to them, once a worker has
-// shrunk it; a smaller one is sent as it is.
+// shrunk it; a smaller one is sent as it is. Pi's markdown keeps an image's rows, and its
+// sequence on the row pi-tui put it.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { load, theme, tui } from './support.mjs';
+import { load, theme, themes, tui } from './support.mjs';
 
 export default async function () {
   const { replaceImageLinks } = await load('features/image-links.ts');
@@ -29,6 +30,18 @@ export default async function () {
   // An unclosed fence runs to the end; a backtick in a backtick fence's info string makes no fence.
   assert.deepEqual(shown(['![b](out.png)', '```', '![a](in.png)'].join('\n')), ['out.png']);
   assert.deepEqual(shown(['```a`b', '![b](out.png)'].join('\n')), ['out.png']);
+
+  // Drawn by Pi's markdown, an image keeps its rows, its sequence on the row pi-tui put it:
+  // the first for Kitty, the last for iTerm2.
+  const markdownTheme = themes.getMarkdownTheme();
+  for (const rendered of [['SEQ', '', '', ''], ['', '', '', 'SEQ'], ['', 'SEQ']]) {
+    const text = replaceImageLinks('![a](a.png)', { width: 20, cwd: process.cwd(), renderImage: () => rendered });
+    const rows = new tui.Markdown(text, 0, 0, markdownTheme).render(40);
+    const expected = Math.max(3, rendered.length);
+    assert.equal(rows.length, expected, JSON.stringify(rendered));
+    const at = rows.findIndex((row) => row.includes('SEQ'));
+    assert.equal(at, rendered.indexOf('SEQ') === 1 ? 2 : rendered.indexOf('SEQ'), JSON.stringify(rendered));
+  }
   await shrinking();
   console.log('image link assertions passed');
 }
@@ -60,7 +73,8 @@ async function shrinking() {
 
     let transform;
     let invalidations = 0;
-    const pi = { registerMarkdownTransformer: (fn) => { transform = fn; } };
+    const events = new Map();
+    const pi = { registerMarkdownTransformer: (fn) => { transform = fn; }, on: (name, fn) => events.set(name, fn) };
     const env = { state: {}, context: () => ({ cwd: dir, ui: { theme } }), requestRender() {}, invalidate: () => { invalidations++; }, changed() {}, shows: () => true, onShownChange() {} };
     setupImages(pi, env);
     const draw = (name, width) => transform(`![a](${name})`, { availableWidth: width }).split('\n');
@@ -119,12 +133,59 @@ async function shrinking() {
     await until(5);
     assert.deepEqual(sent(draw('broken.png', 40)), broken);
 
+
+    // Many replies with an image each, every reply drawn again when one is done: each is
+    // shrunk once, one at a time, and in the end all are shown.
+    const many = 20;
+    for (let i = 0; i < many; i++) await writeFile(join(dir, 'm' + i + '.png'), await new Image(400, 200).fill(0x10203000 + i).encode());
+    const before = invalidations;
+    const all = () => Array.from({ length: many }, (_, i) => draw('m' + i + '.png', 20));
+    all();
+    for (let i = 0; i < 300 && invalidations < before + many; i++) {
+      await wait(20);
+      all();
+    }
+    await wait(200);
+    all();
+    assert.equal(invalidations, before + many, 'each image shrunk once');
+    assert.ok(all().every((lines) => sent(lines) !== undefined), 'all of them shown');
+
+    // A new session: what was kept goes, and an image is shrunk again for it.
+    events.get('session_start')();
+    assert.match(draw('m0.png', 20)[0], /\[Image: /);
+    await until(before + many + 1);
+
+    // An image whose pixels would take too much memory to decode is sent as it is, at once,
+    // for the terminal to scale: a PNG header of 10 000 x 10 000 pixels in a few bytes.
+    const header = Buffer.alloc(33);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header, 0);
+    header.writeUInt32BE(13, 8);
+    header.write('IHDR', 12);
+    header.writeUInt32BE(10_000, 16);
+    header.writeUInt32BE(10_000, 20);
+    header.writeUInt8(8, 24);
+    header.writeUInt8(6, 25);
+    await writeFile(join(dir, 'vast.png'), header);
+    const counted = invalidations;
+    assert.deepEqual(sent(draw('vast.png', 40)), header);
+    await wait(100);
+    assert.equal(invalidations, counted, 'not shrunk');
+
+    // A terminal other than Kitty gets a photo as a JPEG.
+    tui.setCapabilities({ ...capabilities, images: 'iterm2' });
+    draw('big.jpg', 40);
+    await until(counted + 1);
+    const jpeg = sent(draw('big.jpg', 40));
+    assert.deepEqual([...jpeg.subarray(0, 2)], [0xff, 0xd8], 'a JPEG');
+    tui.setCapabilities({ ...capabilities, images: 'kitty' });
+
     // Without images there is nothing to shrink: pi-tui's text, at once.
     tui.setCapabilities({ ...capabilities, images: null });
     await writeFile(join(dir, 'other.png'), big);
     assert.match(draw('other.png', 40)[0], /\[Image: /);
+    const last = invalidations;
     await wait(100);
-    assert.equal(invalidations, 5);
+    assert.equal(invalidations, last);
   } finally {
     tui.setCapabilities(capabilities);
     tui.setCellDimensions(cell);

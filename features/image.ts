@@ -10,10 +10,14 @@
  * could not be fetched in time; such links stay as links.
  *
  * An image with more pixels than its cells show is sent shrunk to those pixels. It is
- * shrunk in a worker (features/image-shrinker.mjs); until then its rows hold the text
- * pi-tui shows for an image it cannot draw, and when it is done every component is
- * drawn again, which runs the transformer again: Pi's markdown keeps its lines until
- * then.
+ * shrunk in a worker (features/image-shrinker.mjs), one image at a time; until then its
+ * rows hold the text pi-tui shows for an image it cannot draw, and when it is done every
+ * component is drawn again, which runs the transformer again: Pi's markdown keeps its
+ * lines until then. An image whose pixels would take more memory to decode than
+ * DECODE_PIXELS allows is sent as it is, as Pi sends one, for the terminal to scale.
+ *
+ * The lines of every image drawn are kept until the session changes: Pi keeps the same
+ * lines in its markdown components, and a transcript drawn again asks for all of them.
  */
 
 import { readFileSync, statSync } from "node:fs";
@@ -29,27 +33,23 @@ import {
   truncateToWidth,
 } from "@earendil-works/pi-tui";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { imageMargin } from "../pi-internals.ts";
 import type { FeatureEnv } from "./env.ts";
 import { imageType, replaceImageLinks } from "./image-links.ts";
 
 /** Rows an image may take, so one image cannot fill the transcript. */
 const MAX_HEIGHT_CELLS = 24;
 /**
- * Images kept as rendered lines. A streaming reply re-renders the same body repeatedly.
- * The images of the body being rendered are all kept, however many it has; the others
- * are dropped down to this many once it is done.
+ * Pixels of the largest image shrunk: decoding takes four bytes a pixel whatever the
+ * file's size, so a small file can hold an image that takes gigabytes (160 MB here).
  */
-const MAX_CACHED = 16;
+const DECODE_PIXELS = 40_000_000;
 
 /** An image's lines for one width, cell size and image protocol. */
 interface Entry {
   /** The width, the cell size and the image protocol the lines are for. */
   view: string;
   lines: readonly string[];
-  /** The count of the last body that drew it. */
-  pass: number;
-  /** Stops the shrinking still running for it. */
-  stop?: () => void;
 }
 
 /** A shrunk image: its data in base64, type and size. */
@@ -57,6 +57,14 @@ interface Shrunk {
   data: string;
   mimeType: string;
   dimensions: ImageDimensions;
+}
+
+/** An image waiting to be shrunk, and what to do with the result. */
+interface Job {
+  file: string;
+  box: ImageDimensions;
+  mimeType: string;
+  done: (shrunk: Shrunk | undefined) => void;
 }
 
 export function setupImages(pi: ExtensionAPI, env: FeatureEnv): void {
@@ -68,8 +76,7 @@ export function setupImages(pi: ExtensionAPI, env: FeatureEnv): void {
    * Image is sent with its data.
    */
   const cache = new Map<string, Entry>();
-  /** Counts the bodies rendered; an entry holds the count of the last body that drew it. */
-  let pass = 0;
+  const shrinker = createShrinker();
 
   const muted = (text: string) => env.context()?.ui.theme.fg("muted", text) ?? text;
 
@@ -101,75 +108,61 @@ export function setupImages(pi: ExtensionAPI, env: FeatureEnv): void {
     const protocol = getCapabilities().images;
     const view = `${width} ${cell.widthPx}x${cell.heightPx} ${protocol}`;
     const cached = cache.get(key);
-    if (cached?.view === view) {
-      // Last in the order: the entries dropped first are those drawn longest ago.
-      cache.delete(key);
-      cached.pass = pass;
-      cache.set(key, cached);
-      return cached.lines;
-    }
-    if (cached) {
-      cached.stop?.();
-      cache.delete(key);
-    }
+    if (cached?.view === view) return cached.lines;
     const mimeType = imageType(path);
     if (!mimeType) return undefined;
     let entry: Entry;
     try {
       const data = readFileSync(path).toString("base64");
       const dimensions = getImageDimensions(data, mimeType);
-      const box = dimensions && shrinkBox(dimensions, width);
+      const box = dimensions && dimensions.widthPx * dimensions.heightPx <= DECODE_PIXELS ? shrinkBox(dimensions, width) : undefined;
       if (dimensions && box) {
         // Kitty takes PNG only; a photo is sent to another terminal as a JPEG.
         const type = protocol !== "kitty" && mimeType === "image/jpeg" ? mimeType : "image/png";
-        const shrinking = shrink(path, box, type);
-        entry = { view, lines: placeholder(dimensions, box, mimeType, path, width, muted), pass, stop: shrinking.stop };
-        const shown = entry;
-        void shrinking.result.then((shrunk) => {
-          if (cache.get(key) !== shown) return;
-          shown.stop = undefined;
-          try {
-            // An image that cannot be shrunk is sent as it is.
-            const lines = shrunk ? draw(shrunk.data, shrunk.mimeType, path, width, shrunk.dimensions) : draw(data, mimeType, path, width);
-            if (lines.length) shown.lines = lines;
-            else cache.delete(key);
-          } catch {
-            cache.delete(key);
-          }
-          env.invalidate();
+        const shown: Entry = { view, lines: placeholder(dimensions, box, mimeType, path, width, muted) };
+        entry = shown;
+        shrinker.add({
+          file: path,
+          box,
+          mimeType: type,
+          done: (shrunk) => {
+            // Drawn at another width meanwhile, or the session changed: the result is not wanted.
+            if (cache.get(key) !== shown) return;
+            try {
+              // An image that cannot be shrunk is sent as it is.
+              const lines = shrunk ? draw(shrunk.data, shrunk.mimeType, path, width, shrunk.dimensions) : draw(data, mimeType, path, width);
+              if (lines.length) shown.lines = lines;
+              else cache.delete(key);
+            } catch {
+              cache.delete(key);
+            }
+            env.invalidate();
+          },
         });
       } else {
-        entry = { view, lines: draw(data, mimeType, path, width), pass };
+        entry = { view, lines: draw(data, mimeType, path, width) };
       }
     } catch {
       return undefined;
     }
     if (entry.lines.length === 0) return undefined;
-    cache.delete(key);
     cache.set(key, entry);
     return entry.lines;
   };
 
-  /** After a body: drop the oldest entries it did not draw, down to MAX_CACHED. */
-  const trim = () => {
-    for (const [key, entry] of cache) {
-      if (cache.size <= MAX_CACHED) return;
-      if (entry.pass !== pass) {
-        entry.stop?.();
-        cache.delete(key);
-      }
-    }
+  // Another session has a transcript of its own: what was kept for this one goes, and so
+  // do the images still waiting to be shrunk for it.
+  const forget = () => {
+    cache.clear();
+    shrinker.clear();
   };
+  pi.on("session_start", forget);
+  pi.on("session_shutdown", forget);
 
   pi.registerMarkdownTransformer((markdown, context) => {
     const cwd = env.context()?.cwd;
     if (cwd === undefined) return markdown;
-    pass++;
-    try {
-      return replaceImageLinks(markdown, { width: context.availableWidth, cwd, renderImage });
-    } finally {
-      trim();
-    }
+    return replaceImageLinks(markdown, { width: context.availableWidth, cwd, renderImage });
   });
 }
 
@@ -180,8 +173,7 @@ export function setupImages(pi: ExtensionAPI, env: FeatureEnv): void {
 function shrinkBox(dimensions: ImageDimensions, width: number): ImageDimensions | undefined {
   if (!getCapabilities().images) return undefined;
   const cell = getCellDimensions();
-  // pi-tui's Image leaves two columns of the width.
-  const box = { widthPx: Math.max(1, width - 2) * cell.widthPx, heightPx: MAX_HEIGHT_CELLS * cell.heightPx };
+  const box = { widthPx: Math.max(1, width - imageMargin) * cell.widthPx, heightPx: MAX_HEIGHT_CELLS * cell.heightPx };
   return dimensions.widthPx > box.widthPx || dimensions.heightPx > box.heightPx ? box : undefined;
 }
 
@@ -192,24 +184,55 @@ function shrinkBox(dimensions: ImageDimensions, width: number): ImageDimensions 
 function placeholder(dimensions: ImageDimensions, box: ImageDimensions, mimeType: string, path: string, width: number, color: (text: string) => string): string[] {
   const fit = Math.min(box.widthPx / dimensions.widthPx, box.heightPx / dimensions.heightPx);
   const shrunk = { widthPx: Math.max(1, Math.round(dimensions.widthPx * fit)), heightPx: Math.max(1, Math.round(dimensions.heightPx * fit)) };
-  // Without an image ID, renderImage only counts the cells: nothing is sent or kept.
-  const rows = renderTerminalImage("", shrunk, { maxWidthCells: Math.max(1, width - 2), maxHeightCells: MAX_HEIGHT_CELLS })?.rows ?? 1;
+  // Without an image ID, renderImage only counts the cells: nothing is sent or kept
+  // (checked as the session starts, pi-internals.ts).
+  const rows = renderTerminalImage("", shrunk, { maxWidthCells: Math.max(1, width - imageMargin), maxHeightCells: MAX_HEIGHT_CELLS })?.rows ?? 1;
   return [truncateToWidth(color(imageFallback(mimeType, dimensions, path)), width), ...Array.from({ length: rows - 1 }, () => "")];
 }
 
+/**
+ * Images shrunk one at a time, in the order asked for. Decoding takes memory by the
+ * pixel, so one at a time bounds it to one image's. A worker is never stopped while it
+ * works (stopping one inside its decoder can take Pi down): what is no longer wanted is
+ * left out of the queue, and a result no longer wanted is dropped by its job.
+ */
+function createShrinker(): { add: (job: Job) => void; clear: () => void } {
+  let queue: Job[] = [];
+  let running = false;
+  const next = () => {
+    const job = queue.shift();
+    if (!job) {
+      running = false;
+      return;
+    }
+    running = true;
+    void shrink(job.file, job.box, job.mimeType).then((shrunk) => {
+      job.done(shrunk);
+      next();
+    });
+  };
+  return {
+    add: (job) => {
+      queue.push(job);
+      if (!running) next();
+    },
+    clear: () => {
+      queue = [];
+    },
+  };
+}
+
 /** The image in `file` shrunk in a worker to fit `box`, as `mimeType`; none when it cannot be. */
-function shrink(file: string, box: ImageDimensions, mimeType: string): { result: Promise<Shrunk | undefined>; stop: () => void } {
+function shrink(file: string, box: ImageDimensions, mimeType: string): Promise<Shrunk | undefined> {
   const worker = new Worker(new URL("./image-shrinker.mjs", import.meta.url), { workerData: { file, ...box, type: mimeType } });
   // A shrinking left running does not keep Pi from exiting.
   worker.unref();
-  const result = new Promise<Shrunk | undefined>((resolve) => {
+  return new Promise<Shrunk | undefined>((resolve) => {
     worker.once("message", (message: { data: Uint8Array; widthPx: number; heightPx: number } | { error: string }) => {
-      void worker.terminate();
       if ("error" in message) return resolve(undefined);
       resolve({ data: Buffer.from(message.data).toString("base64"), mimeType, dimensions: { widthPx: message.widthPx, heightPx: message.heightPx } });
     });
     worker.once("error", () => resolve(undefined));
     worker.once("exit", () => resolve(undefined));
   });
-  return { result, stop: () => void worker.terminate() };
 }
