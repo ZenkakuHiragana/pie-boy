@@ -9,15 +9,27 @@ import { readConfig } from "./config.ts";
 export default async function (pi: ExtensionAPI): Promise<void> {
   // A config that is not right does not stop Pi: its problems are told as the UI starts.
   const { config, warnings, file } = await readConfig();
-  const [layout, input, controller, panels, bindings, context, extensions, git, images,
-    inventory, models, sessions, tools, tree, usage, vitals, registry, sizes] = await Promise.all([
-    import("./layout.ts"), import("./shell/input.ts"), import("./shell/controller.ts"),
-    import("./panels/index.ts"), import("./keybindings.ts"), import("./features/context.ts"),
-    import("./features/extensions.ts"), import("./features/git.ts"), import("./features/image.ts"),
-    import("./features/inv.ts"), import("./features/models.ts"), import("./features/sessions.ts"),
-    import("./features/tools.ts"), import("./features/tree.ts"), import("./features/usage.ts"),
-    import("./features/vitals.ts"), import("./panels/registry.ts"), import("./layout-sizes.ts"),
-  ]);
+  // One after another: Pi's loader (jiti) hands a module still being loaded to a second
+  // import of it made meanwhile, before its exports are set, and two modules imported at
+  // the same time can share one (features/git.ts with panels/git.ts).
+  const layout = await import("./layout.ts");
+  const input = await import("./shell/input.ts");
+  const controller = await import("./shell/controller.ts");
+  const panels = await import("./panels/index.ts");
+  const bindings = await import("./keybindings.ts");
+  const context = await import("./features/context.ts");
+  const extensions = await import("./features/extensions.ts");
+  const git = await import("./features/git.ts");
+  const images = await import("./features/image.ts");
+  const inventory = await import("./features/inv.ts");
+  const models = await import("./features/models.ts");
+  const sessions = await import("./features/sessions.ts");
+  const tools = await import("./features/tools.ts");
+  const tree = await import("./features/tree.ts");
+  const usage = await import("./features/usage.ts");
+  const vitals = await import("./features/vitals.ts");
+  const registry = await import("./panels/registry.ts");
+  const sizes = await import("./layout-sizes.ts");
   await panels.loadPanels(config);
   let art: import("./panels/status-art.ts").StatusArt | undefined;
   let logo: typeof import("./features/logo.ts") | undefined;

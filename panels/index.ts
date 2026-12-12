@@ -16,11 +16,8 @@ import "./tool-list.ts";
 import type { PieBoyConfig } from "../config.ts";
 
 export async function loadPanels(config: PieBoyConfig): Promise<void> {
-  const terminals = Object.keys(config.terminals).length ? import("./terminal.ts") : undefined;
-  await Promise.all([
-    config.radio.enabled ? import("./radio.ts") : undefined,
-    config.quest.enabled ? import("./quests.ts") : undefined,
-    terminals,
-  ]);
-  (await terminals)?.registerTerminalPanels(config.terminals);
+  // One after another, as index.ts imports: a module loading meanwhile is not shared half done.
+  if (config.radio.enabled) await import("./radio.ts");
+  if (config.quest.enabled) await import("./quests.ts");
+  if (Object.keys(config.terminals).length) (await import("./terminal.ts")).registerTerminalPanels(config.terminals);
 }
