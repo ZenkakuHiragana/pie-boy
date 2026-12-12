@@ -2,7 +2,7 @@
 // component without one is told, and stops the tabs when they need it; the accessors
 // do not throw on a shape that does not match.
 import assert from 'node:assert/strict';
-import { api, load, theme, themes, tui } from './support.mjs';
+import { api, load, loadPi, theme, themes, tui } from './support.mjs';
 
 export default async function piInternals() {
   const { internalProblems, piChat, piRoot, followEntry, setStartedAt, LAYOUT_NODE } = await load('pi-internals.ts');
@@ -16,17 +16,9 @@ export default async function piInternals() {
   const root = new tui.VStack([]);
   screen.setLayoutRoot(root);
   assert.equal(piRoot(screen), root);
-  // As Pi hands it to extensions: a Proxy that follows its current renderer, with
-  // traps for get, set, has and getPrototypeOf only (createInteractiveTuiReference).
-  const reference = new Proxy({}, {
-    get: (_target, property) => {
-      const value = Reflect.get(screen, property, screen);
-      return typeof value === 'function' ? value.bind(screen) : value;
-    },
-    set: (_target, property, value) => Reflect.set(screen, property, value, screen),
-    has: (_target, property) => Reflect.has(screen, property),
-    getPrototypeOf: () => Reflect.getPrototypeOf(screen),
-  });
+  // As Pi hands it to extensions: its own Proxy that follows its current renderer.
+  const { createInteractiveTuiReference } = await loadPi('pi-coding-agent/dist/modes/interactive/tui-renderer.js');
+  const reference = createInteractiveTuiReference(() => screen);
   assert.deepEqual(internalProblems(reference), { problems: [], tabs: true }, "Pi's reference to its current renderer");
   assert.equal(piRoot(reference), root);
 

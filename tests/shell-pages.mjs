@@ -2,7 +2,7 @@
 // page is shown, whether the panels or Pi's editor have the keys, which panel the keys
 // act on and which one Pi's viewport keys scroll, kept per page.
 import assert from 'node:assert/strict';
-import { load, plain, theme, themes, tui } from './support.mjs';
+import { load, piScreen, plain, theme, themes, tui } from './support.mjs';
 
 const CARRY = Symbol.for('pie-boy.carry-tabs-shown');
 
@@ -28,10 +28,8 @@ export default async function () {
   themes.setThemeInstance(theme);
 
   const terminal = { columns: 160, rows: 30, write() {}, hideCursor() {}, showCursor() {}, stop() {} };
-  const screen = new tui.TuiAltScreen(terminal, true);
-  screen.altScreenActive = true;
-  const editorContainer = new tui.Container();
-  screen.setLayoutRoot(new tui.VStack([new tui.ScrollView(new tui.Text('Pi transcript'), { primary: true }), editorContainer]));
+  // Shaped as Pi's, and given to the editor factory as Pi does: through its Proxy.
+  const { screen, ui, editorContainer } = await piScreen(terminal);
   const handlers = new Map();
   let resolveRenderers;
   const pi = {
@@ -46,7 +44,7 @@ export default async function () {
     notify() {},
     setEditorComponent(factory) {
       if (!factory) { editorContainer.clear(); return; }
-      const editor = factory(screen, themes.getEditorTheme(), tui.getKeybindings());
+      const editor = factory(ui, themes.getEditorTheme(), tui.getKeybindings());
       editorContainer.addChild(editor);
       screen.setFocus(editor);
     },

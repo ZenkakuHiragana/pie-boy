@@ -57,3 +57,24 @@ export async function harness({messages=[system(),user('hello')], allTools=[], s
     /** The data once the branch's measure, which can go on over several turns of the event loop, has finished. */
     async settled(){while(context.contextData(state).counting)await new Promise(r=>setImmediate(r));return context.contextData(state);}};
 }
+
+/**
+ * A fullscreen screen shaped as Pi's: its root a VStack of the transcript ScrollView
+ * (a document holding a header, the loaded resources and the chat) and the dock with
+ * the editor; and `ui`, the reference to the screen that Pi hands extensions (a
+ * Proxy, interactive-mode's createInteractiveTuiReference), to give the editor factory.
+ */
+export async function piScreen(terminal, screenOptions = undefined) {
+  const { createInteractiveTuiReference } = await loadPi('pi-coding-agent/dist/modes/interactive/tui-renderer.js');
+  const screen = new tui.TuiAltScreen(terminal, true, undefined, screenOptions);
+  screen.altScreenActive = true;
+  const chat = new tui.Container();
+  chat.addChild(new tui.Text('Pi transcript'));
+  const document = new tui.Container();
+  document.addChild(new tui.Container());
+  document.addChild(new tui.Container());
+  document.addChild(chat);
+  const editorContainer = new tui.Container();
+  screen.setLayoutRoot(new tui.VStack([new tui.ScrollView(document, { primary: true }), editorContainer]));
+  return { screen, ui: createInteractiveTuiReference(() => screen), editorContainer, chat };
+}

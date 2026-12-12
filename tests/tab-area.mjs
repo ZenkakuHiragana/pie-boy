@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { api, load, loadPi, tui, theme, themes, plain, user } from './support.mjs';
+import { api, load, loadPi, piScreen, tui, theme, themes, plain, user } from './support.mjs';
 
 export default async function () {
   const { InteractiveMode } = await loadPi('pi-coding-agent/dist/modes/interactive/interactive-mode.js');
@@ -27,13 +27,8 @@ export default async function () {
   themes.setThemeInstance(theme);
 
   const terminal = { columns: 160, rows: 26, write() {}, hideCursor() {}, showCursor() {}, stop() {} };
-  const screen = new tui.TuiAltScreen(terminal, true);
-  screen.altScreenActive = true;
-  const editorContainer = new tui.Container();
-  screen.setLayoutRoot(new tui.VStack([
-    new tui.ScrollView(new tui.Text('Pi transcript'), { primary: true }),
-    editorContainer,
-  ]));
+  // Shaped as Pi's, and given to the editor factory as Pi does: through its Proxy.
+  const { screen, ui, editorContainer } = await piScreen(terminal);
 
   const handlers = new Map();
   const pi = {
@@ -53,7 +48,7 @@ export default async function () {
     notify: (message, type) => notes.push([message, type]),
     setEditorComponent(factory) {
       if (!factory) { editorContainer.clear(); return; }
-      editor = factory(screen, themes.getEditorTheme(), tui.getKeybindings());
+      editor = factory(ui, themes.getEditorTheme(), tui.getKeybindings());
       editorContainer.addChild(editor);
       screen.setFocus(editor);
     },
@@ -124,6 +119,9 @@ export default async function () {
 
   try {
     let lines = frame();
+    // Pi as pie-boy knows it: nothing is told not to work, and the tabs are on screen.
+    assert.deepEqual(notes.filter(([message]) => message.startsWith('pie-boy: Pi')), []);
+    assert.equal(shell.tabsShown(), true);
     const search = find(lines, 'search YouTube');
     const otherTab = find(lines, 'TERM');
     const otherPage = find(lines, 'STATIONS');

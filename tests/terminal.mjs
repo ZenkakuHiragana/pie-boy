@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { load, root, theme, themes, plain, tui, renderLayoutFrame } from './support.mjs';
+import { load, piScreen, root, theme, themes, plain, tui, renderLayoutFrame } from './support.mjs';
 
 const write = (term, data) => new Promise((resolve) => term.write(data, resolve));
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -760,10 +760,8 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   const { setupInput } = await load('shell/input.ts');
   const terminal = { columns: 120, rows: 24, write() {}, hideCursor() {}, showCursor() {}, stop() {} };
   const copied = [];
-  const screen = new tui.TuiAltScreen(terminal, true, undefined, { copySelection: async (text) => { copied.push(text); return true; } });
-  screen.altScreenActive = true;
-  const editorContainer = new tui.Container();
-  screen.setLayoutRoot(new tui.VStack([new tui.ScrollView(new tui.Text('Pi transcript'), { primary: true }), editorContainer]));
+  // Shaped as Pi's, and given to the editor factory as Pi does: through its Proxy.
+  const { screen, ui, editorContainer } = await piScreen(terminal, { copySelection: async (text) => { copied.push(text); return true; } });
   const handlers = new Map();
   const pi = {
     on(event, fn) { handlers.set(event, [...(handlers.get(event) ?? []), fn]); },
@@ -779,7 +777,7 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
     getEditorText: () => editor.getText(), setWorkingVisible() {},
     setEditorComponent(factory) {
       if (!factory) { editorContainer.clear(); return; }
-      editor = factory(screen, themes.getEditorTheme(), tui.getKeybindings());
+      editor = factory(ui, themes.getEditorTheme(), tui.getKeybindings());
       editorContainer.addChild(editor); screen.setFocus(editor);
     },
   } };
