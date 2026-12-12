@@ -91,7 +91,9 @@ export default async function panelKeys() {
 
     const { setupTree } = await load('features/tree.ts');
     const node = { entry: { id: 'entry', parentId: null, timestamp: new Date().toISOString(), type: 'message', message: { role: 'user', content: 'hello' } }, children: [] };
-    const treeCtx = { sessionManager: { getTree: () => [node], getLeafId: () => 'entry' } };
+    // A second row, for a press on another row than the one clicked.
+    const other = { entry: { id: 'other', parentId: null, timestamp: new Date().toISOString(), type: 'message', message: { role: 'user', content: 'another' } }, children: [] };
+    const treeCtx = { sessionManager: { getTree: () => [node, other], getLeafId: () => 'entry' } };
     setupTree({ on() {}, registerCommand() {}, getSettings: () => ({}) }, {
       state: h.state, context: () => treeCtx, requestRender() {}, shows: () => true,
     });
@@ -118,6 +120,20 @@ export default async function panelKeys() {
     assert.equal(jumps, 1);
     assert.equal(labeled.list.handleMouse(onRow('click'))?.handled, true);
     assert.equal(labeled.list.handleMouse(onRow('press')), undefined, 'a third press starts again');
+    assert.equal(jumps, 1);
+    // Not a double click: the second press on another row, or after pi-tui's interval.
+    const onRowAt = (type, y) => ({ type, button: 'left', x: 2, y, width: 80, height: 10 });
+    labeled.list.handleMouse(onRowAt('click', 1));
+    assert.equal(labeled.list.handleMouse(onRowAt('press', 2)), undefined, 'another row');
+    labeled.list.handleMouse(onRowAt('click', 2));
+    const realNow = Date.now;
+    const clickedAt = realNow();
+    Date.now = () => clickedAt + 600;
+    try {
+      assert.equal(labeled.list.handleMouse(onRowAt('press', 2)), undefined, 'too late');
+    } finally {
+      Date.now = realNow;
+    }
     assert.equal(jumps, 1);
   } finally { tui.setKeybindings(global); }
   const { setupInput } = await load('shell/input.ts');

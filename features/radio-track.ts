@@ -39,7 +39,7 @@ function atVolume(pcm: Buffer, volume: number): Buffer {
 }
 
 /** One Opus packet as 16-bit interleaved stereo PCM, what SDL plays. A packet that cannot be decoded is an error. */
-function decodePacket(decoder: InstanceType<Packages["OpusDecoder"]>, packet: Uint8Array): Buffer {
+export function decodePacket(decoder: InstanceType<Packages["OpusDecoder"]>, packet: Uint8Array): Buffer {
   const { channelData, samplesDecoded, errors } = decoder.decodeFrame(packet);
   if (errors.length) throw new Error(`Opus: ${errors[0]!.message}`);
   const pcm = Buffer.alloc(samplesDecoded * FRAME_BYTES);

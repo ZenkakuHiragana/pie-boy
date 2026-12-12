@@ -82,5 +82,13 @@ export default async function () {
   handlers.get('session_tree')();
   await read();
   assert.equal(panel.title(), 'HISTORY  3 responses');
+
+  // However many responses, every one is kept: the panel draws the newest that fit.
+  const many = Array.from({ length: 450 }, () => response({ input: 1000 }));
+  entries = branch = many;
+  leaf = 'many more';
+  await read();
+  assert.equal(vitals(state).history.length, 450);
+  assert.equal(panel.title(), 'HISTORY  450 responses');
   console.log('history assertions passed');
 }

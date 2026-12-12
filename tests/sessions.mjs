@@ -2,7 +2,7 @@
 // first), what a session's title is (its latest name, else the first line of its first
 // message), and switching to a session: only one the list shows, only while the agent is idle.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { load, plain, renderLayoutFrame, theme } from './support.mjs';
 
@@ -103,6 +103,13 @@ export default async function () {
     handlers.get('agent_end')();
     await settle();
     assert.equal(sessions(state).sessions[1].title, 'newest');
+
+    // A session renamed (/name writes to its file, then Pi tells): its title is read again.
+    appendFileSync(join(dir, 'named.jsonl'), `${JSON.stringify(name('Renamed'))}\n`);
+    handlers.get('session_info_changed')();
+    await settle();
+    assert.ok(sessions(state).sessions.some((session) => session.title === 'Renamed'), 'the new name');
+    assert.ok(!sessions(state).sessions.some((session) => session.title === 'New'));
 
     // A session folder that cannot be read says why.
     const broken = {};
