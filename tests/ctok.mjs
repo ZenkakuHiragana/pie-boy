@@ -1,3 +1,8 @@
+// The ctok counters (state/ctok.ts) against ctok 1.4.0: the vendored vocabularies, the
+// version routing, ctok's recorded count_tokens fixtures (v3 and v4.7 exactly) and ctok's
+// own Python counts for v4.8, including long inputs that must not take quadratic time.
+// To update ctok, replace vendor/ctok/ and tests/fixtures/ctok/ from one release and port
+// its rule changes.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';

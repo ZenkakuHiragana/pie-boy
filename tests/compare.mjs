@@ -1,3 +1,8 @@
+// Compares what CONTEXT and INV observe against an archived copy of pie-boy, over the
+// same scenarios. Equality is not proof that either side is right. Run:
+//   node tests/compare.mjs BASELINE_EXTENSION_DIRECTORY
+// The baseline loads its own tests/support.mjs; give it what that file needs (a baseline
+// from before the rename to pie-boy reads PI_CRT_TEST_MODULES for its tokenizer).
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';

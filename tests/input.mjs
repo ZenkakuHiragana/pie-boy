@@ -98,7 +98,7 @@ export default async function () {
   const { setupRadio, radioData } = await load('features/radio.ts');
   await load('panels/radio.ts');
   const { PANELS } = await load('panels/registry.ts');
-  assert.ok(process.env.PI_SCRATCHPAD, 'tests/README.md: set PI_SCRATCHPAD');
+  assert.ok(process.env.PI_SCRATCHPAD, 'PI_SCRATCHPAD is required');
   const agent = mkdtempSync(join(process.env.PI_SCRATCHPAD, 'pie-boy-input-'));
   mkdirSync(join(agent, 'pie-boy'));
   writeFileSync(join(agent, 'pie-boy', 'radio.json'), '[{"name":"ONE","playlist":"PL1"}]\n');

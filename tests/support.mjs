@@ -1,29 +1,34 @@
 import assert from 'node:assert/strict';
 import { stripVTControlCharacters } from 'node:util';
 import { readFileSync, existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-const install = join(homedir(), '.pi', 'agent', 'install');
-// Override for a non-managed Pi install. Use the same Pi packages as the host.
-const modules = process.env.PI_TEST_MODULES || join(install, 'releases', readFileSync(join(install, 'current-version'), 'utf8').trim(), 'node_modules');
-export const loadPi = (path) => import(pathToFileURL(join(modules, '@earendil-works', path)).href);
 export const root = fileURLToPath(new URL('../', import.meta.url));
-const localDependencies = join(root,'node_modules');
-const dependencies = process.env.PIE_BOY_TEST_MODULES || (existsSync(join(localDependencies,'gpt-tokenizer/package.json')) ? localDependencies : join(homedir(),'.pi/agent/extensions/pie-boy/node_modules'));
-const tokenizerManifest = join(dependencies,'gpt-tokenizer/package.json');
-assert.ok(existsSync(tokenizerManifest),'Install pie-boy dependencies or set PIE_BOY_TEST_MODULES to a node_modules directory containing gpt-tokenizer');
-assert.equal(JSON.parse(readFileSync(tokenizerManifest,'utf8')).version,JSON.parse(readFileSync(join(root,'package.json'),'utf8')).dependencies['gpt-tokenizer'],'Use the pinned gpt-tokenizer version');
-const { createJiti } = await import(pathToFileURL(join(modules, 'jiti/lib/jiti.mjs')).href);
-const alias = Object.fromEntries(['pi-ai', 'pi-tui', 'pi-agent-core', 'pi-coding-agent'].map(p => ['@earendil-works/' + p, join(modules, '@earendil-works', p, 'dist/index.js')]));
-for(const subpath of ['encoding/o200k_base','GptEncoding','bpeRanks/o200k_base']) alias['gpt-tokenizer/'+subpath] = join(dependencies,'gpt-tokenizer/esm/'+subpath+'.js');
+/** The directory of package `name` as Node resolves it from directory `from`. */
+const packageDir = (name, from) => {
+  for (let dir = from; ; dir = dirname(dir)) {
+    const candidate = join(dir, 'node_modules', name);
+    if (existsSync(join(candidate, 'package.json'))) return candidate;
+    assert.notEqual(dirname(dir), dir, `${name} is not installed: run npm install in ${root}`);
+  }
+};
+// Pi and its TypeScript loader (jiti) come from the devDependencies, so the tests run against the Pi that package.json names.
+const piPackage = (name) => packageDir('@earendil-works/' + name, root);
+const codingAgent = piPackage('pi-coding-agent');
+const piDirs = { 'pi-ai': piPackage('pi-ai'), 'pi-tui': piPackage('pi-tui'), 'pi-agent-core': packageDir('@earendil-works/pi-agent-core', codingAgent), 'pi-coding-agent': codingAgent };
+export const loadPi = (path) => { const [name, ...rest] = path.split('/'); return import(pathToFileURL(join(piDirs[name], ...rest)).href); };
+const tokenizer = packageDir('gpt-tokenizer', root);
+assert.equal(JSON.parse(readFileSync(join(tokenizer, 'package.json'), 'utf8')).version, JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).dependencies['gpt-tokenizer'], 'Use the pinned gpt-tokenizer version: run npm install');
+const { createJiti } = await import(pathToFileURL(join(packageDir('jiti', codingAgent), 'lib/jiti.mjs')).href);
+const alias = Object.fromEntries(Object.entries(piDirs).map(([name, dir]) => ['@earendil-works/' + name, join(dir, 'dist/index.js')]));
+for(const subpath of ['encoding/o200k_base','GptEncoding','bpeRanks/o200k_base']) alias['gpt-tokenizer/'+subpath] = join(tokenizer,'esm/'+subpath+'.js');
 export const jiti = createJiti(import.meta.url, { alias, interopDefault: true, fsCache: false });
 export const load = path => jiti.import(join(root, path));
 export const ai = await jiti.import('@earendil-works/pi-ai');
 export const api = await jiti.import('@earendil-works/pi-coding-agent');
 export const tui = await jiti.import('@earendil-works/pi-tui');
-export const { renderLayoutFrame } = await import(pathToFileURL(join(modules, '@earendil-works/pi-tui/dist/layout.js')).href);
-export const themeDir = join(modules, '@earendil-works/pi-coding-agent/dist/modes/interactive/theme');
+export const { renderLayoutFrame } = await import(pathToFileURL(join(piDirs['pi-tui'], 'dist/layout.js')).href);
+export const themeDir = join(codingAgent, 'dist/modes/interactive/theme');
 export const themes = await import(pathToFileURL(join(themeDir, 'theme.js')).href);
 const { getThemeByName } = themes;
 export const theme = getThemeByName('dark');

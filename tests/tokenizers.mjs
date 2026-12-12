@@ -1,3 +1,7 @@
+// The local text-counting methods (state/tokenizers.ts) as CONTEXT and INV use them:
+// which method a model gets, model switches in every order, and counts kept as numbers
+// only. tests/fixtures/tokenizers.json holds counts from Python tiktoken 0.14.0
+// (o200k_base) and ctok 1.4.0, not from this implementation.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {mkdir,mkdtemp,writeFile,rm} from 'node:fs/promises';

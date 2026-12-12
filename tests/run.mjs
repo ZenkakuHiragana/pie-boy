@@ -1,3 +1,8 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+// The tests write their files under PI_SCRATCHPAD. Without one, they use a new folder, removed when they pass.
+const scratch = process.env.PI_SCRATCHPAD ? undefined : (process.env.PI_SCRATCHPAD = mkdtempSync(join(tmpdir(), 'pie-boy-tests-')));
 await import('./context.mjs');
 await import('./regressions.mjs');
 await (await import('./behavior.mjs')).default();
@@ -44,3 +49,4 @@ await (await import('./native-copy.mjs')).default();
 await (await import('./pi-internals.mjs')).default();
 await (await import('./config-schema.mjs')).default();
 console.log('configuration, optional imports, input, QUEST and terminal assertions passed');
+if (scratch) rmSync(scratch, { recursive: true, force: true, maxRetries: 5 });
