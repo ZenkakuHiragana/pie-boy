@@ -37,7 +37,7 @@ export default async function () {
     let dir = root;
     const events = new Map();
     const ctx = { sessionManager: { getCwd: () => cwd, getSessionDir: () => dir, getSessionFile: () => undefined } };
-    setupSessions({ on: (name, fn) => events.set(name, fn), registerCommand() {} }, { state, context: () => ctx, changed: () => changed() });
+    setupSessions({ on: (name, fn) => events.set(name, fn), registerCommand() {} }, { state, onShownChange() {}, context: () => ctx, changed: () => changed() });
     const until = (test) => new Promise((resolve) => {
       changed = () => { if (test()) resolve(); };
     });

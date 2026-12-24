@@ -125,6 +125,18 @@ export default async function panels() {
   lines = frame(PANELS.get('context')(meter.panelEnv), 60, false, 10).join('\n');
   assert.match(lines, /USAGE UNKNOWN/);
 
+  // Two sections with one tag are two parts: picking the second shows its own text.
+  const twin = await harness({messages: [system('<note>\nFIRST BODY\n</note>\n<note>\nSECOND BODY\n</note>'), user('hi')]});
+  const twinParts = twin.inventory.prompt(twin.state).parts;
+  assert.equal(twinParts.length, 2);
+  const twinList = PANELS.get('promptparts')(twin.panelEnv);
+  twinList.list.pick(2); twinList.list.activate();
+
+  frame(twinList, 60, false);
+  const twinText = frame(PANELS.get('prompttext')(twin.panelEnv), 60, false).join('\n');
+  assert.match(twinText, /SECOND BODY/);
+  assert.doesNotMatch(twinText, /FIRST BODY/);
+
   const shortTool = tool('short', 'short description');
   const control = await harness({messages: [system('BASE', [shortTool])], allTools: [shortTool]});
   const controlPanel = PANELS.get('toollist')(control.panelEnv);

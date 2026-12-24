@@ -2,7 +2,7 @@
  * MAP's TREE and LOCATION panels: the session tree, drawn by pie-boy from
  * sessionManager.getTree(), and a preview of the selected row.
  *
- * A row stands for its first entry: Enter jumps there, the label key labels it and
+ * A row stands for its first entry: Enter or GO TO jumps there, the label key labels it and
  * the copy key copies its text, each as /tree does for that entry. In the ALL TALK
  * filter, a user message and the replies, tool calls and results after it make one
  * row, a turn. A turn that ends a branch is followed by a row (╴ END) for the point to
@@ -18,7 +18,7 @@
  * bright and everything off it dim; the row pi is in says HERE (after a jump to a user
  * message, that message's row, as pi is before it), which blinks while the
  * agent runs. The line at the top sums up the tree; the line at the bottom has the
- * selection's position, the filter and the keys.
+ * selection's position, the filter, the keys and GO TO.
  *
  * LOCATION previews the selected row: when and where it is, its labels, then the
  * first entry's text and the last reply in full as Markdown, and each reply between
@@ -33,7 +33,12 @@
  * label in a field on the bottom line, and its copy key (ctrl+x) copies. ? shows these
  * keys under the rows, in the panel, until it is pressed again, so they can be tried
  * with the tree in view.
- * Mouse: the wheel scrolls, a click selects, a double click jumps.
+ * Mouse: the wheel scrolls, a click selects, a click on GO TO jumps. A double click
+ * is Pi's, which selects a word with it.
+ *
+ * The selection is the entry the user picked, not a row: when the filter or the tree
+ * changes, the selection goes to that entry's row, or while it is hidden to its nearest
+ * shown ancestor, without forgetting the entry. Picking another row picks its entry.
  *
  * The tree is flattened into rows when it or the filter changes. Drawing writes only
  * the rows on screen. What a row shows (its look and labels, see rowShown) is worked out
@@ -71,11 +76,8 @@ type Entry = SessionTreeNode["entry"];
 const FALLBACK_HEIGHT = 20;
 /** The lines around the rows: the summary at the top, the position and keys at the bottom. */
 const CHROME_LINES = 2;
-/**
- * How soon a second press on the row just clicked makes a double click: Pi's own
- * interval (pi-tui's DOUBLE_CLICK_INTERVAL_MS, not exported).
- */
-const DOUBLE_CLICK_MS = 500;
+/** The button on the bottom line that jumps to the selected row. */
+const GO_TO = "[ GO TO ]";
 /** Rows kept between the selection and the edge when moving with keys. */
 const MARGIN = 2;
 /** Cells of the context bar at the end of a row. */
@@ -180,6 +182,7 @@ registerPanel(TREE_PANEL, (env) => {
   views.set(env.state, view);
   const panel = framed(env.theme, () => "TREE", view, "sized", () => env.focused(TREE_PANEL));
   view.sized = panel.scroll as SizedView;
+  view.sized.tui = env.tui;
   return { ...panel, list: view };
 }, { own: ["pieBoy.tree.help", "pieBoy.tree.previousBranch", "pieBoy.tree.nextBranch", "pieBoy.tree.here"], field: ["pieBoy.field.cancel"] });
 
@@ -229,10 +232,14 @@ class TreeView implements Component, ListControl {
   private builtVersion = -1;
   private builtFilter?: TreeFilterMode;
   private selected = 0;
-  /** The row last clicked and when, for a double click. */
-  private lastClick?: { index: number; at: number };
-  /** Whether the press of a double click was taken: the click that ends it does nothing. Any press clears it. */
-  private doubled = false;
+  /**
+   * The entry the user picked (at first, the one HERE's row starts with). Rows are
+   * selected by it when they are made again; selecting its nearest shown ancestor
+   * while the filter hides it does not change it.
+   */
+  private picked?: string;
+  /** Where GO TO was last drawn: its line and columns, end excluded. */
+  private goTo?: { y: number; from: number; to: number };
   private top = 0;
   /** Rows the list had when last drawn. */
   private listRows = FALLBACK_HEIGHT - CHROME_LINES;
@@ -242,8 +249,12 @@ class TreeView implements Component, ListControl {
   invalidate(): void {}
 
   render(width: number): string[] {
-    const height = this.sized && this.sized.viewportHeight > 0 ? this.sized.viewportHeight : FALLBACK_HEIGHT;
-    if (this.sized) this.sized.drawnFor = this.sized.viewportHeight;
+    const height = this.sized?.viewportHeight ?? FALLBACK_HEIGHT;
+    if (this.sized) this.sized.drawnFor = height;
+    // Until Pi measures the panel, a guessed height could move a different
+    // entry under the pointer between a press and its release.
+    this.goTo = undefined;
+    if (!height) return [];
     const t = this.env.theme();
     const keys = this.help ? keyLines(t, width, panelKeys(this.env)) : [];
     // The keys and the rule above them take what the rows leave, at least one row.
@@ -262,7 +273,7 @@ class TreeView implements Component, ListControl {
     }
     while (lines.length < listRows + 1) lines.push("");
     if (shown.length) lines.push(t.fg("borderMuted", "─".repeat(width)), ...shown);
-    lines.push(this.label ? this.labelLine(this.label, width, t) : this.footer(width, t));
+    lines.push(this.label ? this.labelLine(this.label, width, t) : this.footer(width, t, lines.length));
     return lines;
   }
 
@@ -290,7 +301,6 @@ class TreeView implements Component, ListControl {
     }
     if (data.version === this.builtVersion && this.filter === this.builtFilter && this.rows.length + this.byId.size > 0) return;
     const first = this.builtVersion < 0;
-    const previous = this.rows[this.selected]?.nodes[0]!.entry.id;
     const offset = this.selected - this.top;
     // Every entry once, parents before children, counting the forks above each.
     const order: SessionTreeNode[] = [];
@@ -338,9 +348,12 @@ class TreeView implements Component, ListControl {
     const before = jumpedBefore(this.env.state);
     const beforeRow = before === undefined ? undefined : this.rowOf.get(before);
     this.hereRow = this.rows.length === 0 ? -1 : (beforeRow ?? this.nearestRow(data.leafId));
-    // The selection starts where pi is, then stays on its entry as the tree changes (pi
-    // moving on as the agent works too), at the same place in the list.
-    this.selected = first ? Math.max(0, this.hereRow) : this.nearestRow(previous ?? data.leafId);
+    // The selection starts where pi is, then stays on the entry picked as the tree
+    // changes (pi moving on as the agent works too), at the same place in the list.
+    if (first) {
+      this.selected = Math.max(0, this.hereRow);
+      this.picked = this.rows[this.selected]?.nodes[0]!.entry.id;
+    } else this.selected = this.nearestRow(this.picked ?? data.leafId);
     this.top = this.selected - (first ? Math.floor(this.listRows / 2) : offset);
     this.keepInView(0);
     this.version++;
@@ -406,7 +419,8 @@ class TreeView implements Component, ListControl {
     return truncateToWidth(` ${parts.join(t.fg("borderMuted", " · "))}`, width, "…");
   }
 
-  private footer(width: number, t: Theme): string {
+  /** The bottom line, drawn as line `y`: GO TO stays at its right end while it fits. */
+  private footer(width: number, t: Theme, y: number): string {
     const name = FILTERS.find(([mode]) => mode === this.filter)?.[1] ?? "";
     const position = this.rows.length > 0 ? `${this.selected + 1}/${this.rows.length}` : "0/0";
     const head = `${t.fg("borderMuted", "──")} ${t.fg("accent", position)} ${t.fg("borderMuted", "·")} ${t.fg("accent", t.bold(name))} `;
@@ -421,15 +435,19 @@ class TreeView implements Component, ListControl {
       previous && `${previous} previous fork`, next && `${next} next fork`, here && `${here} here`,
       filter && `${filter} filter`, help && `${help} keys`,
     ].filter(Boolean);
+    const button = this.rows.length > 0 && width - visibleWidth(head) - GO_TO.length >= 3 ? GO_TO : "";
+    const room = width - visibleWidth(head) - (button ? button.length + 1 : 0);
     let keys = "";
     while (hints.length) {
       keys = t.fg("dim", ` ${hints.join(" · ")} `);
-      if (width - visibleWidth(head) - visibleWidth(keys) >= 2) break;
+      if (room - visibleWidth(keys) >= 2) break;
       hints.shift();
       keys = "";
     }
-    const fill = Math.max(0, width - visibleWidth(head) - visibleWidth(keys));
-    return truncateToWidth(`${head}${t.fg("borderMuted", "─".repeat(fill))}${keys}`, width);
+    const fill = Math.max(0, room - visibleWidth(keys));
+    if (button) this.goTo = { y, from: width - button.length - 1, to: width - 1 };
+    const end = button ? `${t.fg("accent", t.bold(button))}${t.fg("borderMuted", "─")}` : "";
+    return truncateToWidth(`${head}${t.fg("borderMuted", "─".repeat(fill))}${keys}${end}`, width);
   }
 
   /* ------------------------------------------------------------ moving */
@@ -452,9 +470,11 @@ class TreeView implements Component, ListControl {
     return head + field;
   }
 
+  /** Select a row the user picked, and remember its entry. */
   private select(index: number): void {
     if (this.rows.length === 0) return;
     this.selected = Math.max(0, Math.min(this.rows.length - 1, index));
+    this.picked = this.rows[this.selected]!.nodes[0]!.entry.id;
     this.keepInView(MARGIN);
     this.version++;
   }
@@ -472,6 +492,7 @@ class TreeView implements Component, ListControl {
     if (top === this.top) return lines > 0 ? this.toEnd() : this.toStart();
     this.top = top;
     this.selected = top;
+    this.picked = this.rows[top]!.nodes[0]!.entry.id;
     this.version++;
   }
 
@@ -569,10 +590,9 @@ class TreeView implements Component, ListControl {
   }
 
   /**
-   * The wheel scrolls; a click selects the row under it, a double click jumps there.
-   * A press is left to Pi, which selects text with a drag and makes a press released
-   * in place a click, except the second press of a double click: Pi would select a
-   * word with it, whose release is a click only at the word's first column.
+   * The wheel scrolls; a click selects the row under it, and on GO TO jumps to the
+   * selected row. A press is left to Pi, which selects text with a drag and a word
+   * with a double click, and makes a press released in place a click.
    */
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     // While a label is typed the row it goes on stays selected, as /tree hides its list then.
@@ -582,27 +602,17 @@ class TreeView implements Component, ListControl {
       this.top = Math.max(0, Math.min(this.top + delta, this.rows.length - this.listRows));
       return { handled: true };
     }
-    // The rows start under the summary line.
-    if (event.button !== "left" || event.y < 1 || event.y > this.listRows) return undefined;
-    const index = this.top + event.y - 1;
-    if (index >= this.rows.length) return undefined;
-    if (event.type === "press") {
-      this.doubled = false;
-      const last = this.lastClick;
-      if (last?.index !== index || Date.now() - last.at > DOUBLE_CLICK_MS) return undefined;
-      this.lastClick = undefined;
-      this.doubled = true;
-      this.select(index);
+    if (event.type !== "click" || event.button !== "left") return undefined;
+    const button = this.goTo;
+    if (button && event.y === button.y && event.x >= button.from && event.x < button.to) {
       this.activate();
       return { handled: true };
     }
-    if (event.type !== "click") return undefined;
-    if (this.doubled) {
-      this.doubled = false;
-      return { handled: true };
-    }
+    // The rows start under the summary line.
+    if (event.y < 1 || event.y > this.listRows) return undefined;
+    const index = this.top + event.y - 1;
+    if (index >= this.rows.length) return undefined;
     this.select(index);
-    this.lastClick = { index, at: Date.now() };
     return { handled: true };
   }
 }

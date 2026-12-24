@@ -85,6 +85,8 @@ export interface QuotaReading {
   error?: string;
   /** quota-axi found no sign-in for the provider. */
   notSetUp: boolean;
+  /** When quota-axi fetched the reading, in milliseconds since the epoch; undefined when its report gives no time. */
+  refreshedAt?: number;
 }
 
 /**
@@ -207,11 +209,13 @@ export function parseQuota(stdout: string): QuotaReading {
       shareOf: text(window.shareOf),
     }];
   });
+  const refreshed = typeof state?.refreshedAt === "string" ? Date.parse(state.refreshedAt) : Number.NaN;
   return {
     windows,
     status: text(state?.status) ?? "unknown",
     error: text(state?.error),
     notSetUp: provider.notSetUp === true,
+    refreshedAt: Number.isFinite(refreshed) ? refreshed : undefined,
   };
 }
 

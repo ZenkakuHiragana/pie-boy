@@ -15,7 +15,7 @@
  * and only the sessions of this directory when it is not the directory's own folder.
  *
  * A read of the list starts only when the SESSIONS panel is drawn and the list is
- * stale: once when first shown, and again after the session changes, it is named, or
+ * stale: when shown, and again after the session changes, it is named, or
  * the agent finishes a run; once started, it runs to its end, and the list changes at
  * its end. Files are read several at a time.
  *
@@ -456,6 +456,12 @@ export function setupSessions(pi: ExtensionAPI, env: FeatureEnv): void {
     data.stale = true;
     env.changed(data);
   };
+  let shown = false;
+  env.onShownChange(() => {
+    const next = env.shows("sessions");
+    if (next && !shown) markStale();
+    shown = next;
+  });
   pi.on("session_start", markStale);
   // Pi writes the name to the session file, if there is one yet, before it tells.
   pi.on("session_info_changed", markStale);

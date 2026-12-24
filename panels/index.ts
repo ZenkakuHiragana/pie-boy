@@ -3,7 +3,6 @@
  */
 import "./common.ts";
 import "./tools.ts";
-import "./git.ts";
 import "./status.ts";
 import "./history.ts";
 import "./inv.ts";

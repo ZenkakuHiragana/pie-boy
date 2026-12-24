@@ -13,7 +13,9 @@ registerPanel("extensions", (env) =>
   framed(
     env.theme,
     () => {
-      const { items } = extensions(env.state);
+      const { items, error } = extensions(env.state);
+      // A failed read shows no count: the one before it may be out of date.
+      if (error) return "EXTENSIONS";
       const enabled = items.filter((item) => item.enabled).length;
       return items.length ? `EXTENSIONS  ${enabled} enabled / ${items.length}` : "EXTENSIONS";
     },

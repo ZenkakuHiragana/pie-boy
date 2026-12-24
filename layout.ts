@@ -36,8 +36,8 @@
  * the page. Without it, the editor has them on a page that shows the transcript,
  * and the panels (panel mode) on any other page.
  *
- * Panels: transcript, thinking, tools, toollog, vitals, context, usage, history, git,
- * gitfiles, gitdiff, gitlog, promptparts, prompttext, toollist, tooldetail,
+ * Panels: transcript, thinking, tools, toollog, vitals, context, usage, history,
+ * promptparts, prompttext, toollist, tooldetail,
  * skilllist, skilltext, modellist, modeldetail, extensions, tree, location, sessions,
  * stations, radiosearch, radiooutput, nowplaying, nosignal, questlist, questdetail,
  * and term:<name> for each of the config's terminals
@@ -125,15 +125,6 @@ const tabs: TabDef[] = [
   {
     label: "DATA",
     pages: [
-      {
-        label: "GIT",
-        layout: {
-          minWidth: 120,
-          wide: { row: [{ column: ["gitfiles", { panel: "gitlog", size: "30%" }], size: "31%" }, "gitdiff"] },
-          narrow: { column: ["git", { panel: "gitlog", size: "20%" }] },
-        },
-        primary: ["gitdiff", "git"],
-      },
       {
         label: "MODELS",
         layout: {

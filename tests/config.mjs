@@ -124,7 +124,7 @@ export default async function () {
     // A panel's own keys are read where the panel is: on a config's inner tab too, and nowhere when no inner tab has it.
     const scope = createKeybindings({ 'pieBoy.models.toggleScope': 'j' });
     assert.deepEqual(keyProblems(scope, useOf({ pages: [{ tab: 'TERM', label: 'M', layout: 'modellist' }] })), ['keybindings: pieBoy.panel.down and pieBoy.models.toggleScope both use j in modellist (TERM › M, DATA › MODELS); only one of them works']);
-    assert.deepEqual(keyProblems(scope, useOf({ pages: [{ tab: 'DATA', label: 'MODELS', layout: 'git' }] })), []);
+    assert.deepEqual(keyProblems(scope, useOf({ pages: [{ tab: 'DATA', label: 'MODELS', layout: 'context' }] })), []);
     // The same key written another way; keys that type a character, + among them; a text field's.
     assert.deepEqual(keyProblems(createKeybindings({ 'pieBoy.tab.term': 'alt+ctrl+x', 'pieBoy.tab.stat': 'ctrl+alt+x' }), all), ['keybindings: pieBoy.tab.term and pieBoy.tab.stat both use ctrl+alt+x; only one of them works']);
     for (const key of ['+', 'shift++', 'shift+a', 'space', '=']) assert.deepEqual(keyProblems(createKeybindings({ 'pieBoy.tab.term': key }), all).filter((p) => p.includes('types a character')), ['keybindings.pieBoy.tab.term: ' + key + ' types a character; in Pi\'s editor it runs the action instead'], key);

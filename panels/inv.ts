@@ -85,9 +85,9 @@ function firstLine(text: string): string {
 
 registerPanel("promptparts", (env) => {
   const selection = new Selection(
-    // The whole prompt, then the parts by label.
-    () => [undefined, ...(prompt(env.state)?.parts ?? []).map((part) => part.label)],
-    (index) => pickPart(env.state, index === 0 ? undefined : prompt(env.state)?.parts[index - 1]?.label),
+    // The whole prompt, then the parts by key, including repeated labels.
+    () => [undefined, ...(prompt(env.state)?.parts ?? []).map((part) => part.key)],
+    (index) => pickPart(env.state, index === 0 ? undefined : prompt(env.state)?.parts[index - 1]?.key),
     () => picks(env.state).part,
   );
   return listPanel(
@@ -109,7 +109,7 @@ registerPanel("promptparts", (env) => {
       lines.push(alignedRow(`${picked(t, part === undefined)}${t.fg("text", t.bold("WHOLE PROMPT"))}`, tokens(t, p.tokens), width));
       p.parts.forEach((item, index) => {
         selection.place(index + 1, lines.length, 1);
-        lines.push(alignedRow(`${picked(t, part === item.label)}${t.fg("text", item.label)}`, tokens(t, item.tokens), width));
+        lines.push(alignedRow(`${picked(t, part === item.key)}${t.fg("text", item.label)}`, tokens(t, item.tokens), width));
       });
       if (!p.parts.length) lines.push(t.fg("dim", " -- no part in this prompt --"));
       else lines.push(alignedRow(t.fg("dim", " rest: outside the parts"), tokens(t, p.rest, "dim"), width));
@@ -125,14 +125,15 @@ registerPanel("prompttext", (env) =>
     "prompttext",
     () => {
       const p = prompt(env.state);
-      return `TEXT  ${picks(env.state).part ?? "WHOLE PROMPT"}${p ? originNote(p.origin) : ""}`;
+      const key = picks(env.state).part;
+      return `TEXT  ${p?.parts.find((part) => part.key === key)?.label ?? "WHOLE PROMPT"}${p ? originNote(p.origin) : ""}`;
     },
     (width) => {
       const t = env.theme();
       const p = prompt(env.state);
       if (!p) return [t.fg("dim", " -- no prompt in this session yet --")];
       const { part } = picks(env.state);
-      const text = part === undefined ? p.text : (p.parts.find((item) => item.label === part)?.text ?? "");
+      const text = part === undefined ? p.text : (p.parts.find((item) => item.key === part)?.text ?? "");
       return wrap(text.replace(/\t/g, "    "), width, (line) => t.fg("text", line));
     },
     () => [version(env.state)],

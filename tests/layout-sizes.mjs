@@ -125,43 +125,43 @@ export default async function () {
     return dir;
   };
   const read = (dir, name) => readFileSync(join(dir, 'pie-boy', name), 'utf8');
-  const git = () => ({ label: 'GIT', layout: { row: ['git', { panel: 'gitlog', size: '30%' }] } });
+  const context = () => ({ label: 'STATS', layout: { row: ['context', { panel: 'usage', size: '30%' }] } });
   const detail = () => ({ label: 'DETAIL', layout: { minWidth: 120, wide: { column: [{ row: ['context', { panel: 'usage', size: '45%' }], size: '45%' }, 'history'] }, narrow: 'history' }, primary: 'history', focus: 'panels' });
   try {
     // The entry with the layout: only its size changes, comments, trailing commas, CRLF and the BOM included.
     {
-      const before = '\uFEFF{\r\n  // mine\r\n  "pages": [\r\n    { "tab": "DATA", "label": "GIT", "layout": { "row": ["git", { "panel": "gitlog", "size": "30%" }] } }, // here\r\n  ],\r\n}\r\n';
+      const before = '\uFEFF{\r\n  // mine\r\n  "pages": [\r\n    { "tab": "DATA", "label": "STATS", "layout": { "row": ["context", { "panel": "usage", "size": "30%" }] } }, // here\r\n  ],\r\n}\r\n';
       const dir = agent({ 'config.jsonc': before });
-      await createSizeStore(dir).resized('DATA', git(), [{ path: ['row', 1], size: '25.5%' }]);
+      await createSizeStore(dir).resized('DATA', context(), [{ path: ['row', 1], size: '25.5%' }]);
       assert.equal(read(dir, 'config.jsonc'), before.replace('30%', '25.5%'));
       const { config, warnings } = await readConfig(dir);
-      assert.deepEqual([warnings, config.pages[0].layout], [[], { row: ['git', { panel: 'gitlog', size: '25.5%' }] }]);
+      assert.deepEqual([warnings, config.pages[0].layout], [[], { row: ['context', { panel: 'usage', size: '25.5%' }] }]);
     }
     // YAML: the value's own text is replaced, quoted as it was.
     {
-      const before = "# mine\npages:\n  - tab: DATA # git\n    label: GIT\n    layout:\n      row:\n        - git\n        - { panel: gitlog, size: \"30%\" }\n  - tab: MAP\n    label: TREE\n    layout: { row: [tree, { panel: location, size: 36% }] }\n  - tab: MAP\n    label: SESSIONS\n    layout: { row: [sessions, { panel: location, size: '20%' }] }\n";
+      const before = "# mine\npages:\n  - tab: DATA # context\n    label: STATS\n    layout:\n      row:\n        - context\n        - { panel: usage, size: \"30%\" }\n  - tab: MAP\n    label: TREE\n    layout: { row: [tree, { panel: location, size: 36% }] }\n  - tab: MAP\n    label: SESSIONS\n    layout: { row: [sessions, { panel: location, size: '20%' }] }\n";
       const dir = agent({ 'config.yaml': before });
       const store = createSizeStore(dir);
-      await store.resized('DATA', git(), [{ path: ['row', 1], size: '25.5%' }]);
+      await store.resized('DATA', context(), [{ path: ['row', 1], size: '25.5%' }]);
       await store.resized('MAP', { label: 'TREE', layout: { row: ['tree', { panel: 'location', size: '36%' }] } }, [{ path: ['row', 1], size: '40%' }]);
       await store.resized('MAP', { label: 'SESSIONS', layout: { row: ['sessions', { panel: 'location', size: '20%' }] } }, [{ path: ['row', 1], size: '25%' }]);
       assert.equal(read(dir, 'config.yaml'), before.replace('"30%"', '"25.5%"').replace('36%', '40%').replace("'20%'", "'25%'"));
     }
     // A part without a size gets one: a panel id becomes an object with it, and the rest stays (another Pi's 10%).
     {
-      const dir = agent({ 'config.json': '{ "pages": [{ "tab": "DATA", "label": "GIT", "layout": { "row": ["git", "gitlog", { "panel": "models", "size": "10%" }] } }] }' });
-      await createSizeStore(dir).resized('DATA', { label: 'GIT', layout: { row: ['git', 'gitlog', { panel: 'models', size: '20%' }] } }, [{ path: ['row', 0], size: '40%' }]);
-      assert.deepEqual((await readConfig(dir)).config.pages[0].layout, { row: [{ panel: 'git', size: '40%' }, 'gitlog', { panel: 'models', size: '10%' }] });
+      const dir = agent({ 'config.json': '{ "pages": [{ "tab": "DATA", "label": "STATS", "layout": { "row": ["context", "usage", { "panel": "models", "size": "10%" }] } }] }' });
+      await createSizeStore(dir).resized('DATA', { label: 'STATS', layout: { row: ['context', 'usage', { panel: 'models', size: '20%' }] } }, [{ path: ['row', 0], size: '40%' }]);
+      assert.deepEqual((await readConfig(dir)).config.pages[0].layout, { row: [{ panel: 'context', size: '40%' }, 'usage', { panel: 'models', size: '10%' }] });
     }
     // The sizes of one moved boundary are written together, in JSON and in YAML.
     {
       const sizes = [{ path: ['row', 0], size: '24%' }, { path: ['row', 1], size: '26%' }];
-      const shown = { label: 'GIT', layout: { row: ['git', 'gitlog', 'gitdiff', 'gitfiles'] } };
-      const layout = { row: [{ panel: 'git', size: '24%' }, { panel: 'gitlog', size: '26%' }, 'gitdiff', 'gitfiles'] };
-      const dir = agent({ 'config.json': '{ "pages": [{ "tab": "DATA", "label": "GIT", "layout": { "row": ["git", "gitlog", "gitdiff", "gitfiles"] } }] }' });
+      const shown = { label: 'STATS', layout: { row: ['context', 'usage', 'thinking', 'tools'] } };
+      const layout = { row: [{ panel: 'context', size: '24%' }, { panel: 'usage', size: '26%' }, 'thinking', 'tools'] };
+      const dir = agent({ 'config.json': '{ "pages": [{ "tab": "DATA", "label": "STATS", "layout": { "row": ["context", "usage", "thinking", "tools"] } }] }' });
       await createSizeStore(dir).resized('DATA', shown, sizes);
       assert.deepEqual((await readConfig(dir)).config.pages[0].layout, layout);
-      const yaml = agent({ 'config.yaml': '# keep\npages:\n  - tab: DATA\n    label: GIT\n    layout: { row: [git, gitlog, gitdiff, gitfiles] }\n' });
+      const yaml = agent({ 'config.yaml': '# keep\npages:\n  - tab: DATA\n    label: STATS\n    layout: { row: [context, usage, thinking, tools] }\n' });
       await createSizeStore(yaml).resized('DATA', shown, sizes);
       assert.ok(read(yaml, 'config.yaml').startsWith('# keep\n'), read(yaml, 'config.yaml'));
       assert.deepEqual((await readConfig(yaml)).config.pages[0].layout, layout);
@@ -230,7 +230,7 @@ export default async function () {
     }
     // A layout of the config's whose entry, or config file, is gone since pie-boy read it is written nowhere.
     {
-      const shown = { label: 'TEST', layout: { row: ['git', 'gitlog'] } };
+      const shown = { label: 'TEST', layout: { row: ['context', 'usage'] } };
       const before = '{ "pages": [] }';
       const dir = agent({ 'config.json': before });
       await assert.rejects(createSizeStore(dir).resized('TERM', shown, [{ path: ['row', 0], size: '30%' }]), /config\.json: pages: no entry for TERM > TEST$/);
@@ -247,22 +247,22 @@ export default async function () {
       await createSizeStore(dir).resized('STAT', detail(), [{ path: ['wide', 'column', 0], size: '40%' }]);
       const { config } = await readConfig(dir);
       assert.deepEqual([config.pages[0].layout.wide.column[0].size, config.pages[0].layout.wide.column[0].row[1].size], ['40%', '50%']);
-      const shown = { label: 'GIT', layout: { row: [{ error: 'NO PANEL: term:x', raw: 'term:x' }, { panel: 'gitlog', size: '30%' }] } };
-      const changed = agent({ 'config.json': JSON.stringify({ pages: [{ tab: 'DATA', label: 'GIT', layout: 'git' }] }) });
+      const shown = { label: 'STATS', layout: { row: [{ error: 'NO PANEL: term:x', raw: 'term:x' }, { panel: 'usage', size: '30%' }] } };
+      const changed = agent({ 'config.json': JSON.stringify({ pages: [{ tab: 'DATA', label: 'STATS', layout: 'context' }] }) });
       await createSizeStore(changed).resized('DATA', shown, [{ path: ['row', 1], size: '25%' }]);
-      assert.deepEqual(JSON.parse(read(changed, 'config.json')).pages[0].layout, { row: ['term:x', { panel: 'gitlog', size: '25%' }] });
+      assert.deepEqual(JSON.parse(read(changed, 'config.json')).pages[0].layout, { row: ['term:x', { panel: 'usage', size: '25%' }] });
       // A part that cannot be shown and got a size: what the file had, with the size.
       for (const [raw, part] of [['term:x', { panel: 'term:x', size: '35%' }], [{ panel: 'term:y', size: '20%' }, { panel: 'term:y', size: '35%' }]]) {
-        const again = agent({ 'config.json': JSON.stringify({ pages: [{ tab: 'DATA', label: 'GIT', layout: 'git' }] }) });
-        await createSizeStore(again).resized('DATA', { label: 'GIT', layout: { row: [{ error: 'NO PANEL', raw, size: '20%' }, 'gitlog'] } }, [{ path: ['row', 0], size: '35%' }]);
-        assert.deepEqual(JSON.parse(read(again, 'config.json')).pages[0].layout, { row: [part, 'gitlog'] });
+        const again = agent({ 'config.json': JSON.stringify({ pages: [{ tab: 'DATA', label: 'STATS', layout: 'context' }] }) });
+        await createSizeStore(again).resized('DATA', { label: 'STATS', layout: { row: [{ error: 'NO PANEL', raw, size: '20%' }, 'usage'] } }, [{ path: ['row', 0], size: '35%' }]);
+        assert.deepEqual(JSON.parse(read(again, 'config.json')).pages[0].layout, { row: [part, 'usage'] });
       }
     }
     // The entry written is the first for the inner tab, the one layout.ts uses.
     {
-      const layout = { row: ['git', { panel: 'gitlog', size: '30%' }] };
-      const dir = agent({ 'config.json': JSON.stringify({ pages: [{ tab: 'DATA', label: 'GIT', layout }, { tab: 'DATA', label: 'GIT', layout }] }) });
-      await createSizeStore(dir).resized('DATA', git(), [{ path: ['row', 1], size: '25%' }]);
+      const layout = { row: ['context', { panel: 'usage', size: '30%' }] };
+      const dir = agent({ 'config.json': JSON.stringify({ pages: [{ tab: 'DATA', label: 'STATS', layout }, { tab: 'DATA', label: 'STATS', layout }] }) });
+      await createSizeStore(dir).resized('DATA', context(), [{ path: ['row', 1], size: '25%' }]);
       assert.deepEqual(JSON.parse(read(dir, 'config.json')).pages.map((entry) => entry.layout.row[1].size), ['25%', '30%']);
     }
     // Sizes are written one after another: two at once in an entry both stay.
@@ -276,8 +276,8 @@ export default async function () {
     }
     // A file that cannot be read as written, or whose keys are written twice, is left alone, and why is told.
     for (const [text, why] of [
-      ['{ "pages": [{ "tab": "DATA", "label": "GIT", "layout": "nope" ', /line 1, column \d+: /],
-      ['{ "pages": [{ "tab": "DATA", "label": "GIT", "layout": { "row": ["git", { "panel": "gitlog", "size": "10%" }] } }], "pages": [] }', /each key is written once \(line 1, column \d+: "pages" is written twice/],
+      ['{ "pages": [{ "tab": "DATA", "label": "STATS", "layout": "nope" ', /line 1, column \d+: /],
+      ['{ "pages": [{ "tab": "DATA", "label": "STATS", "layout": { "row": ["context", { "panel": "usage", "size": "10%" }] } }], "pages": [] }', /each key is written once \(line 1, column \d+: "pages" is written twice/],
       ['{ "pages": {} }', /pages: must be an array/],
       ['[]', /must hold an object/],
     ]) {

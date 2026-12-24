@@ -231,7 +231,7 @@ export function rebuildFromBranch(data: ToolData, session: BranchReader): void {
       if (msg?.role === "toolResult" && typeof msg.toolCallId === "string") {
         results.set(msg.toolCallId, msg);
       } else if (msg?.role === "assistant") {
-        if (!thinking?.length) thinking = thinkingLines(msg);
+        thinking ??= thinkingLines(msg);
         const blocks = Array.isArray(msg.content) ? (msg.content as Array<Record<string, unknown>>) : [];
         for (let index = blocks.length - 1; index >= 0; index--) {
           const block = blocks[index];

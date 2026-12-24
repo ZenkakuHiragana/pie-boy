@@ -27,7 +27,6 @@
  * Copies of Pi's code and values, and behaviour relied on, that no check can see go
  * stale; to look over when Pi changes:
  * - CustomEditor's shortcuts, in shell/editor.ts (piShortcut).
- * - pi-tui's double-click interval, in panels/tree.ts (DOUBLE_CLICK_MS).
  * - The two columns pi-tui's Image leaves of its width (imageMargin): the size an image
  *   is shrunk to, and the rows kept for it meanwhile (features/image.ts).
  * - pi-tui's renderImage registering nothing for Kitty without an image ID, which

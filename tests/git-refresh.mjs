@@ -1,7 +1,4 @@
-// When DATA › GIT and STATUS's DIFF card read git (features/git.ts): STATUS alone reads
-// only the line counts, an edit tool or the end of a run reads again, nothing is read
-// while neither is shown, and nothing is kept after shutdown; and what is read of renames, paths with
-// spaces, a repository without commits and a folder that is not a repository.
+// STATUS reads only the line counts, while shown and after edits.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,7 +6,7 @@ import { join } from 'node:path';
 import { load } from './support.mjs';
 
 export default async function () {
-  const { setupGit, gitData, wantDiffs } = await load('features/git.ts');
+  const { setupGit, gitData } = await load('features/git.ts');
   const scratch = mkdtempSync(join(process.env.PI_SCRATCHPAD, 'git-refresh-'));
   // Only these repositories: none of the caller's GIT_DIR and the like.
   const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('GIT_')));
@@ -70,7 +67,6 @@ export default async function () {
     await status.show('vitals');
     assert.deepEqual(gitData(status.state).lines, { added: 2, removed: 1 });
     assert.ok(status.runs.every((args) => !/ status | log /.test(args)), 'STATUS reads no file list and no history');
-    assert.deepEqual(gitData(status.state).git.files, []);
 
     // A tool that may edit files reads again; one that does not, does not.
     let before = status.runs.length;
@@ -96,40 +92,26 @@ export default async function () {
     await idle();
     assert.deepEqual(gitData(status.state).lines, { added: 0, removed: 1 }, 'nothing kept after shutdown');
 
-    // A rename without changes and a path with spaces: listed with their status, their diffs found by path.
+    // A rename adds no lines and an untracked file is not counted.
     git(repo, 'mv', 'old name.txt', 'new name.txt');
-    const panel = feature(repo);
-    await panel.show('gitfiles');
-    const files = gitData(panel.state).git.files;
-    const renamed = files.find((file) => file.status.startsWith('R'));
-    assert.deepEqual([renamed.path, renamed.origGitPath], ['new name.txt', 'old name.txt']);
-    assert.deepEqual(files.find((file) => file.path === 'a.txt'), { status: ' M', path: 'a.txt', gitPath: 'a.txt', added: 1, removed: 0 });
-    read = panel.next();
-    wantDiffs(panel.state, ['new name.txt', 'a.txt']);
-    await read;
-    const diffs = gitData(panel.state).diffs;
-    assert.match(diffs.get('new name.txt').file.lines.join('\n'), /^rename from old name\.txt\nrename to new name\.txt$/m);
-    assert.match(diffs.get('a.txt').file.lines.join('\n'), /^\+three$/m);
-    panel.handlers.get('session_shutdown')();
+    writeFileSync(join(repo, 'untracked.txt'), 'not counted\n');
+    const rename = feature(repo);
+    await rename.show('vitals');
+    assert.deepEqual(gitData(rename.state).lines, { added: 1, removed: 0 });
+    rename.handlers.get('session_shutdown')();
 
-    // Before the first commit, a staged file is a diff against the empty tree; there is no history.
+    // Before the first commit staged files count against the empty tree.
     const fresh = folder('fresh');
     writeFileSync(join(fresh, 'first.txt'), 'hello\n');
     git(fresh, 'add', '.');
     const first = feature(fresh);
-    await first.show('git');
-    assert.deepEqual(gitData(first.state).git.files.map((file) => [file.status, file.added]), [['A ', 1]]);
-    assert.equal(gitData(first.state).git.log, undefined);
-    read = first.next();
-    wantDiffs(first.state, ['first.txt']);
-    await read;
-    assert.match(gitData(first.state).diffs.get('first.txt').file.lines.join('\n'), /^\+hello$/m);
+    await first.show('vitals');
+    assert.deepEqual(gitData(first.state).lines, { added: 1, removed: 0 });
     first.handlers.get('session_shutdown')();
 
-    // A folder that is not a repository: git's own reason.
     const plain = feature(folder('plain', false));
-    await plain.show('git');
-    assert.match(gitData(plain.state).git.error, /not a git repository/i);
+    await plain.show('vitals');
+    assert.equal(gitData(plain.state).lines, undefined);
     plain.handlers.get('session_shutdown')();
   } finally {
     rmSync(scratch, { recursive: true, force: true });

@@ -46,7 +46,9 @@ export default async function () {
   };
   const state = {};
   const ctx = { sessionManager: { getCwd: () => cwd, getSessionDir: () => dir, getSessionFile: () => current } };
-  setupSessions(pi, { state, context: () => ctx, changed: (data) => { data.version++; } });
+  let shown = true, onShown = () => {};
+  setupSessions(pi, { state, shows: (id) => shown && id === 'sessions', onShownChange: (fn) => { onShown = fn; }, context: () => ctx, changed: (data) => { data.version++; } });
+  onShown();
   const panel = PANELS.get('sessions')({ state, theme: () => theme, focused: () => true });
   const frame = () => {
     renderLayoutFrame(panel.component, 60, 20, () => {});
@@ -111,10 +113,30 @@ export default async function () {
     assert.ok(sessions(state).sessions.some((session) => session.title === 'Renamed'), 'the new name');
     assert.ok(!sessions(state).sessions.some((session) => session.title === 'New'));
 
+    // Opening the panel again reads the list: a session another pi made while it was not shown appears.
+    write('reopened.jsonl', [header(), message('made elsewhere')]);
+    frame();
+    onShown();
+    assert.equal(sessions(state).loading, false);
+    assert.equal(sessions(state).stale, false);
+    assert.ok(!sessions(state).sessions.some((session) => session.title === 'made elsewhere'), 'not read while open');
+    shown = false;
+    onShown();
+    rmSync(join(dir, 'newer.jsonl'));
+    appendFileSync(join(dir, 'named.jsonl'), JSON.stringify(name('Renamed elsewhere')) + '\n');
+    shown = true;
+    onShown();
+    await settle();
+    assert.ok(sessions(state).sessions.some((session) => session.title === 'made elsewhere'), 'read again on reopen');
+
+    const titles = sessions(state).sessions.map((item) => item.title);
+    assert.ok(titles.includes('Renamed elsewhere'));
+    assert.ok(!titles.includes('newest'));
+
     // A session folder that cannot be read says why.
     const broken = {};
     const brokenCtx = { sessionManager: { ...ctx.sessionManager, getSessionDir: () => current } };
-    setupSessions(pi, { state: broken, context: () => brokenCtx, changed: (data) => { data.version++; } });
+    setupSessions(pi, { state: broken, onShownChange() {}, context: () => brokenCtx, changed: (data) => { data.version++; } });
     const brokenPanel = PANELS.get('sessions')({ state: broken, theme: () => theme, focused: () => false });
     for (let tries = 0; tries < 200 && !sessions(broken).error; tries++) {
       renderLayoutFrame(brokenPanel.component, 60, 6, () => {});

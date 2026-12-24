@@ -59,9 +59,8 @@ Inspect the agent's context and capabilities.
 ### DATA
 
 - QUEST: A local TODO list, disabled by default. See [QUEST](#quest).
-- GIT: Diffs and commit history.
 - MODELS: Browse and switch models, like `/model`.
-- EXTENSIONS: Loaded extensions.
+- EXTENSIONS: Browse enabled and disabled extensions.
 
 <img width="1325" height="766" alt="image" src="https://github.com/user-attachments/assets/6ad4e938-0b4c-42ef-9882-3705e385ab3e" />
 
@@ -178,7 +177,7 @@ Pi's own keys, such as scrolling and text editing, are set in Pi's
 }
 ```
 
-This replaces DATA > GIT with lazygit, adds DATA > DOCKER with lazydocker, and adds
+This adds DATA > GIT with lazygit, DATA > DOCKER with lazydocker, and
 TERM > SHELL with your shell beside the conversation.
 
 A terminal has these keys:
@@ -220,7 +219,6 @@ tab that shows them:
 | INV > TOOLS       | `toollist`, `tooldetail`                                   |
 | INV > SKILLS      | `skilllist`, `skilltext`                                   |
 | DATA > QUEST      | `questlist`, `questdetail`                                 |
-| DATA > GIT        | `gitfiles`, `gitdiff`, `gitlog`, `git` (narrow form)       |
 | DATA > MODELS     | `modellist`, `modeldetail`                                 |
 | DATA > EXTENSIONS | `extensions`                                               |
 | MAP > TREE        | `tree`, `location`                                         |

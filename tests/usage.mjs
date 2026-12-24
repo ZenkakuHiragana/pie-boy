@@ -26,7 +26,9 @@ export default async function () {
     { label: 'Over', kind: 'unknown', ratio: 1, windowSeconds: undefined, resetAt: undefined, shareOf: undefined },
     { label: 'Opus', kind: 'weekly', ratio: 0.9, windowSeconds: undefined, resetAt: undefined, shareOf: 'week' },
   ]);
-  assert.deepEqual({ ...reading, windows: undefined }, { windows: undefined, status: 'fresh', error: undefined, notSetUp: false });
+  assert.equal(parseQuota(JSON.stringify({ schemaVersion: 5, providers: [{ state: { status: 'stale', refreshedAt: '2030-01-01T00:00:00Z' }, windows: [] }] })).refreshedAt, Date.parse('2030-01-01T00:00:00Z'));
+  assert.equal(parseQuota(JSON.stringify({ schemaVersion: 5, providers: [{ state: { status: 'fresh', refreshedAt: 'not a time' }, windows: [] }] })).refreshedAt, undefined);
+  assert.deepEqual({ ...reading, windows: undefined }, { windows: undefined, status: 'fresh', error: undefined, notSetUp: false, refreshedAt: undefined });
   assert.equal(parseQuota(JSON.stringify({ schemaVersion: 6, providers: [{ notSetUp: true, state: { status: 'auth_required', error: 'sign in' } }] })).notSetUp, true);
   assert.throws(() => parseQuota(JSON.stringify({ schemaVersion: 4, providers: [{}] })), /version/);
   assert.throws(() => parseQuota(JSON.stringify({ schemaVersion: 5, providers: [] })), /no provider/);
@@ -106,6 +108,7 @@ export default async function () {
     onShown();
     await settled();
     assert.equal(usageData(state).error, 'anthropic: not signed in to Pi');
+    assert.equal(usageData(state).at, undefined, 'an error without a fetch time shows no time');
     assert.equal(asked, 1);
     // Another model of the provider keeps its reading; another provider is read again.
     select('anthropic', 'claude-b');

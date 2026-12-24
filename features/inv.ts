@@ -15,6 +15,8 @@ import type { ContextOrigin } from "../state/request-context.ts";
 /** A part of the system prompt: its instruction text, or one of its named sections. */
 export interface PromptPart {
   label: string;
+  /** Unique within the prompt: the label, or the label with its occurrence number from the second on. */
+  key: string;
   text: string;
   tokens: number;
 }
@@ -119,7 +121,7 @@ interface Inventory {
   version: number;
   /** Changes whenever a skill file has been read (the skill's own version changes too). */
   bodies: Versioned;
-  /** The label of the picked part; none: the whole prompt. */
+  /** The key of the picked part; none: the whole prompt. */
   part?: string;
   folds: Folds;
   skill?: string;
@@ -155,7 +157,7 @@ function promptView(inv: Inventory, current: Readonly<ContextData>): PromptInven
     inv.prompt = measurePrompt(current.prompt, current.origin, current.counter);
   }
   // Validate before a panel compares its version key, so a removed part cannot reappear selected.
-  if (inv.part !== undefined && !inv.prompt.parts.some((part) => part.label === inv.part)) {
+  if (inv.part !== undefined && !inv.prompt.parts.some((part) => part.key === inv.part)) {
     inv.part = undefined;
     inv.version++;
   }
@@ -367,11 +369,11 @@ export function toolListed(folds: Readonly<Folds>, tool: ToolItem): boolean {
   return !tool.namespace || folds.expanded.has(tool.namespace.name);
 }
 
-/** Show one part of the prompt by its label, or the whole prompt (none). */
-export function pickPart(state: PieBoyState, label: string | undefined): void {
+/** Show one part of the prompt by its key, or the whole prompt (none). */
+export function pickPart(state: PieBoyState, key: string | undefined): void {
   const inv = inventories.get(state);
-  if (!inv || inv.part === label) return;
-  inv.part = label;
+  if (!inv || inv.part === key) return;
+  inv.part = key;
   inv.env.changed(inv);
 }
 
@@ -509,10 +511,14 @@ function measurePrompt(text: string, origin: Origin, counter: TextCounter): Prom
   /** Tokens up to `end`: a part costs the difference of two prefixes, so the parts and the rest add up to the whole. */
   const prefix = (end: number) => textTokens(text.slice(0, end), counter);
   const parts: PromptPart[] = [];
+  const occurrences = new Map<string, number>();
   const add = (label: string, start: number, end: number) => {
     const part = text.slice(start, end).trimEnd();
     if (!part) return;
-    parts.push({ label, text: part, tokens: prefix(end) - prefix(start) });
+    const occurrence = (occurrences.get(label) ?? 0) + 1;
+    occurrences.set(label, occurrence);
+    const key = occurrence === 1 ? label : `${label} #${occurrence}`;
+    parts.push({ label, key, text: part, tokens: prefix(end) - prefix(start) });
   };
   // Pi writes the preamble, its own or an extension's, before the first section and without a tag.
   add("PREAMBLE", 0, sections[0]?.start ?? text.length);

@@ -44,7 +44,11 @@ export function createOutput(core: RadioCore): AudioOutput {
 
   /** Open the picked device, or the default when the picked one is gone, for 48 kHz stereo 16-bit PCM. */
   const open = (audio: Sdl.Audio.Module): Sdl.Audio.AudioPlaybackInstance => {
-    if (picked !== null && !outputDevices(audio).some((device) => device.name === picked)) picked = null;
+    if (picked !== null && !outputDevices(audio).some((device) => device.name === picked)) {
+      picked = null;
+      // OUTPUT's ♪ moves to SYSTEM DEFAULT.
+      changed();
+    }
     const device: Sdl.Audio.PlaybackDevice = picked === null ? { type: "playback" } : { type: "playback", name: picked };
     const opened = audio.openDevice(device, { channels: CHANNELS, frequency: SAMPLE_RATE, format: "s16" });
     opened.play();

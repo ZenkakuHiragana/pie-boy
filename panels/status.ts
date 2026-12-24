@@ -2,7 +2,7 @@
  * STAT's panels: VITALS, CONTEXT and USAGE.
  */
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { CONTEXT_PANEL, contextData, contextUsage } from "../features/context.ts";
+import { CONTEXT_PANEL, type ContextData, contextData } from "../features/context.ts";
 import { gitData } from "../features/git.ts";
 import { toolData } from "../features/tools.ts";
 import { USAGE_PANEL, usageData } from "../features/usage.ts";
@@ -79,22 +79,33 @@ registerPanel(USAGE_PANEL, (env) =>
     () => env.focused(USAGE_PANEL),
   ));
 
+/**
+ * The context in use, for DETAIL's CONTEXT and STATUS's CTX. While Pi does not know it
+ * (just after a compaction, before the next reply), the sum of the estimated parts
+ * stands in, marked with `≈`; while the branch is being measured there is no sum.
+ */
+function contextReading(data: Readonly<ContextData>): { count: string; window: number; percent?: number; estimate: boolean } | undefined {
+  const usage = data.reportedUsage;
+  if (!usage) return undefined;
+  const window = usage.contextWindow;
+  if (usage.tokens !== null) {
+    return { count: compactNumber(usage.tokens), window, percent: usage.percent === null ? undefined : usage.percent, estimate: false };
+  }
+  if (data.counting) return { count: "≈--", window, estimate: true };
+  const estimated = data.contextParts.reduce((sum, part) => sum + part.tokens, 0);
+  return { count: `≈${compactNumber(estimated)}`, window, percent: window > 0 ? estimated / window * 100 : undefined, estimate: true };
+}
+
 function contextLines(env: PanelEnv, width: number): string[] {
   const t = env.theme();
   const data = contextData(env.state);
-  const usage = contextUsage(env.state);
+  const reading = contextReading(data);
   const parts = data.contextParts;
-  const estimated = parts.reduce((sum, part) => sum + part.tokens, 0);
   const lines: string[] = [];
-  const window = usage?.contextWindow;
-  if (usage) {
-    const isEstimate = usage.tokens === null;
-    // While the branch is being measured there is no sum to show.
-    const count = isEstimate ? (data.counting ? "≈--" : `≈${compactNumber(estimated)}`) : compactNumber(usage.tokens!);
-    const percent = isEstimate
-      ? (window && window > 0 && !data.counting ? Math.round(estimated / window * 100) : undefined)
-      : (usage.percent === null ? undefined : Math.round(usage.percent));
-    const right = `${count}/${compactNumber(usage.contextWindow)} ${percent === undefined ? "--" : `${percent}%`}`;
+  const window = reading?.window;
+  if (reading) {
+    const percent = reading.percent === undefined ? undefined : Math.round(reading.percent);
+    const right = `${reading.count}/${compactNumber(reading.window)} ${percent === undefined ? "--" : `${percent}%`}`;
     const ratio = (percent ?? 0) / 100;
     const barWidth = Math.max(0, Math.min(40, width - visibleWidth(right) - 2));
     const left = barWidth ? ` ${bar(t, ratio, barWidth, ratio > 0.85 ? "error" : ratio > 0.6 ? "warning" : "accent")}` : "";
@@ -184,7 +195,7 @@ function usageLines(env: PanelEnv, width: number): string[] {
     lines.push(` ${t.fg("text", window.label.padEnd(labelWidth))} ${bar(t, ratio, barWidth, color)} ${t.fg("accent", percent)}${resetText}`);
   }
   const at = usage.at;
-  if (at) lines.push("", t.fg("dim", ` updated ${new Date(at).toLocaleTimeString()}`));
+  if (at !== undefined) lines.push("", t.fg("dim", ` updated ${new Date(at).toLocaleTimeString()}`));
   return lines;
 }
 
@@ -209,21 +220,27 @@ function vitalsLines(env: PanelEnv, width: number): string[] {
     ? [logo.left, logo.left + logo.columns] as const
     : [inner / 4, inner * 3 / 4] as const };
   // The four gauges share their name and value columns, so their bars are the same
-  // length. The value column fits "100%", so a bar does not move as its value grows.
+  // length. The value column fits "≈100%", so a bar does not move as its value grows.
   // The line is drawn in "text"; after its bar, the colour is set again for the value.
   const columns = {
     labelWidth: visibleWidth("CACHE"),
-    valueWidth: visibleWidth("100%"),
+    valueWidth: visibleWidth("≈100%"),
     bar: (ratio: number, width: number) => bar(t, ratio, width, "text") + t.getFgAnsi("text"),
   };
   const v = vitals(env.state);
-  const usage = contextUsage(env.state);
+  const context = contextReading(contextData(env.state));
+  const ctxPercent = context?.percent;
   const allowance = usageData(env.state);
   const limits = gaugeRatios(allowance.reading?.windows ?? []);
   const body: string[] = [];
 
   body.push(gaugeRow(
-    { ...columns, label: "CTX", ratio: (usage?.percent ?? 0) / 100, value: usage?.percent === null || usage === undefined ? "--" : undefined },
+    {
+      ...columns,
+      label: "CTX",
+      ratio: (ctxPercent ?? 0) / 100,
+      value: ctxPercent === undefined ? "--" : context?.estimate ? `≈${Math.round(ctxPercent)}%` : undefined,
+    },
     { ...columns, label: "5H", ratio: limits.fiveHour ?? 0, value: limits.fiveHour === undefined ? "--" : undefined },
     inner,
     gauges,

@@ -54,14 +54,14 @@ export default async function () {
   // primary: a panel id or a non-empty list of them, in the schema and to pie-boy.
   const primary = schema.properties.pages.items.properties.primary.anyOf;
   assert.deepEqual(primary, [{ $ref: '#/$defs/panel' }, { type: 'array', minItems: 1, items: { $ref: '#/$defs/panel' } }]);
-  for (const [value, ok] of [['git', true], [['git', 'gitlog'], true], [[], false], ['', false], [1, false]]) {
-    assert.equal(accepts({ pages: [{ tab: 'DATA', label: 'GIT', primary: value }] }), ok, JSON.stringify(value));
+  for (const [value, ok] of [['context', true], [['context', 'usage'], true], [[], false], ['', false], [1, false]]) {
+    assert.equal(accepts({ pages: [{ tab: 'DATA', label: 'STATS', primary: value }] }), ok, JSON.stringify(value));
   }
   const { createTabs } = await load('layout.ts');
   assert.deepEqual(schema.properties.pages.items.properties.tab.enum, createTabs(DEFAULT_CONFIG).map((tab) => tab.label));
   // Each enumerated value, and a value next to them, gets the same verdict from pie-boy.
   const enums = [
-    [schema.properties.pages.items.properties.focus.enum, (focus) => ({ pages: [{ tab: 'DATA', label: 'GIT', focus }] })],
+    [schema.properties.pages.items.properties.focus.enum, (focus) => ({ pages: [{ tab: 'DATA', label: 'STATS', focus }] })],
     [schema.properties.terminals.additionalProperties.properties.theme.enum, (theme) => ({ terminals: { x: { command: 'x', theme } } })],
     [schema.properties.stat.properties.art.enum, (art) => ({ stat: { art } })],
   ];
@@ -81,7 +81,7 @@ export default async function () {
     const parts = schema.$defs.node.anyOf.find((option) => option.properties?.[kind]).properties[kind];
     assert.deepEqual([parts.contains, parts.minContains, parts.maxContains], [undefined, undefined, undefined]);
   }
-  for (const [layout, ok] of [[{ row: ['git', { panel: 'gitlog', size: '30%' }] }, true], [{ row: ['git', 'gitlog'] }, true], [{ column: [{ panel: 'git', size: '50%' }, { panel: 'gitlog', size: '50%' }] }, true], [{ row: [] }, false]]) {
+  for (const [layout, ok] of [[{ row: ['context', { panel: 'usage', size: '30%' }] }, true], [{ row: ['context', 'usage'] }, true], [{ column: [{ panel: 'context', size: '50%' }, { panel: 'usage', size: '50%' }] }, true], [{ row: [] }, false]]) {
     assert.equal(accepts({ pages: [{ tab: 'DATA', label: 'X', layout }] }), ok, JSON.stringify(layout));
   }
   const namePattern = schema.properties.terminals.propertyNames.pattern;
@@ -91,7 +91,7 @@ export default async function () {
   }
   const sizePattern = schema.$defs.node.anyOf[1].properties.size.pattern;
   for (const size of ['30%', '0.5%', '99.9%', '05%', '1%', '0%', '100%', '150%', '30', 'abc', '-5%', '.5%', '50.%']) {
-    const config = { pages: [{ tab: 'DATA', label: 'X', layout: { row: ['git', { panel: 'gitlog', size }] } }] };
+    const config = { pages: [{ tab: 'DATA', label: 'X', layout: { row: ['context', { panel: 'usage', size }] } }] };
     assert.equal(matches(sizePattern, size), accepts(config), 'size ' + size);
   }
   const keyPattern = schema.$defs.key.pattern;

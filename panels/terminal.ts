@@ -33,9 +33,9 @@ import { framed, type SizedView } from "../screen/frame.ts";
 import { sanitize } from "../state/core.ts";
 import type { TerminalSession } from "../state/terminal.ts";
 import { renderRow } from "../state/terminal-render.ts";
-import { PANELS, type PanelEnv, registerPanel } from "./registry.ts";
+import { PANELS, type PanelEnv, registerPanel, type Scroller } from "./registry.ts";
 
-class TerminalView implements Component {
+class TerminalView implements Component, Scroller {
   sized?: SizedView;
   /** The lines last drawn, kept while the program holds its screen (TerminalSession.holding). */
   private last?: { width: number; height: number; top: number; lines: string[] };
@@ -47,6 +47,28 @@ class TerminalView implements Component {
     private readonly id: string,
     private readonly session: TerminalSession | undefined,
   ) {}
+
+  // Pi's viewport keys while editing address the primary terminal's scrollback.
+  // The SizedView only measures the screen; the emulator owns the lines above it.
+  get viewportHeight(): number {
+    return this.sized?.viewportHeight ?? 0;
+  }
+
+  scrollBy(lines: number): number {
+    const session = this.session;
+    if (!session) return lines;
+    const before = session.scrolledBack();
+    if (!session.scrollBack(lines)) return lines;
+    return lines - (before - session.scrolledBack());
+  }
+
+  scrollToStart(): void {
+    if (this.session) this.session.scrollBack(-this.session.term.buffer.active.viewportY);
+  }
+
+  scrollToEnd(): void {
+    if (this.session) this.session.scrollBack(this.session.scrolledBack());
+  }
 
   invalidate(): void {
     this.last = undefined;
@@ -151,7 +173,7 @@ export function registerTerminalPanels(terminals: Readonly<Record<string, Termin
         return [name.toUpperCase(), titleState(session), back > 0 ? `↑ ${back}` : ""].filter(Boolean).join("  ");
       }, view, "sized", () => env.focused(id));
       view.sized = panel.scroll as SizedView;
-      return { ...panel, terminal: { input: (data) => session?.input(data) } };
+      return { ...panel, scroll: view, terminal: { input: (data) => session?.input(data) } };
     });
   }
 }

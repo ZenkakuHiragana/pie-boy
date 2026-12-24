@@ -121,7 +121,6 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
   let internals: ReturnType<typeof internalProblems> | undefined;
   /** Whether the transcript's shape was told not to match, once. */
   let chatTold = false;
-  let transcriptHandle: PanelHandle | undefined;
   let ignoredAt: number | undefined;
   const typingIgnored = () => {
     if (ignoredAt === undefined || now() >= ignoredAt + IGNORED_MS) return false;
@@ -165,25 +164,25 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
   };
 
   const handleFor = (id: string): PanelHandle => {
+    const cached = panelCache.get(id);
+    if (cached) return cached;
+    let handle: PanelHandle;
     if (id === "transcript") {
       const transcript = mount.transcript();
       if (!transcript) throw new Error("transcript is not available");
       // Pi's own transcript under the same title rule as the other panels. It stays
       // at the left edge and full width when it spans the screen, which Pi needs to
       // draw images whose top has scrolled out of view.
-      transcriptHandle ??= {
+      handle = {
         ...framed(theme, () => "TRANSCRIPT", transcript, "none", () => env.focused("transcript")),
         scroll: transcript as unknown as PanelHandle["scroll"],
       };
-      return transcriptHandle;
-    }
-    let handle = panelCache.get(id);
-    if (!handle) {
+    } else {
       const factory = PANELS.get(id);
       if (!factory) throw new Error(`unknown panel "${id}"`);
       handle = factory(env);
-      panelCache.set(id, handle);
     }
+    panelCache.set(id, handle);
     return handle;
   };
 
@@ -224,7 +223,7 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
 
   /**
    * A click in a panel gives it the keys, before the panel acts on the click. Its title rule, the handle of a boundary, is
-   * not in it; nor is the transcript, whose keys work from the editor.
+   * not in it.
    */
   const clickedIn = (component: Component) => {
     if (component instanceof TitleLine) return;
@@ -299,7 +298,7 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
     notify: (message, type) => ctxRef?.ui.notify(message, type),
     shownChanged: notifyShown,
     piScreenReplaced: () => {
-      transcriptHandle = undefined;
+      panelCache.delete("transcript");
       arrangements.clear();
       const transcript = mount.transcript();
       if (!chatTold && transcript && !piChat(transcript)) {

@@ -25,7 +25,7 @@ export interface UsageData extends Versioned {
   reading?: QuotaReading;
   /** Why there is no report: no model, an unsupported provider, no Pi sign-in, or quota-axi not running. */
   error?: string;
-  /** When the reading or the error came. */
+  /** When quota-axi fetched the reading; undefined when there is none, and the query's time is not used in its place. */
   at?: number;
 }
 
@@ -62,7 +62,7 @@ export function setupUsage(pi: ExtensionAPI, env: FeatureEnv): void {
   const settle = (fields: Pick<UsageData, "reading" | "error">) => {
     data.reading = fields.reading;
     data.error = fields.error;
-    data.at = Date.now();
+    data.at = fields.reading?.refreshedAt;
     env.changed(data);
   };
 

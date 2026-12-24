@@ -169,6 +169,26 @@ export default async function () {
     output.list.move(1);
     output.list.activate();
     assert.match(frame(output), / {2}SYSTEM DEFAULT[\s\S]*♪ Speakers/);
+
+    // A picked device that is gone when the output opens: the music goes to the default, and the change is told so ♪ moves there.
+    const { createOutput } = await load('features/radio-output.ts');
+    let told = 0;
+    const devices = [{ type: 'playback', name: 'spk' }];
+    const opened = [];
+    const audio = {
+      get devices() { return devices; },
+      openDevice(device) { opened.push(device); return { closed: false, play() {}, close() { this.closed = true; }, clearQueue() {} }; },
+    };
+    const out = createOutput({ data: { version: 0, outputs: data.outputs }, changed: () => { told++; }, ytdl: async () => { throw new Error('unused'); } });
+    const speakers = { name: 'spk', label: 'spk' };
+    out.pick(speakers);
+    out.ensureOpen(audio);
+    assert.deepEqual([opened.at(-1).name, told], ['spk', 0]);
+    devices.length = 0;
+    out.close();
+    out.ensureOpen(audio);
+    assert.equal(opened.at(-1).name, undefined, 'opened on the default');
+    assert.deepEqual([out.playsOn(SYSTEM_DEFAULT), out.playsOn(speakers), told], [true, false, 1]);
   } finally {
     handlers.get('session_shutdown')({ reason: 'quit' });
     if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;

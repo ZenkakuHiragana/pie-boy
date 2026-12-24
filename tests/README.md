@@ -23,7 +23,7 @@ behavior it holds pie-boy to.
 
 `tests/support.mjs` gives what most tests need:
 
-- `load('panels/git.ts')` imports a pie-boy module through Pi's TypeScript loader.
+- `load('panels/status.ts')` imports a pie-boy module through Pi's TypeScript loader.
 - `renderLayoutFrame`, `theme` and `plain` draw a panel and read its text.
 - `harness()` runs the CONTEXT and INV features on a fake Pi session.
 

@@ -5,6 +5,7 @@ import {
   type Component,
   ScrollView,
   type ScrollViewOptions,
+  type TUI,
   VStack,
   visibleWidth,
 } from "@earendil-works/pi-tui";
@@ -75,9 +76,15 @@ export function framed(
 export class SizedView extends ScrollView {
   /** The height the content was last drawn for. */
   drawnFor = -1;
+  /** Pi's layout callback only moves the viewport, reusing the old lines. A
+   * height-dependent body needs a content render to update its mouse targets. */
+  tui?: () => TUI | undefined;
 
   override updateLayout(contentHeight: number, viewportHeight: number, requestRender: () => void): void {
     super.updateLayout(contentHeight, viewportHeight, requestRender);
-    if (this.viewportHeight !== this.drawnFor) requestRender();
+    if (this.viewportHeight === this.drawnFor) return;
+    const ui = this.tui?.();
+    if (ui) ui.requestRender();
+    else requestRender();
   }
 }

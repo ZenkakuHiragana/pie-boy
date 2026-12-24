@@ -4,25 +4,33 @@
  * stacked from the bottom as cache read, cache write, uncached input and output; a
  * mark at the top shows where the branch was compacted.
  *
- * The scale leaves out the tallest few columns, so that one huge response does not
- * flatten the rest: it is the tallest column once the top 5% are set aside, plus 15%,
- * rounded up to a round number. The headroom keeps a context that grows response
- * after response from clipping its newest columns. A column above the scale is cut at
- * the top and marked ▲, and the row above the chart gives its real size where the
- * size fits there without touching another one (the larger sizes are placed first).
+ * The panel shows the newest responses that fit and follows new ones. The wheel and
+ * the panel keys scroll it back through older responses (up: older, down: newer, the
+ * ends: the oldest and the newest); while it shows older ones, it stays on them as new
+ * ones come, and the title tells which it shows.
+ *
+ * The scale is taken from the columns shown, each column counting less the nearer it
+ * is to the left edge, so that a tall column scrolling out there (the context before a
+ * compaction) does not change the scale all at once: it is the tallest column, then the
+ * tallest once the leftmost is set aside, and so on for the TRANSITION leftmost
+ * columns, averaged (geometrically), plus 15%. The newest column shown always counts in
+ * full. The headroom keeps a context that grows response after response from clipping
+ * its newest columns. A column above the scale is cut at the top and marked ▲, and the
+ * row above the chart gives its real size where the size fits there without touching
+ * another one (the larger sizes are placed first).
  *
  * Each cell takes the colour of the part that fills most of it, so a boundary between
  * parts is drawn to the nearest half cell. The chart only reads the responses that
- * fit the width, and is drawn again only when the history, the size or the theme
- * changes.
+ * fit the width, and is drawn again only when the history, the size, the position or
+ * the theme changes.
  */
-import type { Component } from "@earendil-works/pi-tui";
+import type { Component, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { type ResponseUsage, vitals } from "../features/vitals.ts";
 import { framed, type SizedView } from "../screen/frame.ts";
 import type { ThemeRef } from "../screen/lines.ts";
 import { compactNumber } from "./common.ts";
-import { type PanelEnv, registerPanel } from "./registry.ts";
+import { type PanelEnv, registerPanel, type Scroller } from "./registry.ts";
 
 /** Parts of a column, bottom to top. */
 const PARTS = [
@@ -38,18 +46,15 @@ type Color = (typeof PARTS)[number]["color"] | "error";
 const EIGHTHS = ["", "▁", "▂", "▃", "▄", "▅", "▆", "▇"];
 /** Rows drawn around the chart: the row for the sizes of cut columns above it, the axis and the legend below. */
 const EXTRA_ROWS = 3;
-/** Share of the shown columns left out of the scale, at most. */
-const OUTLIERS = 0.05;
+/** Columns from the left edge over which a column comes to count in full for the scale. */
+const TRANSITION = 8;
 /** Room above the tallest column the scale is taken from. */
 const HEADROOM = 1.15;
-/** Round scales: these times a power of ten. */
-const STEPS = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
 /** Height used before the panel has been laid out once. */
 const FALLBACK_HEIGHT = 12;
 /**
- * Cells before the columns: the scale's label, then " ┤". Labels are a round ceiling
- * (one of STEPS times a power of ten) in compactNumber's form, at most four cells
- * ("250k", "1.5M") below ten million tokens, and wider above.
+ * Cells before the columns: the scale's label, then " ┤". Labels are in compactNumber's
+ * form, at most five cells ("1000k", "9.9M") below a hundred million tokens.
  */
 const GUTTER = 7;
 
@@ -59,21 +64,66 @@ registerPanel("history", (env) => {
     env.theme,
     () => {
       const count = vitals(env.state).history.length;
-      return count ? `HISTORY  ${count} responses` : "HISTORY";
+      if (!count) return "HISTORY";
+      const [start, end] = view.range(count);
+      return end < count ? `HISTORY  ${start + 1}–${end} / ${count} responses` : `HISTORY  ${count} responses`;
     },
     view,
     "sized",
     () => env.focused("history"),
   );
   view.sized = panel.scroll as SizedView;
-  return panel;
+  view.sized.tui = env.tui;
+  return { ...panel, scroll: view };
 });
 
-class HistoryView implements Component {
+/** The chart, and how it scrolls: by responses, as a list scrolls by lines. */
+class HistoryView implements Component, Scroller {
   sized?: SizedView;
   private cache?: { key: unknown[]; lines: string[] };
+  /** Columns the chart was last drawn with; none before it is drawn. */
+  private columns = Infinity;
+  /** One past the newest response shown while older ones are shown; none while it follows the newest. */
+  private end?: number;
 
   constructor(private readonly env: PanelEnv) {}
+
+  /** Responses the panel keys scroll a page by: the columns, as a list's page is the lines it shows. */
+  get viewportHeight(): number {
+    return Number.isFinite(this.columns) ? this.columns : 0;
+  }
+
+  /** The responses shown out of `count`, from `start` to before `end`. */
+  range(count: number): [number, number] {
+    const end = Math.max(Math.min(this.columns, count), Math.min(this.end ?? count, count));
+    return [Math.max(0, end - this.columns), end];
+  }
+
+  scrollBy(lines: number): number {
+    const count = vitals(this.env.state).history.length;
+    const [, from] = this.range(count);
+    const to = Math.max(Math.min(this.columns, count), Math.min(count, from + lines));
+    this.end = to < count ? to : undefined;
+    return lines - (to - from);
+  }
+
+  scrollToStart(): void {
+    const count = vitals(this.env.state).history.length;
+    const end = Math.min(this.columns, count);
+    this.end = end < count ? end : undefined;
+  }
+
+  scrollToEnd(): void {
+    this.end = undefined;
+  }
+
+  /** The wheel scrolls through the responses: up to older ones. */
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type !== "wheel") return undefined;
+    const lines = Math.trunc(event.wheelDelta ?? 0);
+    if (lines) this.scrollBy(lines);
+    return { handled: true };
+  }
 
   invalidate(): void {
     this.cache = undefined;
@@ -83,9 +133,12 @@ class HistoryView implements Component {
     const height = this.sized && this.sized.viewportHeight > 0 ? this.sized.viewportHeight : FALLBACK_HEIGHT;
     if (this.sized) this.sized.drawnFor = this.sized.viewportHeight;
     const v = vitals(this.env.state);
-    const key = [v.version, width, height];
+    this.columns = Math.max(1, width - GUTTER);
+    const [start, end] = this.range(v.history.length);
+    if (end >= v.history.length) this.end = undefined;
+    const key = [v.version, width, height, start, end];
     if (this.cache && this.cache.key.every((value, index) => value === key[index])) return this.cache.lines;
-    const lines = chartLines(this.env.theme, v.history, width, height, summary(this.env));
+    const lines = chartLines(this.env.theme, v.history.slice(start, end), width, height, summary(this.env));
     this.cache = { key, lines };
     return lines;
   }
@@ -102,12 +155,12 @@ function summary(env: PanelEnv): string {
   return parts.filter((part) => part !== undefined).join(" · ");
 }
 
-function chartLines(theme: ThemeRef, history: readonly ResponseUsage[], width: number, height: number, tail: string): string[] {
+/** The chart of the responses `shown`, the newest that fit the width or fewer. */
+function chartLines(theme: ThemeRef, shown: readonly ResponseUsage[], width: number, height: number, tail: string): string[] {
   const t = theme();
-  if (!history.length) return [t.fg("dim", " -- no responses yet --")];
+  if (!shown.length) return [t.fg("dim", " -- no responses yet --")];
   const rows = Math.max(2, height - EXTRA_ROWS);
   const columns = Math.max(1, width - GUTTER);
-  const shown = history.slice(-columns);
   const totals = shown.map(total);
   const top = scaleFor(totals);
   const label = compactNumber(top);
@@ -129,9 +182,11 @@ function chartLines(theme: ThemeRef, history: readonly ResponseUsage[], width: n
       const filled = Math.max(0, Math.min(8, height8 - low));
       if (cut && row === rows - 1) {
         grid[row]!.push({ glyph: "▲", color: "error" });
+      } else if (response.afterCompaction && row === rows - 1) {
+        // On short charts the 15% headroom can be less than a cell.
+        grid[row]!.push({ glyph: "▼", color: "warning" });
       } else if (filled === 0) {
-        const mark = response.afterCompaction && row === rows - 1;
-        grid[row]!.push(mark ? { glyph: "▼", color: "warning" } : { glyph: " " });
+        grid[row]!.push({ glyph: " " });
       } else {
         grid[row]!.push({ glyph: filled === 8 ? "█" : EIGHTHS[filled]!, color: majorityPart(bounds, low, low + filled) });
       }
@@ -156,18 +211,19 @@ function total(response: ResponseUsage): number {
   return response.cacheRead + response.cacheWrite + response.input + response.output;
 }
 
-/** The scale: the tallest column once the top OUTLIERS are left out, plus HEADROOM, rounded up. */
+/**
+ * The scale: the geometric mean of the tallest column from each of the TRANSITION + 1
+ * leftmost columns on (the newest always among them), plus HEADROOM. Fewer columns
+ * than that count the newest for the ones missing.
+ */
 function scaleFor(totals: readonly number[]): number {
-  const sorted = [...totals].sort((a, b) => b - a);
-  const skip = Math.floor(sorted.length * OUTLIERS);
-  return niceCeiling(Math.max(1, (sorted[skip] ?? 1) * HEADROOM));
-}
-
-/** The smallest round number (STEPS times a power of ten) that is at least `value`. */
-function niceCeiling(value: number): number {
-  const power = 10 ** Math.floor(Math.log10(value));
-  for (const step of STEPS) if (step * power >= value) return step * power;
-  return 10 * power;
+  // The tallest from each column to the right edge, from the right.
+  const tallest: number[] = [];
+  let max = 1;
+  for (let index = totals.length - 1; index >= 0; index--) tallest[index] = max = Math.max(max, totals[index]!);
+  let sum = 0;
+  for (let skip = 0; skip <= TRANSITION; skip++) sum += Math.log(tallest[Math.min(skip, totals.length - 1)]!);
+  return Math.exp(sum / (TRANSITION + 1)) * HEADROOM;
 }
 
 /**

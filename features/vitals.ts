@@ -131,6 +131,8 @@ function readSession(state: Vitals, entries: readonly SessionEntry[], branch: re
     const duration = entry.message.durationMs;
     if (duration !== undefined && duration > 0 && latest.output > 0) speed = latest.output / (duration / 1000);
     const { input, cacheRead, cacheWrite, output } = latest;
+    // No measurement: leave a pending compaction mark for the next measured response.
+    if (input + cacheRead + cacheWrite + output === 0) continue;
     history.push({ input, cacheRead, cacheWrite, output, afterCompaction: compacted });
     compacted = false;
   }

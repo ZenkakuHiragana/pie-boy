@@ -52,4 +52,8 @@ export default async function () {
   assert.deepEqual(built.log[0].result.details, { kept: true });
   assert.equal(built.log[2].result, undefined, 'a call without its result yet');
   assert.deepEqual(built.thinking, ['newest', 'thought'], 'the latest thinking, by lines');
+
+  push({ role: 'assistant', content: [{ type: 'text', text: 'done' }] });
+  rebuildFromBranch(built, { getLeafEntry: () => small.at(-1), getEntry: (id) => smallById.get(id) });
+  assert.deepEqual(built.thinking, [], 'no thinking in the latest response, so none');
 }

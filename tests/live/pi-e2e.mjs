@@ -72,7 +72,7 @@ const check = (name, ok) => {
 
 try {
   assert.ok(await until(() => has('STANDBY'), 30000), 'Pi starts: ' + screen().filter((line) => line.trim()).join('\n'));
-  // DATA: GIT, MODELS, EXTENSIONS, PAGER, NOPE; Alt+H goes back from GIT to the last one.
+  // DATA: MODELS, EXTENSIONS, PAGER, NOPE; Alt+H goes back from MODELS to the last one.
   await key(alt('4'), 300); await key(alt('h'), 300);
   check('a missing command says why', await until(() => has('FAILED: command not found: nope-xyz')));
   await key(alt('h'), 300);

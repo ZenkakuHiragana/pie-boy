@@ -11,7 +11,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   const { config, warnings, file } = await readConfig();
   // One after another: Pi's loader (jiti) hands a module still being loaded to a second
   // import of it made meanwhile, before its exports are set, and two modules imported at
-  // the same time can share one (features/git.ts with panels/git.ts).
+  // the same time can share one (features/git.ts with panels/status.ts).
   const layout = await import("./layout.ts");
   const input = await import("./shell/input.ts");
   const controller = await import("./shell/controller.ts");

@@ -13,16 +13,21 @@ export default async function () {
     const h=await harness({messages});h.reported={tokens:null,contextWindow:1000,percent:null};
     const panel=PANELS.get('context')(h.panelEnv);
     const frame=()=>renderLayoutFrame(panel.component,60,30,()=>{}).lines.map(plain).join('\n');
+    // STATUS's CTX shares the reading: no number while counting, then the same estimate with ≈.
+    const status=PANELS.get('vitals')({...h.panelEnv,cwd:()=>'/project'});
+    const ctx=()=>renderLayoutFrame(status.component,100,25,()=>{}).lines.map(plain).find(l=>l.includes('CTX'));
     const first=h.context.contextData(h.state);
     assert.equal(first.counting,true,'a long branch is measured over several turns of the event loop');
     assert.deepEqual(first.contextParts,[],'no part is shown before the branch is measured');
     assert.equal(first.prompt,'BASE','the prompt is known while the branch is measured');
     let text=frame();
     assert.match(text,/≈--\/1\.0k --/,'no sum before the measure finishes');assert.match(text,/-- counting --/);assert.doesNotMatch(text,/≈0|no estimated parts/);
+    assert.match(ctx(),/CTX\s.*\s--\s/,'STATUS shows no number while counting');assert.doesNotMatch(ctx(),/CTX[^5]*\d%/);
     const before=h.invalidations,done=await h.settled();
     assert.equal(done.counting,false);assert.deepEqual(done.contextParts,expected(h,messages),'the measure in slices gives the parts of one measure');
     assert.equal(h.invalidations,before+1,'the finished measure redraws once');
     text=frame();assert.doesNotMatch(text,/counting|≈--/);assert.match(text,/≈\d+\/1\.0k \d+%/);
+    assert.match(ctx(),new RegExp(`CTX\\s.*\\s≈${text.match(/≈\d+\/1\.0k (\d+%)/)[1]}\\s`),'STATUS shows the estimate of DETAIL with ≈');
     // A session switch drops the measure of the session left.
     h.entries=conversation('LEFT',40).map((message,i)=>({id:'left'+i,message}));await h.emit('turn_end');
     assert.equal(h.context.contextData(h.state).counting,true);
