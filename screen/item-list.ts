@@ -67,7 +67,6 @@ export class ItemList<T> implements Component {
   render(width: number): string[] {
     const sized = this.sized;
     const height = sized && sized.viewportHeight > 0 ? sized.viewportHeight : 0;
-    if (sized) sized.drawnFor = sized.viewportHeight;
     this.options.begin?.(width);
     this.shown = [];
     this.width = width;

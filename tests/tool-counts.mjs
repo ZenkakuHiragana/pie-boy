@@ -2,7 +2,7 @@
 // Built from the branch, the lists are in the calls' order, point to Pi's arguments and
 // results rather than copies, and THINKING takes the latest assistant thinking.
 import assert from 'node:assert/strict';
-import { load } from './support.mjs';
+import { load, plain, theme, tui } from './support.mjs';
 
 export default async function () {
   const { createToolData, pushTool, finishTool, rebuildFromBranch } = await load('state/tools.ts');
@@ -56,4 +56,84 @@ export default async function () {
   push({ role: 'assistant', content: [{ type: 'text', text: 'done' }] });
   rebuildFromBranch(built, { getLeafEntry: () => small.at(-1), getEntry: (id) => smallById.get(id) });
   assert.deepEqual(built.thinking, [], 'no thinking in the latest response, so none');
+
+  // Reopening a branch restores the calls Pi recorded, not just their parent.
+  const { setupTools, toolData } = await load('features/tools.ts');
+  const state = {}, handlers = new Map();
+  setupTools({ on: (event, handler) => handlers.set(event, handler) }, { state, requestRender() {} });
+  const data = toolData(state);
+  const start = (toolCallId, toolName, args, parentToolCallId) =>
+    handlers.get('tool_execution_start')({ toolCallId, toolName, args, parentToolCallId });
+  const finish = (toolCallId, isError, durationMs, parentToolCallId) =>
+    handlers.get('tool_execution_end')({ toolCallId, isError, durationMs, parentToolCallId, result: { content: [] } });
+  start('p', 'codemode', {});
+  start('p/1', 'bash', { command: 'one' }, 'p');
+  finish('p/1', false, 10, 'p');
+  start('p/2', 'bash', { command: 'two' }, 'p');
+  finish('p/2', true, 20, 'p');
+  finish('p', false, 40);
+  const counts = () => [data.ok + data.failed, data.failed, data.logOk, data.logFailed];
+  assert.deepEqual(counts(), [3, 1, 1, 0]);
+  const before = structuredClone(data.tools);
+  const parent = { type: 'toolCall', id: 'p', name: 'codemode', arguments: {} };
+  const result = { role: 'toolResult', toolCallId: 'p', isError: false, content: [], durationMs: 40, nestedCalls: {
+    complete: true, calls: [
+      { id: 'p/1', name: 'bash', arguments: { command: 'one' }, status: 'ok', durationMs: 10 },
+      { id: 'p/2', name: 'bash', arguments: { command: 'two' }, status: 'error', durationMs: 20 },
+    ],
+  } };
+  const restore = (event, messages) => {
+    const branch = messages.map((message, i) => ({ type: 'message', message, parentId: i ? String(i - 1) : null }));
+    handlers.get(event)({}, { sessionManager: { getLeafEntry: () => branch.at(-1), getEntry: id => branch[Number(id)] } });
+  };
+  const turn = [{ role: 'assistant', content: [parent] }, result];
+  restore('session_start', turn);
+  assert.deepEqual(counts(), [3, 1, 1, 0], 'resume keeps TOOLS and FAIL; EXEC LOG counts only the parent');
+  assert.deepEqual(data.tools, before);
+  restore('session_tree', []);
+  assert.deepEqual(counts(), [0, 0, 0, 0]);
+  restore('session_tree', turn);
+  assert.deepEqual(data.tools, before);
+  assert.deepEqual(counts(), [3, 1, 1, 0]);
+  assert.deepEqual(data.log.map(item => item.id), ['p']);
+  assert.equal(data.lastErrorAt, undefined);
+
+  // A missing argument is not a missing call. An unfinished call is neither a
+  // failure nor still active. Keep Pi's order even when sibling results arrive out of order.
+  const sibling = { ...parent, id: 'q' };
+  const partial = { ...result, toolCallId: 'q', nestedCalls: { complete: false, calls: [
+    { id: 'q/1', name: 'read', argumentsBytes: 9014, status: 'ok', durationMs: 0 },
+    { id: 'q/1/1', name: 'bash', arguments: { command: 'pending' }, status: 'unfinished' },
+  ] } };
+  restore('session_tree', [{ role: 'assistant', content: [parent, sibling] }, partial, result]);
+  assert.deepEqual(data.tools.map(t => t.id), ['p', 'p/1', 'p/2', 'q', 'q/1', 'q/1/1']);
+  assert.deepEqual(counts(), [5, 1, 2, 0]);
+  assert.equal(data.tools.at(-1).status, 'unfinished');
+  assert.equal(data.tools.at(-2).durationMs, 0);
+  assert.match(data.tools.at(-2).summary, /9014/);
+  assert.equal(data.active.size, 0);
+  assert.deepEqual(data.log.map(item => item.id), ['p', 'q']);
+
+  // After layout, the rows must appear without a key press or a tool event.
+  await load('panels/tool-list.ts');
+  const { PANELS } = await load('panels/registry.ts');
+  const terminal = { columns: 80, rows: 3, write() {}, hideCursor() {}, showCursor() {}, stop() {} };
+  const screen = new tui.TuiAltScreen(terminal, true);
+  screen.altScreenActive = true;
+  const panel = PANELS.get('tools')({ state, theme: () => theme, focused: () => false, tui: () => screen });
+  try {
+    screen.setLayoutRoot(panel.component);
+    for (const [rows, expected] of [[3, '↳… bash pending'], [7, '↳✗ bash two']]) {
+      terminal.rows = rows;
+      screen.renderNow();
+      const shown = () => screen.getScreenLines().some(line => plain(line).includes(expected));
+      for (let i = 0; i < 50 && !shown(); i++) await new Promise(r => setTimeout(r, 10));
+      assert.ok(shown(), 'TOOL LOG draws ' + expected + ' at height ' + rows);
+    }
+  } finally { screen.stop(); }
+
+  // A repeated call id does not give an earlier, unanswered call the later call's children.
+  restore('session_tree', [turn[0], ...turn]);
+  assert.deepEqual(data.tools.map(t => t.id), ['p', 'p', 'p/1', 'p/2']);
+  assert.deepEqual(counts(), [3, 1, 1, 0]);
 }

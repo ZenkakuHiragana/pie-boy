@@ -93,11 +93,12 @@ export default async function () {
     assert.deepEqual(gitData(status.state).lines, { added: 0, removed: 1 }, 'nothing kept after shutdown');
 
     // A rename adds no lines and an untracked file is not counted.
+    git(repo, 'checkout', '--', '.');
     git(repo, 'mv', 'old name.txt', 'new name.txt');
     writeFileSync(join(repo, 'untracked.txt'), 'not counted\n');
     const rename = feature(repo);
     await rename.show('vitals');
-    assert.deepEqual(gitData(rename.state).lines, { added: 1, removed: 0 });
+    assert.deepEqual(gitData(rename.state).lines, { added: 0, removed: 0 });
     rename.handlers.get('session_shutdown')();
 
     // Before the first commit staged files count against the empty tree.

@@ -38,18 +38,24 @@ export default async function () {
   }
   // STATUS's CTX shows the same estimate as DETAIL, with ≈; Pi's own figure without it.
   const status=PANELS.get('vitals')({...h.panelEnv,cwd:()=>'/project'});
-  const ctx=()=>renderLayoutFrame(status.component,100,25,()=>{}).lines.map(plain).find(l=>l.includes('CTX'));
+  const ctx=(width=100)=>renderLayoutFrame(status.component,width,25,()=>{}).lines.map(plain).find(l=>l.includes('CTX'));
   set();assert.match(ctx(),/CTX\s.*\s≈27%\s/);
   set([990000]);const almost=ctx();
   set([1000000]);assert.match(ctx(),/≈100%/);
   assert.equal(ctx().indexOf('%'),almost.indexOf('%'),'CTX values stay right-aligned');
   assert.equal(ctx().indexOf('≈'),almost.indexOf('≈')-1);
-  const barLength=line=>line.match(/[█▏▎▍▌▋▊▉]+/)[0].length;
+  const barLength=line=>line.match(/[█▏▎▍▌▋▊▉]+/)?.[0].length??0;
   assert.equal(barLength(ctx()),barLength(almost),'the bar keeps its width');
+  for(const width of [36,37,100])assert.equal(barLength(ctx(width)),width===100?19:4,'≈100% keeps the original bar width');
   data.contextParts=[];data.counting=true;data.version++;assert.match(ctx(),/CTX\s.*\s--\s/);assert.doesNotMatch(ctx(),/≈/);data.counting=false;
   h.reported={tokens:123,contextWindow:1000,percent:12.3};await h.emit('turn_end');h.context.contextData(h.state);set([100,100]);
   let text=frame().join('\n');assert.match(text,/123\/1.0k 12%/);assert.doesNotMatch(text,/≈123|≈200/);assert.match(text,/100\s+10%/);assert.match(ctx(),/CTX\s.*\s12%\s/);assert.doesNotMatch(ctx(),/≈/);
   data.captureWarning='Request capture unavailable';data.version++;assert.match(frame().join('\n'),/Request capture unavailable/);data.captureWarning=undefined;
+  h.reported={tokens:1000,contextWindow:1000,percent:100};await h.emit('turn_end');
+  for(const width of [36,37,100]){
+    assert.equal(barLength(ctx(width)),width===100?19:4,'100% keeps the original bar width');
+    assert.doesNotMatch(ctx(width),/≈/);
+  }
   h.reported=undefined;await h.emit('turn_end');h.context.contextData(h.state);set();text=frame().join('\n');assert.match(text,/USAGE UNKNOWN/);assert.match(text,/of \?/);assert.match(text,/120k\s+--/);
   set([]);assert.match(frame().join('\n'),/no estimated parts/);
   await h.emit('session_shutdown');console.log('context inline usage, headers and autoscale assertions passed');

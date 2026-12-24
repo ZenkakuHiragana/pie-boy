@@ -106,7 +106,9 @@ export default async function () {
   await read();
   assert.equal(vitals(state).history.length, 450);
   assert.equal(panel.title(), 'HISTORY  450 responses');
-  assert.equal(frame(40, 10).length, 9);
+  lines = frame(40, 10).map(plain);
+  assert.equal(lines.at(-2).match(/─+/)[0].length, 33);
+  for (let index = 0; index < 33; index++) assert.match(column(lines, index), /█$/, `column ${index} is drawn`);
 
   // The wheel and the panel keys scroll back through older responses; the title tells which are shown.
   const { scroll } = panel;

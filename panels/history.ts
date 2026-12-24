@@ -69,11 +69,10 @@ registerPanel("history", (env) => {
       return end < count ? `HISTORY  ${start + 1}–${end} / ${count} responses` : `HISTORY  ${count} responses`;
     },
     view,
-    "sized",
+    { sized: env.tui },
     () => env.focused("history"),
   );
   view.sized = panel.scroll as SizedView;
-  view.sized.tui = env.tui;
   return { ...panel, scroll: view };
 });
 
@@ -131,7 +130,6 @@ class HistoryView implements Component, Scroller {
 
   render(width: number): string[] {
     const height = this.sized && this.sized.viewportHeight > 0 ? this.sized.viewportHeight : FALLBACK_HEIGHT;
-    if (this.sized) this.sized.drawnFor = this.sized.viewportHeight;
     const v = vitals(this.env.state);
     this.columns = Math.max(1, width - GUTTER);
     const [start, end] = this.range(v.history.length);

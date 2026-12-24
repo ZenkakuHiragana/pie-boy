@@ -21,8 +21,7 @@ export interface Framed {
 
 /**
  * A panel: one title rule above its body. Scrollable bodies get a ScrollView.
- * A "sized" body draws itself for the height it is given: it reads the height from
- * the returned SizedView and records it in `drawnFor`. A sized body taller than
+ * A sized body reads its height from the returned SizedView. A body taller than
  * that height scrolls, with the scrollbar shown while it moves.
  * The focused panel's rule is drawn in the accent colour.
  * A `footer` stays on the panel's last rows, under the body and outside its scrolling,
@@ -32,7 +31,7 @@ export function framed(
   theme: ThemeRef,
   title: () => string,
   body: Component,
-  scroll: "none" | "top" | "end" | "sized",
+  scroll: "none" | "top" | "end" | { sized: () => TUI | undefined },
   focused: () => boolean,
   footer?: Component,
 ): Framed {
@@ -55,8 +54,8 @@ export function framed(
   const scrollView =
     scroll === "none"
       ? undefined
-      : scroll === "sized"
-        ? new SizedView(body, options)
+      : typeof scroll === "object"
+        ? new SizedView(body, options, scroll.sized)
         : new ScrollView(body, options);
   const component = new VStack([
     { component: titleLine, basis: 1, grow: 0, shrink: 0, minSize: 1 },
@@ -74,15 +73,15 @@ export function framed(
  * before the layout tells the height, so a change of height draws once more.
  */
 export class SizedView extends ScrollView {
-  /** The height the content was last drawn for. */
-  drawnFor = -1;
-  /** Pi's layout callback only moves the viewport, reusing the old lines. A
-   * height-dependent body needs a content render to update its mouse targets. */
-  tui?: () => TUI | undefined;
+  constructor(body: Component, options: ScrollViewOptions, private readonly tui: () => TUI | undefined) {
+    super(body, options);
+  }
 
   override updateLayout(contentHeight: number, viewportHeight: number, requestRender: () => void): void {
+    const previous = this.viewportHeight;
     super.updateLayout(contentHeight, viewportHeight, requestRender);
-    if (this.viewportHeight === this.drawnFor) return;
+    if (this.viewportHeight === previous) return;
+    // Pi’s layout callback reuses the old lines. A new height needs new content.
     const ui = this.tui?.();
     if (ui) ui.requestRender();
     else requestRender();

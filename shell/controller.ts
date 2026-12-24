@@ -197,10 +197,10 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
         });
       });
       try {
-        built = buildArrangement(page.layout, (id) => handleFor(id).component, (text) => noSignal(theme, () => text, every), theme, screenHost, resized);
+        built = buildArrangement(page.layout, (id) => handleFor(id).component, (text) => noSignal(env, () => text), theme, screenHost, resized);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        built = { component: noSignal(theme, () => `LAYOUT ERROR: ${message}`, every), panelsAt: () => [] };
+        built = { component: noSignal(env, () => `LAYOUT ERROR: ${message}`), panelsAt: () => [] };
       }
       arrangements.set(key, built);
     }

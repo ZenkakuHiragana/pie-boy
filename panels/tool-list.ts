@@ -34,12 +34,9 @@ registerPanel("tools", (env) => {
 
 function toolLine(env: PanelEnv, tool: ToolEntry): string {
   const t = env.theme();
-  const mark =
-    tool.status === "running"
-      ? t.fg("warning", spinner(env.every(120)))
-      : tool.status === "ok"
-        ? t.fg("success", "✓")
-        : t.fg("error", "✗");
+  const mark = tool.status === "ok" ? t.fg("success", "✓")
+    : tool.status === "error" ? t.fg("error", "✗")
+    : t.fg("warning", tool.status === "unfinished" ? "…" : spinner(env.every(120)));
   const indent = tool.nested ? "  ↳" : "";
   const time = tool.durationMs === undefined ? "" : t.fg("dim", ` ${(tool.durationMs / 1000).toFixed(1)}s`);
   return ` ${indent}${mark} ${t.fg("toolTitle", tool.name)} ${t.fg("muted", tool.summary)}${time}`;

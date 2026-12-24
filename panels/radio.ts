@@ -444,13 +444,12 @@ registerPanel(NOW_PLAYING_PANEL, (env) => {
     new Lines(
       (width) => {
         const height = Math.max(1, view?.viewportHeight ?? 1);
-        if (view) view.drawnFor = height;
         return nowPlayingLines(env, width, height);
       },
       undefined,
       true,
     ),
-    "sized",
+    { sized: env.tui },
     () => env.focused(NOW_PLAYING_PANEL),
   );
   view = panel.scroll as SizedView;

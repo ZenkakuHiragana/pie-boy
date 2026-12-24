@@ -7,6 +7,7 @@
  * that the log costs little memory of its own.
  * The thinking text is kept as its lines, so that a delta changes only the last.
  */
+import type { NestedToolCalls } from "@earendil-works/pi-ai";
 import { sanitize } from "./core.ts";
 
 /** One line of the TOOL LOG list. */
@@ -14,7 +15,7 @@ export interface ToolEntry {
   id: string;
   name: string;
   summary: string;
-  status: "running" | "ok" | "error";
+  status: "running" | "ok" | "error" | "unfinished";
   nested: boolean;
   durationMs?: number;
 }
@@ -205,6 +206,7 @@ type BranchMessage = {
   content?: unknown;
   details?: unknown;
   toolCallId?: string;
+  nestedCalls?: NestedToolCalls;
   isError?: boolean;
   durationMs?: number;
 };
@@ -237,6 +239,28 @@ export function rebuildFromBranch(data: ToolData, session: BranchReader): void {
           const block = blocks[index];
           if (block?.type !== "toolCall" || typeof block.id !== "string") continue;
           const result = results.get(block.id);
+          results.delete(block.id);
+          // Pi saves nested calls in start order on the parent's result. We
+          // reverse the branch below, so append them backwards before the parent.
+          // Even an incomplete record may have all the calls and only lack arguments.
+          const nested = result?.nestedCalls?.calls;
+          if (Array.isArray(nested)) {
+            for (let i = nested.length - 1; i >= 0; i--) {
+              const child = nested[i];
+              if (!child || typeof child.id !== "string" || typeof child.name !== "string") continue;
+              if (child.status !== "ok" && child.status !== "error" && child.status !== "unfinished") continue;
+              calls.push({
+                id: child.id,
+                name: sanitize(child.name),
+                summary: typeof child.argumentsBytes === "number"
+                  ? `[arguments omitted, ${child.argumentsBytes} bytes]`
+                  : summarizeArgs(child.arguments),
+                status: child.status,
+                nested: true,
+                durationMs: child.durationMs,
+              });
+            }
+          }
           const name = sanitize(String(block.name ?? "?"));
           calls.push({
             id: block.id,

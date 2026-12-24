@@ -40,7 +40,7 @@ export interface GaugeInput {
   value?: string;
   /** Name column shared by a group of gauges. */
   labelWidth?: number;
-  /** Value column shared by a group of gauges. */
+  /** Value column, including the space before the number. */
   valueWidth?: number;
   /** Draws the bar for a ratio, `width` cells wide. */
   bar: (ratio: number, width: number) => string;
@@ -51,6 +51,11 @@ function gaugeValue(input: GaugeInput): string {
   return input.value ?? `${Math.round(clampRatio(input.ratio) * 100)}%`;
 }
 
+function valueColumn(input: GaugeInput): number {
+  const width = visibleWidth(gaugeValue(input));
+  return Math.max(width, input.valueWidth ?? width + 1);
+}
+
 /**
  * One gauge: `CTX   █████▍        45%`. Falls back to name and value alone when the
  * width leaves no room for a bar.
@@ -58,16 +63,14 @@ function gaugeValue(input: GaugeInput): string {
 export function gauge(input: GaugeInput, width: number): string {
   const value = gaugeValue(input);
   const labelWidth = input.labelWidth ?? visibleWidth(input.label);
-  const valueWidth = input.valueWidth ?? visibleWidth(value);
+  const valueWidth = valueColumn(input);
   const label = fit(input.label, labelWidth);
-  const tail = padLeft(value, valueWidth);
-  // One blank cell on each side of the bar.
-  const barWidth = width - labelWidth - valueWidth - 2;
+  const barWidth = width - labelWidth - valueWidth - 1;
   if (barWidth < MIN_BAR) {
-    const plain = `${label} ${tail}`;
+    const plain = `${label} ${padLeft(value, valueWidth - 1)}`;
     return visibleWidth(plain) <= width ? plain : `${input.label} ${value}`;
   }
-  return `${label} ${input.bar(input.ratio, barWidth)} ${tail}`;
+  return `${label} ${input.bar(input.ratio, barWidth)}${padLeft(value, valueWidth)}`;
 }
 
 /** Ratio clamped to 0..1; anything that is not a number counts as 0. */
@@ -98,7 +101,7 @@ export function gaugeRow(
   if (half < MIN_CARD_CONTENT) return gauge(left, width);
   // Columns given by the caller are kept, so gauges on different rows can share them.
   const labelWidth = Math.max(left.labelWidth ?? 0, right.labelWidth ?? 0, visibleWidth(left.label), visibleWidth(right.label));
-  const valueWidth = Math.max(left.valueWidth ?? 0, right.valueWidth ?? 0, visibleWidth(gaugeValue(left)), visibleWidth(gaugeValue(right)));
+  const valueWidth = Math.max(valueColumn(left), valueColumn(right));
   const leftText = gauge({ ...left, labelWidth, valueWidth }, column);
   const rightText = gauge({ ...right, labelWidth, valueWidth }, column);
   const place = (center: number, low: number, high: number) => Math.max(low, Math.min(high, Math.round(center - column / 2)));

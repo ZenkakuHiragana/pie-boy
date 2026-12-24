@@ -22,7 +22,7 @@ export default async function () {
       },
       follow, theme: env.theme, ...extra,
     });
-    const panel = framed(env.theme, () => 'LIST', list, 'sized', () => true);
+    const panel = framed(env.theme, () => 'LIST', list, { sized: () => undefined }, () => true);
     list.sized = panel.scroll;
     const rows = () => {
       renderLayoutFrame(panel.component, 30, 11, () => {});
@@ -116,7 +116,7 @@ export default async function () {
     draw: (item) => Array.from({ length: item === 2 && tall ? 30 : 1 }, (_, line) => `${item}.${line}`),
     follow: 'start', theme: env.theme,
   });
-  const shrinkPanel = framed(env.theme, () => 'S', shrink, 'sized', () => true);
+  const shrinkPanel = framed(env.theme, () => 'S', shrink, { sized: () => undefined }, () => true);
   shrink.sized = shrinkPanel.scroll;
   const shrinkRows = () => {
     renderLayoutFrame(shrinkPanel.component, 30, 6, () => {});

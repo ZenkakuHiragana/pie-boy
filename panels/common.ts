@@ -284,7 +284,7 @@ export function itemListPanel(
   list: Component & ListView & { sized?: SizedView },
   selection?: Selection,
 ): PanelHandle {
-  const panel = framed(env.theme, title, list, "sized", () => env.focused(id));
+  const panel = framed(env.theme, title, list, { sized: env.tui }, () => env.focused(id));
   list.sized = panel.scroll as SizedView;
   if (!selection) return { ...panel, scroll: list };
   selection.drawnBy(list);
@@ -356,4 +356,4 @@ export function withCursor(env: PanelEnv, selection: Selection, id: string, line
   return lines.map((line, index) => (index >= from && index < to ? mark : " ") + line);
 }
 
-registerPanel("nosignal", (env) => ({ component: noSignal(env.theme, () => "NO SIGNAL", env.every), title: () => "NO SIGNAL" }));
+registerPanel("nosignal", (env) => ({ component: noSignal(env, () => "NO SIGNAL"), title: () => "NO SIGNAL" }));

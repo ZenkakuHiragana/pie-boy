@@ -180,9 +180,8 @@ const views = new WeakMap<PieBoyState, TreeView>();
 registerPanel(TREE_PANEL, (env) => {
   const view = new TreeView(env);
   views.set(env.state, view);
-  const panel = framed(env.theme, () => "TREE", view, "sized", () => env.focused(TREE_PANEL));
+  const panel = framed(env.theme, () => "TREE", view, { sized: env.tui }, () => env.focused(TREE_PANEL));
   view.sized = panel.scroll as SizedView;
-  view.sized.tui = env.tui;
   return { ...panel, list: view };
 }, { own: ["pieBoy.tree.help", "pieBoy.tree.previousBranch", "pieBoy.tree.nextBranch", "pieBoy.tree.here"], field: ["pieBoy.field.cancel"] });
 
@@ -250,7 +249,6 @@ class TreeView implements Component, ListControl {
 
   render(width: number): string[] {
     const height = this.sized?.viewportHeight ?? FALLBACK_HEIGHT;
-    if (this.sized) this.sized.drawnFor = height;
     // Until Pi measures the panel, a guessed height could move a different
     // entry under the pointer between a press and its release.
     this.goTo = undefined;

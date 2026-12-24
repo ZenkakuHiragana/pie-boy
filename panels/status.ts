@@ -22,7 +22,6 @@ registerPanel(VITALS_PANEL, (env) => {
     new Lines(
       (width) => {
         const height = Math.max(1, view?.viewportHeight ?? 1);
-        if (view) view.drawnFor = height;
         // Centred up and down; a panel too short for it all scrolls from the top.
         const lines = vitalsLines(env, width);
         return [...Array.from({ length: Math.max(0, Math.floor((height - lines.length) / 2)) }, () => ""), ...lines];
@@ -40,7 +39,7 @@ registerPanel(VITALS_PANEL, (env) => {
         view?.viewportHeight,
       ],
     ),
-    "sized",
+    { sized: env.tui },
     () => env.focused(VITALS_PANEL),
     // Why logo.* could not be shown, on the panel's last row whether or not the rest scrolls.
     new Lines((width) => {
@@ -220,7 +219,7 @@ function vitalsLines(env: PanelEnv, width: number): string[] {
     ? [logo.left, logo.left + logo.columns] as const
     : [inner / 4, inner * 3 / 4] as const };
   // The four gauges share their name and value columns, so their bars are the same
-  // length. The value column fits "≈100%", so a bar does not move as its value grows.
+  // length. The space before 100% also fits the estimate mark in ≈100%.
   // The line is drawn in "text"; after its bar, the colour is set again for the value.
   const columns = {
     labelWidth: visibleWidth("CACHE"),

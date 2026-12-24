@@ -39,8 +39,6 @@ class TerminalView implements Component, Scroller {
   sized?: SizedView;
   /** The lines last drawn, kept while the program holds its screen (TerminalSession.holding). */
   private last?: { width: number; height: number; top: number; lines: string[] };
-  /** A frame was asked for after one drawn before the layout gave the panel its height. */
-  private askedForHeight = false;
 
   constructor(
     private readonly env: PanelEnv,
@@ -97,22 +95,10 @@ class TerminalView implements Component, Scroller {
 
   render(width: number): string[] {
     const height = this.sized && this.sized.viewportHeight > 0 ? this.sized.viewportHeight : 0;
-    if (this.sized) this.sized.drawnFor = height;
     const session = this.session;
     const focused = this.env.focused(this.id);
     session?.focus(focused);
-    if (height === 0) {
-      // The first frame of a page draws the panel before the layout has given it a
-      // height, and nothing may draw again until a key is pressed; the program
-      // starts once it has a size, so ask for the next frame (once).
-      if (!this.askedForHeight) {
-        this.askedForHeight = true;
-        setImmediate(() => this.env.tui()?.requestRender());
-      }
-      return [];
-    }
-    this.askedForHeight = false;
-    if (!session || width < 2) return [];
+    if (!height || !session || width < 2) return [];
     session.resize(width, height);
     const term = session.term;
     const last = this.last;
@@ -171,7 +157,7 @@ export function registerTerminalPanels(terminals: Readonly<Record<string, Termin
       const panel = framed(env.theme, () => {
         const back = session?.scrolledBack() ?? 0;
         return [name.toUpperCase(), titleState(session), back > 0 ? `↑ ${back}` : ""].filter(Boolean).join("  ");
-      }, view, "sized", () => env.focused(id));
+      }, view, { sized: env.tui }, () => env.focused(id));
       view.sized = panel.scroll as SizedView;
       return { ...panel, scroll: view, terminal: { input: (data) => session?.input(data) } };
     });
