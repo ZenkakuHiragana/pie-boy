@@ -256,6 +256,8 @@ export default async function () {
   assert.equal(encodeKey('\x1b[200~hi\x1b[201~', legacy), 'hi');
   assert.equal(encodeKey('\x1b[200~hi\x1b[201~', { ...legacy, bracketedPaste: true }), '\x1b[200~hi\x1b[201~');
   assert.equal(encodeKey('\x1b[200~a\r\nb\nc\rd\x1b[201~', legacy), 'a\rb\rc\rd', 'CR LF, LF and CR are each the Enter key');
+  assert.equal(encodeKey('\x1b[200~\r\0\n\x1b[201~', legacy), '\r\r',
+    'dropping NUL must not turn two line breaks into one CRLF');
   assert.equal(encodeKey('\x1b[200~a\tb\x03c\x7fd\x85e\x1b[31mf\x1b[201~', legacy), 'a\tbcde[31mf', 'C0, DEL and C1 go; Tab stays');
   assert.equal(encodeKey('\x1b[200~a\x1b[201~rm\r\x1b[201~', { ...legacy, bracketedPaste: true }), '\x1b[200~a[201~rm\r\x1b[201~', 'a pasted end marker loses its ESC and cannot end the paste early');
   assert.equal(encodeKey('\x1b[200~a\r\nb\x1b[201~', { ...legacy, bracketedPaste: true, win32InputMode: true, kittyFlags: 1 }), '\x1b[200~a\rb\x1b[201~', 'in every key protocol');

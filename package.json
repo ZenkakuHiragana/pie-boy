@@ -28,7 +28,8 @@
     "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
-    "test": "node tests/run.mjs",
+    "test": "node --test",
+    "coverage": "node --test --experimental-test-coverage --test-coverage-include=\"*.ts\" --test-coverage-include=\"{features,panels,screen,shell,state}/*.ts\"",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
@@ -51,6 +52,7 @@
     "@earendil-works/pi-coding-agent": "^1.10.0",
     "@earendil-works/pi-tui": "^1.10.0",
     "@types/node": "22.19.19",
+    "fast-check": "5.0.1",
     "typescript": "^7.0.2"
   },
   "peerDependencies": {

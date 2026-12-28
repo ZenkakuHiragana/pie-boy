@@ -3,7 +3,7 @@
 // node-pty's fields, programs start, exit, restart, get killed and take keys without
 // leaving processes or handles behind, and mouse reports, keys, pastes and focus
 // reports reach them as a terminal sends them. Not part of
-// tests/run.mjs, which runs without native dependencies; run it after changing
+// npm test, which runs without native dependencies; run it after changing
 // node-pty or its version:
 //   PI_SCRATCHPAD=<dir> node tests/live/terminal-live.mjs
 import assert from 'node:assert/strict';

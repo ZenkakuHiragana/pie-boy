@@ -9,17 +9,38 @@ npm install
 npm test
 ```
 
-The tests run against the Pi in this repository's devDependencies, take about a
-minute, and make no network or model requests. To keep the files they write, set
-`PI_SCRATCHPAD` to an existing folder.
+The tests use the Pi in this repository's devDependencies and make no network
+or model requests. Set `PI_SCRATCHPAD` to an existing folder to keep the runner
+from removing its scratch directory.
 
-`npm run typecheck` checks the types.
+```sh
+npm test -- --test-name-pattern=effects
+npm run coverage
+npm run typecheck
+```
+
+The pattern is a regular expression on test names, not filenames. Use
+`--test-name-pattern=^effects:` for the EFFECTS group alone. Coverage reports
+the application TypeScript loaded during the run, not files never imported.
 
 ## Adding a test
 
-A test is a file in `tests/` whose default export is an async function, called from
-`tests/run.mjs`. Add the call there. Start the file with a comment saying what
-behavior it holds pie-boy to.
+Register the behavior in [run.test.mjs](run.test.mjs). The suites run in order
+and share Pi and its TypeScript loader. Put a new suite in a module exporting
+an async function as its default. Import it through `suite` so selecting a
+different test doesn't run its setup.
+
+```js
+test('radio-search: An older search cannot overwrite a newer one', suite('./radio-search.mjs'));
+```
+
+Start the file with a comment saying what behavior it holds pie-boy to.
+For example, in [EFFECTS](effects.mjs), changing `old A A` to `A A new`
+leaves **two messages** between the edits, even though they say the same
+thing. [The generated test](effects-properties.mjs) varies the messages
+between the edits. If it fails, read the shortened example and the expected
+and actual counts under `cause`. Rerun the same command to repeat the fixed
+seed with the installed version of fast-check.
 
 `tests/support.mjs` gives what most tests need:
 

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { harness, load, theme as piTheme, themes, plain, tui } from './support.mjs';
+import { api, harness, load, theme as piTheme, themes, plain, tui } from './support.mjs';
 
 export default async function () {
   themes.setThemeInstance(piTheme);
@@ -159,7 +159,8 @@ export default async function () {
   try {
     const piKeybindings = piKeys();
     tui.setKeybindings(piKeybindings);
-    piEditor = pieBoyEditor(editorShell, () => {}, { requestRender() {}, terminal: { rows: 40, columns: 100 } }, themes.getEditorTheme(), tui.getKeybindings());
+    const screen = { requestRender() {}, terminal: { rows: 40, columns: 100 } };
+    piEditor = pieBoyEditor(editorShell, () => {}, screen, themes.getEditorTheme(), piKeybindings);
     for (const action of ['app.clear', 'app.model.select', 'app.message.followUp', 'app.message.dequeue']) piEditor.onAction(action, () => editorCalls.push(action));
     piEditor.onEscape = () => editorCalls.push('escape');
     piEditor.onCtrlD = () => editorCalls.push('exit');
@@ -193,6 +194,19 @@ export default async function () {
     piEditor.setText('');
     assert.deepEqual(press('\x04'), ['exit'], 'ctrl+d exits on an empty draft');
     assert.deepEqual(press('\x7f'), ['ignored']);
+    // Compare with Pi itself: whitespace is still a draft, not permission to exit.
+    const standard = new api.CustomEditor(screen, themes.getEditorTheme(), piKeybindings);
+    for (const draft of ['', ' ', '　']) {
+      let exited = false;
+      standard.onCtrlD = () => { exited = true; };
+      standard.setText(draft);
+      standard.handleInput('\x04');
+      piEditor.setText(draft);
+      const label = 'Ctrl+D with ' + JSON.stringify(draft);
+      assert.equal(exited, draft === '', 'Pi: ' + label);
+      assert.equal(press('\x04').includes('exit'), exited, 'panel must agree with Pi: ' + label);
+      assert.equal(piEditor.getText(), draft, 'panel preserves the draft: ' + label);
+    }
     // The user's keybindings, changed as Pi changes them: Pi's actions are found by name.
     piKeybindings.setUserBindings({ 'app.model.select': 'ctrl+o', 'app.message.followUp': 'ctrl+t' });
     piEditor.setText('draft');

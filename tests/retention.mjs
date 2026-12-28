@@ -36,5 +36,19 @@ export default async function () {
     assert.equal(data.last,undefined,event+' must release the actual published object');
     assert.equal(h.context.contextData(h.state).last,undefined);
   }
+  // ADR 0004: a measurement queued in the old session must not publish in the new one.
+  const pending = await harness();
+  // Reading contextData after the event would start the measurement.
+  const old = pending.context.contextData(pending.state);
+  await pending.emit('context_with_system', {messages:[system(),user('old session only')]});
+  assert.ok(old.observing, 'switch before the measurement finishes');
+  pending.sessionId = 'new session';
+  pending.entries = [];
+  await pending.emit('session_start');
+  await new Promise(resolve => setImmediate(resolve));
+  const current = await pending.settled();
+  assert.equal(old.last, undefined, 'the old observation stays discarded');
+  assert.equal(current.last, undefined, 'the new session has not observed an input');
+
   console.log('one-input text lifetime and metadata exclusion assertions passed');
 }

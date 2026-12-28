@@ -81,6 +81,20 @@ export default async function effects() {
   assert.match(render(detail),/検索して。[^]*検索して！/);
   assert.doesNotMatch(render(detail),/unchanged messages/);
 
+  // ADR 0003: two identical messages still occupy two places between edits.
+  const repeated = await harness({messages:[system(),user('old'),user('same'),user('same')]});
+  await repeated.capture([system(),user('same'),user('same'),user('new')]);
+  assert.match(render(make(repeated).detail), /− old[^]*2 unchanged messages[^]*\+ new/);
+
+  // ADR 0004: read the actual edits, including repeated lines and a final blank line.
+  const { textHunks } = await load('state/context-diff.ts');
+  const { hunkLines } = await load('panels/text-diff.ts');
+  const edits = (before, after) => hunkLines(theme, 80, textHunks(before, after))
+    .map(line => plain(line).trim()).filter(line => /^[−+]/.test(line));
+  assert.deepEqual(edits('', 'A\nA\n'), ['+ A', '+ A', '+']);
+  assert.deepEqual(edits('A\nB', ''), ['− A', '− B']);
+  assert.deepEqual(edits('old\nsame', 'same\nnew'), ['− old', '+ new']);
+
   // A long compaction summary recategorized into a custom message: both
   // categories show the same small change, not thousands of unchanged lines.
   const shared = Array.from({length:3888},(_,i)=>'same line '+i).join('\n');

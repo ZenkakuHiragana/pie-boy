@@ -1,12 +1,13 @@
 // An image link inside a code block stays a link: a fence closes as CommonMark closes it.
 // An image with more pixels than its cells show is sent shrunk to them, once a worker has
 // shrunk it; a smaller one is sent as it is. Pi's markdown keeps an image's rows, and its
-// sequence on the row pi-tui put it.
+// sequence on the row pi-tui put it. Counting the rows to keep for an image adds no Kitty
+// image to those pi-tui keeps.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { load, theme, themes, tui } from './support.mjs';
+import { load, loadPi, theme, themes, tui } from './support.mjs';
 
 export default async function () {
   const { replaceImageLinks } = await load('features/image-links.ts');
@@ -83,6 +84,8 @@ async function shrinking() {
       assert.equal(invalidations, count, 'the shrunk image is drawn again');
     };
     const size = async (data) => { const image = await Image.decode(data); return [image.width, image.height]; };
+    // The rows of the tallest Kitty image pi-tui keeps: what an image drawn registers.
+    const { getMaxKittyImageRows: registered } = await loadPi('pi-tui/dist/terminal-image.js');
 
     tui.setCapabilities({ ...capabilities, images: 'kitty' });
     tui.setCellDimensions({ widthPx: 10, heightPx: 20 });
@@ -106,11 +109,17 @@ async function shrinking() {
 
     // Another width shrinks it again; a shrinking for a width left is not shown.
     draw('big.png', 30);
-    draw('big.png', 60);
+    // Its rows are counted, taller than any image drawn yet, and no image is registered.
+    const tallest = registered();
+    const counting = draw('big.png', 60);
+    assert.ok(tallest < counting.length, 'taller than any image drawn yet');
+    assert.equal(registered(), tallest, 'counting its rows registers no image');
     await until(2);
     await wait(200);
     assert.equal(invalidations, 2, 'the width left is not drawn');
-    assert.deepEqual(await size(sent(draw('big.png', 60))), [580, 290]);
+    const wider = draw('big.png', 60);
+    assert.deepEqual(await size(sent(wider)), [580, 290]);
+    assert.equal(registered(), wider.length, 'drawing it registers it');
 
     // A taller cell keeps 24 rows at most: 24 x 10 = 240 pixels high, 480 wide.
     tui.setCellDimensions({ widthPx: 10, heightPx: 10 });
