@@ -3,7 +3,7 @@ import { harness, load, plain, renderLayoutFrame, theme, themes, tui } from './s
 
 export default async function panelKeys() {
   themes.setThemeInstance(theme);
-  for (const path of ['panels/radio.ts', 'panels/models.ts', 'panels/tree.ts', 'panels/inv.ts']) await load(path);
+  for (const path of ['panels/radio.ts', 'panels/models.ts', 'panels/tree.ts', 'panels/inv.ts', 'panels/status.ts']) await load(path);
   const { PANELS } = await load('panels/registry.ts');
   const { createKeybindings } = await load('keybindings.ts');
   const h = await harness();
@@ -21,6 +21,7 @@ export default async function panelKeys() {
     'pieBoy.radio.volumeDown': 'v', 'pieBoy.radio.deleteStation': 'd', 'pieBoy.radio.addPlaylist': [],
     'pieBoy.field.cancel': 'ctrl+q', 'pieBoy.tree.help': 'h', 'pieBoy.tree.previousBranch': 'p',
     'pieBoy.tree.nextBranch': [], 'pieBoy.tree.here': 'b', 'pieBoy.panel.activate': 'ctrl+x',
+    'pieBoy.context.previous': 'p', 'pieBoy.context.next': [],
   });
   const model = make('modellist', custom);
   assert.match(model.title(), /u: scoped/);
@@ -54,6 +55,14 @@ export default async function panelKeys() {
   assert.equal(tree.list.key('b'), true);
   assert.equal(tree.list.key('.'), false);
   assert.equal(tree.list.key(']'), false);
+  const detail = make('context', custom);
+  assert.equal(detail.key('h'), false);
+  assert.equal(detail.key('\x1b[D'), false);
+  assert.equal(detail.key('l'), false);
+  assert.equal(detail.key('p'), true);
+  text = frame(detail);
+  assert.match(text, /─ p switch view/);
+  assert.doesNotMatch(text, /left|right\/l/);
 
   const { pieBoyEditor } = await load('shell/editor.ts');
   const shell = {

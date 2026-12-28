@@ -81,7 +81,7 @@ export function setupInput(pi: ExtensionAPI, shell: Shell): void {
       }
     } else if (keys.matches(data, "pieBoy.panel.activate")) handle?.list?.activate();
     else if (keys.matches(data, "pieBoy.panel.maximize")) shell.toggleMaximized();
-    else if (!handle?.list?.key?.(data)) return false;
+    else if (!(handle?.list ? handle.list.key?.(data) : handle?.key?.(data))) return false;
     return true;
   };
 

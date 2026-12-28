@@ -1,23 +1,40 @@
 import assert from 'node:assert/strict';
-import {load,harness,system,user,assistant,api} from './support.mjs';
+import {harness,system,user,assistant,api} from './support.mjs';
+
 export default async function () {
-  const {captureRequest}=await load('state/request-context.ts');
   const h=await harness();
-  const secret='PAYLOAD_NOT_TO_RETAIN';
-  const messages=[system(),user(secret),assistant('',{content:[{type:'text',text:secret,textSignature:secret},{type:'thinking',thinking:secret,thinkingSignature:secret},{type:'toolCall',id:'call',name:'lookup',arguments:{text:secret},thoughtSignature:secret}]}),
-    {role:'toolResult',toolCallId:'call',toolName:'lookup',content:[{type:'image',data:secret,mimeType:'image/png'}],details:{copy:secret},timestamp:4,isError:false}];
-  const snapshot=captureRequest(h.ctx.sessionManager.buildSessionProjection(),messages,'BASE',h.ctx.sessionManager.getLeafId());
-  assert.ok(!JSON.stringify(snapshot.conversation).includes(secret));
-  for (const edit of snapshot.conversation) {
-    assert.ok(!('message' in edit));
-    assert.deepEqual(Object.keys(edit).sort(),edit.type==='deleted'?['entryId','type']:edit.type==='added'?['contribution','type']:['contribution','entryId','type']);
-    if (edit.type==='deleted') continue;
-    const c=edit.contribution;
-    assert.deepEqual(Object.keys(c).sort(),c.thinking?['parts','thinking']:['parts']);
-    for (const p of c.parts) {assert.deepEqual(Object.keys(p).sort(),['label','tokens']);assert.equal(typeof p.label,'string');assert.ok(Object.keys(p.tokens).sort().join(',')==='chars4,ctok_v3,ctok_v4.7,ctok_v4.8,o200k_base'&&Object.values(p.tokens).every(Number.isFinite));}
-    if(c.thinking){assert.deepEqual(Object.keys(c.thinking).sort(),['model','tokens']);assert.deepEqual(c.thinking.model,{provider:'p',api:'a',id:'m'});assert.ok(Object.keys(c.thinking.tokens).sort().join(',')==='chars4,ctok_v3,ctok_v4.7,ctok_v4.8,o200k_base'&&Object.values(c.thinking.tokens).every(Number.isFinite));}
+  const secret='MUST_NOT_RETAIN';
+  const text='text retained for the latest input';
+  const messages=[system(),user(text),assistant('',{content:[
+    {type:'text',text,textSignature:secret},
+    {type:'thinking',thinking:text,thinkingSignature:secret},
+    {type:'toolCall',id:secret,name:'lookup',arguments:{q:text},thoughtSignature:secret}
+  ]}),{role:'toolResult',toolCallId:'call',toolName:'lookup',content:[{type:'image',data:secret,mimeType:'image/png'}],details:{copy:secret},timestamp:4,isError:false},
+    {role:'custom',customType:'memory',content:'memory only at preparation',details:{copy:secret},display:false,timestamp:5}];
+  const data=await h.capture(messages);
+  assert.ok(data.last);
+  const parts=data.last.conversation.flatMap(g=>g.after);
+  assert.deepEqual(parts.map(p=>p.label),['USER','TOOL CALLS','ASSISTANT','THINKING','TOOL RESULTS','OTHER']);
+  for(const p of parts) {
+    assert.deepEqual(Object.keys(p).sort(),['label','text','tokens']);
+    assert.ok(Number.isFinite(p.tokens));
   }
-  const toolContribution=snapshot.conversation.find(e=>e.contribution?.parts.some(p=>p.label==='TOOL RESULTS')).contribution;
-  assert.equal(toolContribution.parts.reduce((n,p)=>n+p.tokens.chars4,0),api.estimateTokens(messages[3]));
-  console.log('numeric-only retained conversation assertions passed');
+  assert.equal(parts.at(-1).text,'memory only at preparation');
+  assert.equal(parts.find(p=>p.label==='TOOL RESULTS').tokens,api.estimateTokens(messages[3]));
+  assert.ok(!JSON.stringify(data.last).includes(secret));
+  h.append(assistant('later')); await h.emit('turn_end');
+  assert.ok(JSON.stringify(h.context.contextData(h.state).last).includes(text));
+
+  await h.capture();
+  assert.ok(data.last);assert.equal(data.last.conversation.length,0);
+  assert.ok(!JSON.stringify(data.last).includes(text));
+  for (const event of ['session_compact','session_start','session_shutdown']) {
+    await h.capture(messages);
+    assert.ok(data.last.conversation.length);
+    if (event==='session_start') h.sessionId='another session';
+    await h.emit(event);
+    assert.equal(data.last,undefined,event+' must release the actual published object');
+    assert.equal(h.context.contextData(h.state).last,undefined);
+  }
+  console.log('one-input text lifetime and metadata exclusion assertions passed');
 }

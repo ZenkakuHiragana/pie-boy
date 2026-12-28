@@ -22,22 +22,25 @@ function expected(messages, prompt='BASE', tools=[]) {
   }
   return Object.fromEntries(Object.entries(totals).filter(([,n])=>n>0).sort(([a],[b])=>a.localeCompare(b)));
 }
-function check(h, messages, {prompt='BASE', tools=[], origin='observed', thinking=0}={}) {
-  const d=h.context.contextData(h.state);
+function check(h, messages, {prompt='BASE', tools=[], recorded=false, thinking=0}={}) {
+  const data=h.context.contextData(h.state);
+  const d=recorded?data:data.last;
+  assert.ok(d,'a recorded or observed input is available');
   const want=expected(messages,prompt,tools);
   if (thinking) want.THINKING=thinking;
-  assert.deepEqual(Object.fromEntries(d.contextParts.map(p=>[p.label,p.tokens]).sort(([a],[b])=>a.localeCompare(b))),
-    Object.fromEntries(Object.entries(want).sort(([a],[b])=>a.localeCompare(b))));
-  assert.equal(d.prompt,prompt); assert.deepEqual(d.tools,tools); assert.equal(d.origin,origin);
-  const invPrompt=h.inventory.prompt(h.state);
-  assert.equal(invPrompt.text,prompt); assert.equal(invPrompt.tokens,tokens(prompt)); assert.equal(invPrompt.origin,origin);
-  const declared=h.inventory.tools(h.state).filter(t=>t.active);
-  assert.deepEqual(declared.map(t=>t.name).sort(),tools.map(t=>t.name).sort());
-  for (const t of tools) {
-    const row=declared.find(x=>x.name===t.name);
-    assert.equal(row.tokens,tokens(`${t.name}: ${t.description}\n${JSON.stringify(t.parameters)}`));
-    assert.equal(row.description,t.description); assert.equal(row.origin,origin);
+  assert.deepEqual(Object.fromEntries(d.contextParts.map(p=>[p.label,p.tokens])),want);
+  if (recorded) {
+    assert.equal(data.prompt,prompt);
+    assert.deepEqual(data.tools,tools.map(({name,description,parameters})=>({name,description,parameters})));
   }
+  const live=h.context.loadoutData(h.state);
+  const invPrompt=h.inventory.prompt(h.state);
+  assert.equal(invPrompt.text,h.ctx.getSystemPrompt());
+  assert.equal(invPrompt.tokens,tokens(h.ctx.getSystemPrompt()));
+  const declared=h.inventory.tools(h.state).filter(t=>t.active);
+  assert.deepEqual(declared.map(t=>t.name).sort(),h.pi.getActiveTools().sort());
+  assert.equal(live.contextParts.find(p=>p.label==='TOOLS')?.tokens??0,
+    declared.reduce((n,t)=>n+tokens(t.name+': '+t.description+'\n'+JSON.stringify(t.parameters)),0));
 }
 
 export default async function () {
@@ -50,7 +53,8 @@ export default async function () {
   await h.capture(request);
   check(h,request,{tools:[def]});
   const reply=assistant('new answer'); h.append(reply); await h.emit('turn_end');
-  check(h,[...request,reply],{tools:[def]});
+  check(h,request,{tools:[def]});
+  check(h,[...initial,reply],{tools:[def],recorded:true});
 
   // Bounded deterministic matrix: multiple sizes around char/4 boundaries,
   // each role is independently replaced, removed, or added around anchors.
@@ -68,7 +72,8 @@ export default async function () {
         const fixture=await harness({messages:before}); await fixture.capture(after);
         check(fixture,after);
         const tail=user('tail'); fixture.append(tail); await fixture.emit('turn_end');
-        check(fixture,[...after,tail]);
+        check(fixture,after);
+        check(fixture,[...before,tail],{recorded:true});
       }
     }
   }
@@ -88,7 +93,8 @@ export default async function () {
   await actual.capture([base[0],user('changed first',12),...base.slice(2)]);
   check(actual,[base[0],user('changed first',12),...base.slice(2)]);
   session.appendContextEdit(second,{content:'later independent edit'}); await actual.emit('turn_end');
-  check(actual,[base[0],user('changed first',12),base[2],user('later independent edit',12),base[4]]);
+  check(actual,[base[0],user('changed first',12),...base.slice(2)]);
+  check(actual,[base[0],base[1],base[2],user('later independent edit',12),base[4]],{recorded:true});
   assert.notEqual(first,second);
 
   // With equal payloads, delete the first occurrence (anchors disambiguate),
@@ -104,7 +110,8 @@ export default async function () {
   await dh.capture([db[0],...db.slice(2)]);
   check(dh,[db[0],...db.slice(2)]);
   deletion.appendContextEdit(survivor,{content:'survivor edited'}); await dh.emit('turn_end');
-  check(dh,[db[0],db[2],user('survivor edited',12),db[4]]);
+  check(dh,[db[0],...db.slice(2)]);
+  check(dh,[db[0],db[1],db[2],user('survivor edited',12),db[4]],{recorded:true});
 
   // Request-only additions belong to the captured branch, not its sibling.
   const branches=api.SessionManager.inMemory();
@@ -116,21 +123,24 @@ export default async function () {
   await bh.capture([...branchA,injection]); check(bh,[...branchA,injection]);
   const leafA=branches.getLeafId();
   branches.branch(root); branches.appendMessage(user('branch B')); await bh.emit('session_tree');
-  check(bh,[system(),user('branch B')],{origin:'recorded'});
+  check(bh,[system(),user('branch B')],{recorded:true});
+  assert.equal(bh.context.contextData(bh.state).last,undefined);
   branches.branch(leafA); await bh.emit('session_tree'); check(bh,[...branchA,injection]);
 
   const reorder=await harness({messages:[system(),user('1111',3),assistant('22222222'),user('333333333333',3)]});
   const b=reorder.entries.map(e=>e.message);
   const reordered=[b[0],b[3],b[2],b[1]];
   await reorder.capture(reordered); check(reorder,reordered);
-  reorder.append(custom('after reorder')); await reorder.emit('turn_end'); check(reorder,[...reordered,custom('after reorder')]);
+  reorder.append(custom('after reorder')); await reorder.emit('turn_end'); check(reorder,reordered);
+  check(reorder,[...b,custom('after reorder')],{recorded:true});
 
-  // Thinking is re-evaluated against the selected model, not frozen at capture.
+  // Thinking follows the new model on the recorded branch only.
   const thought=assistant('',{content:[{type:'thinking',thinking:'12345678'}],usage:{reasoning:9}});
   const models=await harness({messages:[system(),user('hello'),thought]});
   await models.capture(); check(models,[system(),user('hello')],{thinking:9});
   models.ctx.model={provider:'p',api:'a',id:'m2',contextWindow:1000}; await models.emit('model_select');
-  check(models,[system(),user('hello')]);
+  check(models,[system(),user('hello')],{thinking:9});
+  check(models,[system(),user('hello')],{recorded:true});
   models.ctx.model={provider:'p',api:'a',id:'m',contextWindow:1000}; await models.emit('model_select');
   check(models,[system(),user('hello')],{thinking:9});
   // These thoughts are request-only additions/replacements, not unchanged history.
@@ -142,7 +152,7 @@ export default async function () {
     check(captured,[system(),user('hello')],{thinking:9});
     for (const mismatch of [{provider:'p',api:'a',id:'m2'},{provider:'other',api:'a',id:'m'},{provider:'p',api:'other',id:'m'}]) {
       captured.ctx.model={...mismatch,contextWindow:1000};await captured.emit('model_select');
-      check(captured,[system(),user('hello')]);
+      check(captured,[system(),user('hello')],{thinking:9});
       captured.ctx.model={provider:'p',api:'a',id:'m',contextWindow:1000};await captured.emit('model_select');
       check(captured,[system(),user('hello')],{thinking:9});
     }
@@ -152,7 +162,7 @@ export default async function () {
   await initiallyExcluded.capture([...initiallyExcluded.entries.map(e=>e.message),thought]);
   check(initiallyExcluded,[system(),user('hello')]);
   initiallyExcluded.ctx.model={provider:'p',api:'a',id:'m',contextWindow:1000};await initiallyExcluded.emit('model_select');
-  check(initiallyExcluded,[system(),user('hello')],{thinking:9});
+  check(initiallyExcluded,[system(),user('hello')]);
   initiallyExcluded.ctx.model={provider:'p',api:'a',id:'m2',contextWindow:1000};await initiallyExcluded.emit('model_select');
   check(initiallyExcluded,[system(),user('hello')]);
   // A virtual model with no successful recorded response has unknown identity;

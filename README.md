@@ -37,8 +37,9 @@ the terminal is larger.
 
 ### STAT
 
-The agent's status: context usage, cache hit rate, 5-hour and weekly limits,
-and response history.
+- STATUS: Context usage, cache hit rate, and 5-hour and weekly limits.
+- DETAIL: Usage and response history. Use Left/Right or h/l to compare the current loadout, session context, and last model input.
+- EFFECTS: Changes to the prompt, tools, and messages observed while preparing the last model input.
 
 <img width="1325" height="766" alt="image" src="https://github.com/user-attachments/assets/0a9a6b1a-e60e-4806-8f6a-0d5b466b0ff2" />
 
@@ -46,9 +47,9 @@ and response history.
 
 ### INV
 
-Inspect the agent's context and capabilities.
+Inspect the agent's current loadout.
 
-- PROMPT: System prompt and context breakdown.
+- PROMPT: System prompt and its token breakdown.
 - TOOLS: Tool definitions, including MCP and extension tools.
 - SKILLS: Skill definitions.
 
@@ -215,6 +216,7 @@ tab that shows them:
 | TERM > LOG        | `toollog`                                                  |
 | STAT > STATUS     | `vitals`                                                   |
 | STAT > DETAIL     | `context`, `usage`, `history`                              |
+| STAT > EFFECTS    | `effectlist`, `effectdetail`                               |
 | INV > PROMPT      | `promptparts`, `prompttext`                                |
 | INV > TOOLS       | `toollist`, `tooldetail`                                   |
 | INV > SKILLS      | `skilllist`, `skilltext`                                   |

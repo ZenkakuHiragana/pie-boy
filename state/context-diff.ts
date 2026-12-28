@@ -1,88 +1,8 @@
 // Derived from pi-context-view 0.8.4, MIT; see THIRD_PARTY_NOTICES.md.
-/**
- * Differ: compares a captured request with its baseline. System state and
- * conversation are compared separately (see "Diff" in
- * doc/architecture/capture.md). Pure functions over process-local data.
- */
-import { declarationsEqual, getCurrentSystemMessage, type SystemMessage, type Tool } from "@earendil-works/pi-ai";
+import { declarationsEqual, type Tool } from "@earendil-works/pi-ai";
+import type { RequestMessage } from "./request-context.ts";
 
-import type { RequestMessage, SystemChange, BaselineMessage } from "./request-context.ts";
-
-/** Nesting depth beyond which a comparison leaves the decision to message keys. */
 const MAX_COMPARE_DEPTH = 64;
-
-/**
- * A conversation edit before attribution and redaction. Messages are the
- * process-local originals: `message` from the request, `baseline` from the
- * session projection.
- */
-export type ConversationEdit =
-  | { readonly type: "added"; readonly message: RequestMessage }
-  | { readonly type: "modified"; readonly baseline: BaselineMessage; readonly message: RequestMessage }
-  | { readonly type: "deleted"; readonly baseline: BaselineMessage };
-
-/** Non-system messages of both sides that remain after their equal ends are removed. */
-export interface UnmatchedMessages {
-  /** Number of non-system messages both sides share at the start. */
-  readonly prefix: number;
-  readonly baseline: readonly BaselineMessage[];
-  readonly request: readonly RequestMessage[];
-}
-
-/**
- * Compare the replayed system state of both sides. Replay makes Pi's collapsed
- * leading system message equivalent to the sequence it replaced, so only a
- * real difference in content, a section, or a declaration is reported.
- */
-export function diffSystemState(
-  baseline: readonly RequestMessage[],
-  captured: readonly RequestMessage[],
-): SystemChange[] {
-  const before = getCurrentSystemMessage(baseline);
-  const after = getCurrentSystemMessage(captured);
-  const changes: SystemChange[] = [];
-  const beforeContent = before === undefined ? "" : contentText(before.content);
-  const afterContent = after === undefined ? "" : contentText(after.content);
-  if (beforeContent !== afterContent) changes.push({ type: "content", text: afterContent });
-  changes.push(...diffSections(before?.sections ?? {}, after?.sections ?? {}));
-  changes.push(...diffTools(before?.toolsAdded ?? [], after?.toolsAdded ?? []));
-  return changes;
-}
-
-/**
- * Align the non-system messages of both sides and classify the rest:
- *   unmatched request message           addition
- *   unmatched baseline message          deletion
- *   both with one role in one gap       modification
- *   an exact copy of a deleted message  deletion plus addition, as for a reorder
- */
-export function diffConversation(
-  baseline: readonly BaselineMessage[],
-  captured: readonly RequestMessage[],
-): ConversationEdit[] {
-  const before = baseline.filter(({ message }) => message.role !== "system");
-  const after = captured.filter((message) => message.role !== "system");
-  const keys = new MessageKeys();
-  const beforeKeys = before.map(({ message }) => keys.of(message));
-  const afterKeys = after.map((message) => keys.of(message));
-  const matches = alignSequences(beforeKeys, afterKeys);
-  const moved = findMovedKeys(beforeKeys, afterKeys, matches);
-
-  const edits: ConversationEdit[] = [];
-  let beforeIndex = 0;
-  let afterIndex = 0;
-  // A sentinel match after both ends closes the last gap
-  for (const match of [...matches, { before: before.length, after: after.length }]) {
-    const gap = { deleted: range(beforeIndex, match.before), added: range(afterIndex, match.after) };
-    edits.push(...classifyGap(gap, before, after, {
-      deleted: (index) => moved.has(beforeKeys[index]),
-      added: (index) => moved.has(afterKeys[index]),
-    }));
-    beforeIndex = match.before + 1;
-    afterIndex = match.after + 1;
-  }
-  return edits;
-}
 
 /**
  * Canonical key of a message for alignment: role, `customType`, and the
@@ -117,70 +37,6 @@ export function sameDeclaration(a: Tool, b: Tool): boolean {
   return result === "unknown" ? declarationsEqual(a, b) : result === "equal";
 }
 
-/**
- * Remove the non-system messages that both sides share at the start and at
- * the end. Alignment matches these ends first, so `diffConversation()` over
- * the rest returns the same edits as over both whole sides. An unchanged
- * request leaves nothing.
- */
-export function trimMatchedEnds(
-  baseline: readonly BaselineMessage[],
-  captured: readonly RequestMessage[],
-): UnmatchedMessages {
-  const before = baseline.filter(({ message }) => message.role !== "system");
-  const after = captured.filter((message) => message.role !== "system");
-  let prefix = 0;
-  while (prefix < before.length && prefix < after.length && sameMessage(before[prefix].message, after[prefix])) {
-    prefix++;
-  }
-  let suffix = 0;
-  while (suffix < before.length - prefix && suffix < after.length - prefix
-    && sameMessage(before[before.length - 1 - suffix].message, after[after.length - 1 - suffix])) suffix++;
-  return {
-    prefix,
-    baseline: before.slice(prefix, before.length - suffix),
-    request: after.slice(prefix, after.length - suffix),
-  };
-}
-
-// ============================================================================
-// System state
-// ============================================================================
-
-/** Sections added or changed in `after`, then sections removed from `before`. */
-function diffSections(
-  before: Readonly<Record<string, string | null>>,
-  after: Readonly<Record<string, string | null>>,
-): SystemChange[] {
-  const changes: SystemChange[] = [];
-  for (const [name, text] of Object.entries(after)) {
-    if (text !== null && before[name] !== text) changes.push({ type: "section", name, text });
-  }
-  for (const [name, text] of Object.entries(before)) {
-    if (text !== null && (after[name] === undefined || after[name] === null)) {
-      changes.push({ type: "section", name, text: null });
-    }
-  }
-  return changes;
-}
-
-/** Declarations added or redefined in `after`, then declarations removed from `before`. */
-function diffTools(before: readonly Tool[], after: readonly Tool[]): SystemChange[] {
-  const beforeByName = new Map(before.map((tool) => [tool.name, tool]));
-  const afterNames = new Set(after.map((tool) => tool.name));
-  const changes: SystemChange[] = [];
-  for (const tool of after) {
-    const previous = beforeByName.get(tool.name);
-    if (previous === undefined || !sameDeclaration(previous, tool)) {
-      changes.push({ type: "tool", name: tool.name, declaration: tool });
-    }
-  }
-  for (const tool of before) {
-    if (!afterNames.has(tool.name)) changes.push({ type: "tool", name: tool.name, declaration: null });
-  }
-  return changes;
-}
-
 /** The fields of a tool that Pi's `toToolDeclaration()` keeps; executable and display fields are left out. */
 function declarationPart(tool: Tool): Tool {
   return {
@@ -189,98 +45,6 @@ function declarationPart(tool: Tool): Tool {
     parameters: tool.parameters,
     constrainedSampling: tool.constrainedSampling,
   };
-}
-
-/** Plain text of system content; text blocks join with a newline, as Pi renders them. */
-function contentText(content: SystemMessage["content"]): string {
-  return typeof content === "string" ? content : content.map((block) => block.text).join("\n");
-}
-
-// ============================================================================
-// Conversation
-// ============================================================================
-
-/** Unmatched indexes between two consecutive aligned matches. */
-interface Gap {
-  readonly deleted: readonly number[];
-  readonly added: readonly number[];
-}
-
-/** Predicates for gap members whose exact copy is unmatched on the other side. */
-interface MovedMembers {
-  readonly deleted: (index: number) => boolean;
-  readonly added: (index: number) => boolean;
-}
-
-/**
- * Pair each deletion with the next unpaired addition of the same role, keeping
- * order. Moved messages are never paired: a reorder stays a deletion plus an
- * addition. Deletions come first, then the gap's request messages in order.
- */
-function classifyGap(
-  gap: Gap,
-  before: readonly BaselineMessage[],
-  after: readonly RequestMessage[],
-  moved: MovedMembers,
-): ConversationEdit[] {
-  const pairs = new Map<number, number>();
-  let searchFrom = 0;
-  const unpairedDeletions: number[] = [];
-  for (const deleted of gap.deleted) {
-    const role = before[deleted].message.role;
-    const position = moved.deleted(deleted) ? -1 : gap.added.findIndex((added, candidate) =>
-      candidate >= searchFrom && !moved.added(added) && after[added].role === role);
-    if (position === -1) {
-      unpairedDeletions.push(deleted);
-      continue;
-    }
-    pairs.set(gap.added[position], deleted);
-    searchFrom = position + 1;
-  }
-  const edits: ConversationEdit[] = unpairedDeletions.map((index) => ({ type: "deleted", baseline: before[index] }));
-  for (const added of gap.added) {
-    const paired = pairs.get(added);
-    edits.push(paired === undefined
-      ? { type: "added", message: after[added] }
-      : { type: "modified", baseline: before[paired], message: after[added] });
-  }
-  return edits;
-}
-
-/**
- * Keys that occur both among unmatched baseline and unmatched request messages:
- * the request carries an exact copy of a message from another position.
- */
-function findMovedKeys(
-  beforeKeys: readonly number[],
-  afterKeys: readonly number[],
-  matches: readonly AlignedPair[],
-): Set<number> {
-  const matchedBefore = new Set(matches.map((match) => match.before));
-  const matchedAfter = new Set(matches.map((match) => match.after));
-  const unmatchedBefore = new Set(beforeKeys.filter((_key, index) => !matchedBefore.has(index)));
-  return new Set(afterKeys.filter((key, index) => !matchedAfter.has(index) && unmatchedBefore.has(key)));
-}
-
-/** Indexes from `start` up to, but not including, `end`. */
-function range(start: number, end: number): number[] {
-  return Array.from({ length: Math.max(0, end - start) }, (_unused, offset) => start + offset);
-}
-
-/** Interns message keys as small integers, so alignment compares numbers, not long strings. */
-class MessageKeys {
-  private readonly ids = new Map<string, number>();
-
-  /** The integer ID of a message's canonical key. */
-  public of(message: RequestMessage): number {
-    const key = messageKey(message);
-    let id = this.ids.get(key);
-    if (id === undefined) {
-      id = this.ids.size;
-      this.ids.set(key, id);
-    }
-    return id;
-  }
 }
 
 /** The `customType` part of a message key; empty for other roles. */
@@ -429,86 +193,80 @@ function isPlainObject(value: object): boolean {
   return prototype === Object.prototype || prototype === null;
 }
 
-// ============================================================================
-// Alignment
-// ============================================================================
+/** One hunk of a text diff, or the number of intervening unchanged lines. */
+export type TextHunk = { removed: string[]; added: string[] } | number;
 
-/** Indexes of one matched element in the baseline and the request. */
-export interface AlignedPair {
-  readonly before: number;
-  readonly after: number;
-}
-
-/**
- * Longest common subsequence of two key sequences, as ascending index pairs.
- * The common prefix and suffix are matched directly; Myers' O((N+M)D) search
- * aligns only the middle, which is small when few messages changed.
- */
-export function alignSequences(before: readonly number[], after: readonly number[]): AlignedPair[] {
-  let prefix = 0;
-  while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix++;
-  let suffix = 0;
-  while (suffix < before.length - prefix && suffix < after.length - prefix
-    && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++;
-
-  const pairs: AlignedPair[] = range(0, prefix).map((index) => ({ before: index, after: index }));
-  const middle = myersMatches(before.slice(prefix, before.length - suffix), after.slice(prefix, after.length - suffix));
-  pairs.push(...middle.map((pair) => ({ before: pair.before + prefix, after: pair.after + prefix })));
-  for (let offset = suffix; offset > 0; offset--) {
-    pairs.push({ before: before.length - offset, after: after.length - offset });
+export function textHunks(before: string, after: string): TextHunk[] {
+  const a = before ? before.split("\n") : [], b = after ? after.split("\n") : [];
+  const hunks: TextHunk[] = [];
+  let end = 0;
+  for (const r of changeRanges(a, b)) {
+    if (r.a > end) hunks.push(r.a - end);
+    hunks.push({ removed: a.slice(r.a, r.endA), added: b.slice(r.b, r.endB) });
+    end = r.endA;
   }
-  return pairs;
+  if (a.length > end) hunks.push(a.length - end);
+  return hunks;
 }
 
-/** Myers' shortest edit script, backtracked into the matched pairs in ascending order. */
-function myersMatches(before: readonly number[], after: readonly number[]): AlignedPair[] {
-  const n = before.length;
-  const m = after.length;
-  if (n === 0 || m === 0) return [];
-  const offset = n + m;
-  // furthest[offset + k]: the furthest x reached on diagonal k = x - y
-  let furthest = new Int32Array(2 * offset + 2);
-  const trace: Int32Array[] = [];
-  for (let depth = 0; depth <= offset; depth++) {
-    trace.push(furthest);
-    furthest = furthest.slice();
-    for (let k = -depth; k <= depth; k += 2) {
-      let x = followsInsertion(furthest, offset, k, depth) ? furthest[offset + k + 1] : furthest[offset + k - 1] + 1;
-      let y = x - k;
-      while (x < n && y < m && before[x] === after[y]) {
-        x++;
-        y++;
+/** A range between unchanged anchors, with exclusive ends. No pairing of removed
+ * and inserted objects is implied. Reused for messages and for lines of text. */
+export interface ChangeRange { a: number; endA: number; b: number; endB: number }
+
+export function changeRanges(before: readonly string[], after: readonly string[]): ChangeRange[] {
+  const changes: ChangeRange[] = [];
+  function visit(a: number, endA: number, b: number, endB: number): void {
+    while (a < endA && b < endB && before[a] === after[b]) { a++; b++; }
+    while (a < endA && b < endB && before[endA - 1] === after[endB - 1]) { endA--; endB--; }
+    if (a === endA && b === endB) return;
+    const split = midpoint(before, after, a, endA, b, endB);
+    if (split) {
+      visit(a, split.a, b, split.b);
+      visit(split.a, endA, split.b, endB);
+    } else {
+      const last = changes.at(-1);
+      if (last && last.endA === a && last.endB === b) {
+        last.endA = endA;
+        last.endB = endB;
+      } else changes.push({ a, endA, b, endB });
+    }
+  }
+  visit(0, before.length, 0, after.length);
+  return changes;
+}
+
+/** Myers' furthest-reaching paths, retaining the crossing of the middle diagonal
+ * (x + y = half the span) rather than all previous frontiers. This keeps working
+ * space linear even for a whole document replacement. Equal ends are already off. */
+function midpoint(left: readonly string[], right: readonly string[], a: number, endA: number, b: number, endB: number) {
+  const n = endA - a, m = endB - b;
+  if (!n || !m) return;
+  const keys = new Set(left.slice(a, endA));
+  let first = b;
+  while (first < endB && !keys.has(right[first]!)) first++;
+  if (first === endB) return;
+
+  const half = Math.floor((n + m) / 2);
+  const size = n + m + 3;
+  const furthest = new Int32Array(size), midX = new Int32Array(size), midY = new Int32Array(size);
+  for (let depth = 0; depth <= n + m; depth++) {
+    const low = -depth + 2 * Math.max(0, depth - m);
+    const high = depth - 2 * Math.max(0, depth - n);
+    for (let k = low; k <= high; k += 2) {
+      const i = m + 1 + k;
+      const insert = k === -depth || (k !== depth && furthest[i - 1] < furthest[i + 1]);
+      const prev = insert ? i + 1 : i - 1;
+      let x = furthest[prev] + (insert ? 0 : 1), y = x - k;
+      while (x < n && y < m && left[a + x] === right[b + y]) { x++; y++; }
+      furthest[i] = x;
+      if (midX[prev] + midY[prev] > 0) {
+        midX[i] = midX[prev];
+        midY[i] = midY[prev];
+      } else if (x + y >= half) {
+        midX[i] = x;
+        midY[i] = y;
       }
-      furthest[offset + k] = x;
-      if (x >= n && y >= m) return backtrack(trace, offset, n, m);
+      if (x >= n && y >= m) return { a: a + midX[i], b: b + midY[i] };
     }
   }
-  return [];
-}
-
-/** Whether diagonal `k` at `depth` continues from diagonal `k + 1` (an insertion) rather than `k - 1`. */
-function followsInsertion(furthest: Int32Array, offset: number, k: number, depth: number): boolean {
-  return k === -depth || (k !== depth && furthest[offset + k - 1] < furthest[offset + k + 1]);
-}
-
-/** Walk the recorded search back from the end and collect the diagonal (matching) moves. */
-function backtrack(trace: readonly Int32Array[], offset: number, n: number, m: number): AlignedPair[] {
-  const pairs: AlignedPair[] = [];
-  let x = n;
-  let y = m;
-  for (let depth = trace.length - 1; depth >= 0; depth--) {
-    const furthest = trace[depth];
-    const k = x - y;
-    const previousK = followsInsertion(furthest, offset, k, depth) ? k + 1 : k - 1;
-    const previousX = depth === 0 ? 0 : furthest[offset + previousK];
-    const previousY = depth === 0 ? 0 : previousX - previousK;
-    while (x > previousX && y > previousY) {
-      x--;
-      y--;
-      pairs.push({ before: x, after: y });
-    }
-    x = previousX;
-    y = previousY;
-  }
-  return pairs.reverse();
 }

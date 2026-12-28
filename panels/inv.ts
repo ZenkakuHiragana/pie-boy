@@ -1,11 +1,11 @@
 /**
- * INV's panels: the system prompt by part, the tools (those of one namespace, such
- * as one MCP server's, under its heading) and the skills, each as a list beside the
- * text of the picked item. Enter or a click picks an item; on a namespace's heading,
+ * INV's panels show the current loadout: the system prompt by part, the tools (those of
+ * one namespace, such as one MCP server's, under its heading) and the skills, each as a
+ * list beside the text of the picked item. Enter or a click picks an item; on a namespace's heading,
  * it also lists the namespace's tools under it, or stops listing them.
  */
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { contextData } from "../features/context.ts";
+import { loadoutData } from "../features/context.ts";
 import {
   bodiesVersion,
   folds,
@@ -27,7 +27,8 @@ import {
 } from "../features/inv.ts";
 import { framed } from "../screen/frame.ts";
 import { Lines, type ThemeRef } from "../screen/lines.ts";
-import { alignedRow, compactNumber, ListLines, originNote, Selection, textCounterRows, withCursor } from "./common.ts";
+import { alignedRow, compactNumber, ListLines, Selection, textCounterRows, withCursor } from "./common.ts";
+import { toolDefinitionLines } from "./tool-definition.ts";
 import { type PanelEnv, type PanelHandle, registerPanel } from "./registry.ts";
 
 type Theme = ReturnType<ThemeRef>;
@@ -95,14 +96,14 @@ registerPanel("promptparts", (env) => {
     "promptparts",
     () => {
       const p = prompt(env.state);
-      return p ? `PROMPT  ≈${compactNumber(p.tokens)} tok${originNote(p.origin)}` : "PROMPT";
+      return p ? `PROMPT  ≈${compactNumber(p.tokens)} tok` : "PROMPT";
     },
     selection,
     (width) => {
       const t = env.theme();
       const p = prompt(env.state);
-      const info = textCounterRows(contextData(env.state).counter.id, width, t);
-      if (!p) return [...info, t.fg("dim", " -- no prompt in this session yet --")];
+      const info = textCounterRows(loadoutData(env.state).counter.id, width, t);
+      if (!p) return [...info, t.fg("dim", " -- no prompt --")];
       const { part } = picks(env.state);
       const lines: string[] = [...info];
       selection.place(0, lines.length, 1);
@@ -126,12 +127,12 @@ registerPanel("prompttext", (env) =>
     () => {
       const p = prompt(env.state);
       const key = picks(env.state).part;
-      return `TEXT  ${p?.parts.find((part) => part.key === key)?.label ?? "WHOLE PROMPT"}${p ? originNote(p.origin) : ""}`;
+      return `TEXT  ${p?.parts.find((part) => part.key === key)?.label ?? "WHOLE PROMPT"}`;
     },
     (width) => {
       const t = env.theme();
       const p = prompt(env.state);
-      if (!p) return [t.fg("dim", " -- no prompt in this session yet --")];
+      if (!p) return [t.fg("dim", " -- no prompt --")];
       const { part } = picks(env.state);
       const text = part === undefined ? p.text : (p.parts.find((item) => item.key === part)?.text ?? "");
       return wrap(text.replace(/\t/g, "    "), width, (line) => t.fg("text", line));
@@ -257,14 +258,13 @@ registerPanel("toollist", (env) => {
     () => {
       const all = tools(env.state);
       const active = all.filter((tool) => tool.active).length;
-      const origin = all[0]?.origin;
-      return `TOOLS  ${active}/${all.length} active  ≈${compactNumber(activeTokens(all))} tok${origin ? originNote(origin) : ""}`;
+      return `TOOLS  ${active}/${all.length} active  ≈${compactNumber(activeTokens(all))} tok`;
     },
     selection,
     (width) => {
       const t = env.theme();
       const rows = toolRows(env);
-      const info = textCounterRows(contextData(env.state).counter.id, width, t);
+      const info = textCounterRows(loadoutData(env.state).counter.id, width, t);
       if (!rows.length) return [...info, t.fg("dim", " -- no tools --")];
       const { tool, toolGroup } = shownTool(env);
       const { expanded } = folds(env.state);
@@ -290,7 +290,7 @@ registerPanel("toollist", (env) => {
     () => {
       // tools() reads Pi's tool lists again, and gives a new version when they changed.
       tools(env.state);
-      return [toolsVersion(env.state), folds(env.state).version, contextData(env.state).version];
+      return [toolsVersion(env.state), folds(env.state).version, loadoutData(env.state).version];
     },
   );
 });
@@ -302,7 +302,7 @@ function groupDetail(env: PanelEnv, heading: Heading, width: number): string[] {
   const sum = activeTokens(members);
   const lines = [
     ` ${t.fg("text", t.bold(group.label))}`,
-    ` ${t.fg("muted", `${group.name}  ·  ${members.length} tools  ·  ${sum ? `≈${compactNumber(sum)} tok per request` : "none active"}`)}`,
+    ` ${t.fg("muted", `${group.name}  ·  ${members.length} tools  ·  ${sum ? `≈${compactNumber(sum)} tok` : "none active"}`)}`,
     ...[...new Set(members.map((member) => member.source).filter(Boolean))].map((source) => ` ${t.fg("dim", source)}`),
     "",
     ...(group.description ? [...wrap(group.description, width, (line) => t.fg("text", line)), ""] : []),
@@ -337,26 +337,20 @@ registerPanel("tooldetail", (env) =>
       const item = tools(env.state).find((tool) => tool.name === name);
       if (!item) return [];
       const state = item.active ? t.fg("success", "active") : t.fg("dim", "not active");
-      const cost = item.active
-        ? item.origin === "built"
-          ? `≈${compactNumber(item.tokens)} tok, not declared yet`
-          : `≈${compactNumber(item.tokens)} tok per request`
-        : `≈${compactNumber(item.tokens)} tok when active`;
+      const cost = item.active ? `≈${compactNumber(item.tokens)} tok` : `≈${compactNumber(item.tokens)} tok when active`;
       const lines = [
         ` ${t.fg("toolTitle", t.bold(item.name))}`,
         ` ${state}${t.fg("muted", `  ·  ${item.exposure}  ·  ${cost}`)}`,
         ...(item.source ? [` ${t.fg("dim", item.source)}`] : []),
         "",
-        ...wrap(item.description, width, (line) => t.fg("text", line)),
-        "",
-        ` ${t.fg("muted", "PARAMETERS")}`,
-        ...wrap(JSON.stringify(item.parameters ?? {}, null, 2) ?? "", width, (line) => t.fg("muted", line)),
       ];
+      // Not push(...): a definition can render to more lines than a call takes arguments.
+      const shown = lines.concat(toolDefinitionLines(t, width, undefined, item));
       if (item.guidelines.length) {
-        lines.push("", ` ${t.fg("muted", "GUIDELINES")}`);
-        for (const line of item.guidelines) lines.push(...wrap(`- ${line}`, width, (text) => t.fg("text", text)));
+        shown.push("", ` ${t.fg("muted", "GUIDELINES")}`);
+        for (const line of item.guidelines) shown.push(...wrap(`- ${line}`, width, (text) => t.fg("text", text)));
       }
-      return lines;
+      return shown;
     },
     () => {
       // tools() reads Pi's tool lists again, and gives a new version when they changed.
@@ -376,10 +370,10 @@ function shownSkill(env: PanelEnv): string | undefined {
 }
 
 /**
- * A skill's row cells: the tokens its block adds to the request's prompt (`?` while no
- * prompt of a run is known, `user` when only the user may load it, else `0` for a prompt
- * that lists no block for it, whether because the model may not load it or because an
- * extension removed the list), and the tokens of its file when loaded.
+ * A skill's row cells: the tokens its block adds to the current prompt (`?` while there is
+ * no prompt, `user` when only the user may load it, else `0` for a prompt that lists no
+ * block for it, whether because the model may not load it or because an extension removed
+ * the list), and the tokens of its file when loaded.
  */
 function skillCells(item: SkillItem): { req: string; load: string } {
   const req =
@@ -400,18 +394,15 @@ registerPanel("skilllist", (env) => {
     () => {
       const { known, items } = skills(env.state);
       if (!known) return "SKILLS";
-      // The listing is what the prompt carries, so it is only as good as the prompt's origin.
-      const origin = prompt(env.state)?.origin;
-      const note = origin ? originNote(origin) : "";
-      if (items.some((item) => item.listed === undefined)) return `SKILLS  ${items.length}  ≈? tok${note}`;
+      if (items.some((item) => item.listed === undefined)) return `SKILLS  ${items.length}  ≈? tok`;
       const sum = items.reduce((total, item) => total + item.tokens, 0);
-      return `SKILLS  ${items.length}  ≈${compactNumber(sum)} tok${note}`;
+      return `SKILLS  ${items.length}  ≈${compactNumber(sum)} tok`;
     },
     selection,
     (width) => {
       const t = env.theme();
       const { known, items } = skills(env.state);
-      const info = textCounterRows(contextData(env.state).counter.id, width, t);
+      const info = textCounterRows(loadoutData(env.state).counter.id, width, t);
       if (!known) return [...info, t.fg("dim", " -- skills are read when the session starts --")];
       if (!items.length) return [...info, t.fg("dim", " -- no skills --")];
       const skill = shownSkill(env);

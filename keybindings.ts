@@ -34,6 +34,8 @@ export const PIE_BOY_BINDINGS = {
   "pieBoy.tree.previousBranch": { defaultKeys: "[" },
   "pieBoy.tree.nextBranch": { defaultKeys: "]" },
   "pieBoy.tree.here": { defaultKeys: "." },
+  "pieBoy.context.previous": { defaultKeys: ["left", "h"] },
+  "pieBoy.context.next": { defaultKeys: ["right", "l"] },
   "pieBoy.field.cancel": { defaultKeys: ["escape", "tab"] },
   "pieBoy.quest.complete": { defaultKeys: "x" },
 } satisfies Record<string, { defaultKeys: KeyId | KeyId[] }>;

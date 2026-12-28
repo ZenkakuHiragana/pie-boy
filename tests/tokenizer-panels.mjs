@@ -22,11 +22,12 @@ for (const width of [16,30,60,100]) for (const split of [false,true]) {
     for (const id of ids) {
       const panel=panels[id]; panel.scroll.scrollToStart(); panel.scroll.markScrollbarActivity();
       const lines=frame(panel,width,split), text=lines.join('\n');
-      if(width>=30) assert.ok(text.includes('TOKENIZER: '+method),`${id} contiguous method ${width}`);
+      // DETAIL's last row puts its keys first, then the method; the word TOKENIZER needs more room there.
+      if(width>=(id==='context'?40:30)) assert.ok(text.includes('TOKENIZER: '+method),`${id} contiguous method ${width}`);
       assert.doesNotMatch(text,/TEXT TOKENS|ESTIMATE|CURRENT\/NEXT|Window %|context hook/);
       assert.ok(text.includes(method),`${id} method ${method} ${width}: ${text}`);
       assert.match(text,/[┃│]/,`${id} scrollbar`);
-      if(id==='context') {assert.match(text,/of 1\.0k/);assert.equal(h.context.contextData(h.state).origin,'recorded');}
+      if(id==='context') {assert.match(text,/≈(\d+|--)\/1\.0k/);}
       else {
         const sel=panel.list; const count=id==='promptparts'?2:12;
         for(const i of [0,count-1]) {
@@ -51,12 +52,12 @@ for (const width of [16,30,60,100]) for (const split of [false,true]) {
 }
 for(const width of [1,2,5,10,15]) for(const id of ids) frame(panels[id],width,false);
 console.log('tokenizer panels assertions passed');
-// Estimated (rather than Pi-reported) context usage retains the original denominator and source.
+// CONTEXT's gauge is the sum of its parts over the window, not Pi's figure; the rows have no window share.
 h.reported={tokens:null,contextWindow:1000,percent:null}; await h.emit('turn_end');
-const data=h.context.contextData(h.state); data.contextParts=[{label:'SYSTEM',tokens:100},{label:'USER',tokens:100}]; data.version++;
+const data=h.context.contextData(h.state); Object.assign(data,{window:1000,last:undefined,observing:false,hasContext:true,contextParts:[{label:'SYSTEM',tokens:100},{label:'USER',tokens:100}]}); data.version++;
 for(const width of [16,30,60,100]) for(const split of [false,true]) {
   panels.context.scroll.scrollToStart(); const text=frame(panels.context,width,split).join('\n');
-  assert.doesNotMatch(text,/ESTIMATE|CURRENT\/NEXT|Window %|context hook/); assert.match(text,/≈200/); assert.match(text,/100\s+10%/); assert.doesNotMatch(text,/100\s+50%/); assert.match(text,/of 1\.0k/); assert.equal(data.origin,'recorded');
+  assert.doesNotMatch(text,/ESTIMATE|CURRENT\/NEXT|Window %|context hook/); assert.match(text,/≈200\/1\.0k 20%/); assert.doesNotMatch(text,/100\s+\d+%/);
 }
 
 }

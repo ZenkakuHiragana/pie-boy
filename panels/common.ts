@@ -2,7 +2,6 @@
  * Pieces the panels share, and the NO SIGNAL panel.
  */
 import { backgroundAnsi, colorToRgb, type Component, truncateToWidth, visibleWidth, type ScrollView, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
-import type { Origin } from "../features/inv.ts";
 import { framed, type SizedView } from "../screen/frame.ts";
 import { ItemList, type ItemListOptions } from "../screen/item-list.ts";
 import { Lines, type ThemeRef } from "../screen/lines.ts";
@@ -46,16 +45,6 @@ export function compactNumber(value: number): string {
   if (value >= 10_000) return `${Math.round(value / 1000)}k`;
   if (value >= 1000) return `${(value / 1000).toFixed(1)}k`;
   return String(Math.round(value));
-}
-
-/**
- * How a panel says where its figures came from, the same words everywhere so that a panel
- * using recorded or live fallback content can retain those existing notes.
- * Observed request content is the normal case and needs no internal hook label.
- * `unmeasured` for Pi's build: it is not a record of anything sent, and it may match it.
- */
-export function originNote(origin: Origin): string {
-  return origin === "observed" ? "" : `  · ${origin === "built" ? "unmeasured" : origin}`;
 }
 
 /** Fit a single row, preserving the right-hand cells whenever they fit. */

@@ -1,6 +1,5 @@
 // The local text-counting methods (state/tokenizers.ts) as CONTEXT and INV use them:
-// which method a model gets, model switches in every order, and counts kept as numbers
-// only. tests/fixtures/tokenizers.json holds counts from Python tiktoken 0.14.0
+// which method a model gets, model switches in every order, and the original input frozen across switches. tests/fixtures/tokenizers.json holds counts from Python tiktoken 0.14.0
 // (o200k_base) and ctok 1.4.0, not from this implementation.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -21,7 +20,7 @@ const parts=h=>Object.fromEntries(h.context.contextData(h.state).contextParts.ma
 
 export default async function () {
   const {TEXT_COUNTERS,chars4,counterForModel,countText,counted}=await load('state/tokenizers.ts');
-  const {messageContribution,ContextMeter,nextRequestModel}=await load('state/context.ts');
+  const {displayParts,ContextMeter,nextRequestModel}=await load('state/context.ts');
   assert.ok(Object.isFrozen(TEXT_COUNTERS));assert.ok(TEXT_COUNTERS.every(Object.isFrozen));
   for(const id of ['gpt-6.1-sol','gpt-5-codex','chatgpt-4o','o3','o4-mini','openai/gpt-6.1-sol','vendor/o3']) assert.equal(counterForModel({...G,id}).id,'o200k_base');
   for(const id of ['claude-test','deepseek-v4.1-flash','glm-4.5','unknown']) assert.equal(counterForModel({...G,id}).id,'chars4');
@@ -34,16 +33,22 @@ export default async function () {
   assert.equal(new ContextMeter().measure([multi],'',[],G).find(p=>p.label==='USER').tokens,1);
   const image={role:'toolResult',toolName:'lookup',toolCallId:'call',isError:false,timestamp:1,content:[{type:'text',text:'hello'},{type:'image',data:'PRIVATE_IMAGE_BYTES',mimeType:'image/png'},{type:'text',text:' world'}]};
   const imageOnly={...image,content:[image.content[1]]},imageTokens=api.estimateTokens(imageOnly);
-  const imageContribution=messageContribution(image);
-  assert.equal(imageContribution.parts[0].tokens.chars4,imageTokens+3);
-  assert.equal(imageContribution.parts[0].tokens.o200k_base,imageTokens+2);
-  assert.equal(imageContribution.parts[0].tokens['ctok_v4.8'],imageTokens+f.english['ctok_v4.8']);
-  assert.ok(!JSON.stringify(imageContribution).includes('PRIVATE_IMAGE_BYTES'));
-  for(const m of [{role:'bashExecution',command:'echo hi',output:'日本語',excludeFromContext:false,exitCode:0,cancelled:false,truncated:false,timestamp:1},{role:'compactionSummary',summary:'日本語の要約',tokensBefore:100,timestamp:1}]) {
-    const converted=api.convertToLlm([m])[0],value=messageContribution(m).parts[0].tokens;
-    assert.equal(value.chars4,api.estimateTokens(converted));
-    const text=typeof converted.content==='string'?converted.content:converted.content.filter(b=>b.type==='text').map(b=>b.text).join('');
-    for(const counter of TEXT_COUNTERS.filter(c=>c.id!=='chars4')) assert.equal(value[counter.id],countText(text)[counter.id]);
+  const models = [C,G,K,{...K,id:'claude-opus-4-7'},{...K,id:'claude-3-5'}];
+  const meter=new ContextMeter();
+  for(const selected of models) {
+    const k=counterForModel(selected).id;
+    const displayed=displayParts(image,selected);
+    const expected=imageTokens+f.english[k];
+    assert.equal(displayed[0].tokens,expected);
+    assert.equal(meter.measure([image],'',[],selected)[0].tokens,expected);
+    assert.ok(!JSON.stringify(displayed).includes('PRIVATE_IMAGE_BYTES'));
+    for(const m of [{role:'bashExecution',command:'echo hi',output:'日本語',excludeFromContext:false,exitCode:0,cancelled:false,truncated:false,timestamp:1},{role:'compactionSummary',summary:'日本語の要約',tokensBefore:100,timestamp:1}]) {
+      const converted=api.convertToLlm([m])[0];
+      const text=typeof converted.content==='string'?converted.content:converted.content.filter(b=>b.type==='text').map(b=>b.text).join('');
+      const expected=k==='chars4'?api.estimateTokens(converted):countText(text)[k];
+      assert.equal(displayParts(m,selected)[0].tokens,expected);
+      assert.equal(meter.measure([m],'',[],selected)[0].tokens,expected);
+    }
   }
 
   const temp=join(tmpdir(),'pi');await mkdir(temp,{recursive:true});const dir=await mkdtemp(join(temp,'pie-boy-tokenizers-'));
@@ -53,7 +58,7 @@ export default async function () {
     const thought=assistant('',{provider:G.provider,api:G.api,model:G.id,content:[{type:'thinking',thinking:f.thinking.text}],usage:{reasoning:9}});
     // Capture under each initial backend. Request removes DELETE and changes the old user.
     for(const initial of [G,C,K]) {
-      const h=await harness({messages:[system(f.prompt.text,[oracle.tool]),user(f.initial.text),assistant('DELETE')],allTools:[oracle.tool]});h.fallback=f.prompt.text;
+      const h=await harness({messages:[system(f.prompt.text,[oracle.tool]),user(f.initial.text),assistant('DELETE')],allTools:[oracle.tool],skills:[skill]});h.fallback=f.prompt.text;
       await select(h,initial);
       await h.emit('before_agent_start',{systemPromptOptions:{skills:[skill]}});await h.emit('agent_start');
       let item;const deadline=Date.now()+5000;
@@ -66,8 +71,12 @@ export default async function () {
       for(const selected of [initial,...[G,C,K].filter(m=>m!==initial),initial]) {
         await select(h,selected);const data=h.context.contextData(h.state),k=data.counter.id,p=parts(h),prompt=h.inventory.prompt(h.state);
         assert.equal(k,methodOf(selected));
-        assert.equal(p.USER,f.edited[k]);assert.equal(p.ASSISTANT,f.reply[k]);
-        assert.equal(p.THINKING??0,selected.id===G.id?9:0);
+        assert.equal(p.USER,f.initial[k]);assert.equal(p.ASSISTANT,f.reply[k]+data.counter.count('DELETE'));
+        const frozen=Object.fromEntries(data.last.contextParts.map(p=>[p.label,p.tokens])), atInput=methodOf(initial);
+        assert.equal(data.last.counter.id,atInput);
+        assert.equal(frozen.USER,f.edited[atInput]);assert.equal(frozen.ASSISTANT??0,0);
+        assert.equal(frozen.THINKING??0,initial.id===G.id?9:0);
+        assert.equal(frozen.SYSTEM,f.prompt[atInput]);assert.equal(frozen.TOOLS,f.tool[atInput]);
         assert.equal(p.SYSTEM,f.prompt[k]);assert.equal(prompt.tokens,p.SYSTEM);assert.equal(prompt.counterId,k);
         assert.equal(prompt.parts.reduce((n,p)=>n+p.tokens,0)+prompt.rest,prompt.tokens);assert.ok(prompt.parts.every(p=>p.tokens>=0));
         assert.equal(p.TOOLS,f.tool[k]);assert.equal(h.inventory.tools(h.state).filter(t=>t.active).reduce((n,t)=>n+t.tokens,0),p.TOOLS);
@@ -75,6 +84,8 @@ export default async function () {
         if(k==='chars4') assert.equal(chars4.count(current.body),8); // Header-free preview recount would still be wrong (raw=17).
         const version=data.version;for(let i=0;i<5;i++){assert.equal(h.context.contextData(h.state).version,version);assert.equal(h.inventory.prompt(h.state),prompt);}
       }
+      // A matching thought subsequently recorded is recalculated with the live counter.
+      h.append(thought);await h.emit('turn_end');
       for(const mismatch of [{...G,provider:'other'},{...G,api:'other'},{...G,id:'gpt-other'}]) {await select(h,mismatch);assert.equal(parts(h).THINKING??0,0);}
       await select(h,G);assert.equal(parts(h).THINKING,9);
       await h.emit('session_shutdown');

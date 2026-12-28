@@ -158,6 +158,7 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
       pages.selectPanel(id);
       pages.setPanelMode(true);
     },
+    pageEntries: () => pages.entries(),
     tui: () => tui,
     renderersFor: (name) => nextRenderers.get(name)?.(),
     cwd: () => ctxRef?.cwd ?? process.cwd(),

@@ -1,89 +1,134 @@
-/** Shared current-branch estimate. Observed edits are captured at our context hook, not provider serialization. */
-import { type Running, startTurns } from "../state/turns.ts";
+/** Three independent readings: live equipment, the recorded branch, and one observed input. */
 import type { Tool } from "@earendil-works/pi-ai";
 import type { ContextUsage, ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { type ContextPart, ContextMeter, nextRequestModel } from "../state/context.ts";
-import { prepareRequestCapture, projectContext, type ContextOrigin, type RequestSnapshot, type CapturedContext } from "../state/request-context.ts";
+import { type ContextPart, ContextMeter, nextRequestModel, toolTokens } from "../state/context.ts";
+import { prepareRequestCapture, systemOf, type RequestSnapshot } from "../state/request-context.ts";
 import { chars4, counterForModel, type TextCounter } from "../state/tokenizers.ts";
+import { type Running, startTurns } from "../state/turns.ts";
 import type { PieBoyState, Versioned } from "../state/core.ts";
 import type { FeatureEnv } from "./env.ts";
 
 export const CONTEXT_PANEL = "context";
-export interface ContextData extends Versioned {
-  /** Empty while `counting`. */
-  contextParts: readonly ContextPart[];
-  /** The branch is still being measured: contextParts are not known yet. */
-  counting: boolean;
-  counter: TextCounter;
+export interface LoadoutData extends Versioned {
   prompt: string;
   tools: readonly Tool[];
-  /** Provenance of prompt/tool declarations only; messages may include independent hook edits. */
-  origin: ContextOrigin;
-  /** Pi's own context estimate, not necessarily provider-reported usage. */
+  counter: TextCounter;
+  contextParts: readonly ContextPart[];
+  window: number;
+}
+export interface ContextData extends LoadoutData {
+  hasContext: boolean;
+  /** The recorded branch's parts are not yet known. */
+  counting: boolean;
   reportedUsage?: ContextUsage;
+  observing: boolean;
+  last?: RequestSnapshot;
   captureWarning?: string;
 }
 interface ContextFeature {
   pi: ExtensionAPI;
   env: FeatureEnv;
   data: ContextData;
+  loadout: LoadoutData;
+  declarations?: string;
   key?: readonly unknown[];
-  snapshot?: CapturedContext;
-  runLoadout?: { leafId: string | null; hidden: ReadonlySet<string> };
-  pending?: { build: () => RequestSnapshot; sessionId: string; hidden: ReadonlySet<string> };
+  counting?: Running;
+  pending?: Generator<void, RequestSnapshot>;
   timer?: ReturnType<typeof setImmediate>;
-  counting?: Counting;
+  measuringInput?: Running;
+  snapshot?: RequestSnapshot;
+  discard: Set<() => void>;
 }
-/** A measure of the branch that did not finish in its first turn; it goes on in later turns (state/turns.ts). */
-type Counting = Running;
+
 const features = new WeakMap<PieBoyState, ContextFeature>();
-const NONE: Readonly<ContextData> = Object.freeze({ contextParts: [], counting: false, counter: chars4, prompt: "", tools: [], origin: "built", version: 0 });
-/** Only system evidence survives a session switch, not request-only conversation or image bytes. */
-const remembered = new Map<string, CapturedContext>();
-const MAX_REMEMBERED = 16;
-const EMPTY_HIDDEN: ReadonlySet<string> = new Set();
+const NONE: Readonly<ContextData> = Object.freeze({
+  version: 0, prompt: "", tools: [], counter: chars4, contextParts: [], window: 0,
+  counting: false, hasContext: false, observing: false,
+});
 const meter = new ContextMeter();
+
+/** Pi can change a definition or enable/disable a tool without appending a session entry. */
+export function loadoutData(state: PieBoyState): Readonly<LoadoutData> {
+  const feature = features.get(state);
+  const ctx = feature?.env.context();
+  if (!ctx || !feature) return NONE;
+  const live = feature.loadout;
+  const prompt = ctx.getSystemPrompt();
+  const active = new Set(feature.pi.getActiveTools());
+  const tools = feature.pi.getAllTools().filter((tool) => active.has(tool.name));
+  const declarations = JSON.stringify(tools.map(({ name, description, parameters }) => [name, description, parameters]));
+  const routed = ctx.model?.api === "pi-virtual" ? contextData(state) : undefined;
+  const counter = routed?.counter ?? counterForModel(ctx.model);
+  const window = routed?.window ?? ctx.model?.contextWindow ?? 0;
+  if (feature.declarations !== declarations || live.prompt !== prompt || live.counter !== counter || live.window !== window) {
+    const contextParts = [
+      { label: "SYSTEM", tokens: counter.count(prompt) },
+      { label: "TOOLS", tokens: tools.reduce((sum, tool) => sum + toolTokens(tool, counter), 0) },
+    ].filter((p) => p.tokens > 0).sort((a, b) => b.tokens - a.tokens);
+    Object.assign(live, { prompt, tools, counter, contextParts, window });
+    feature.declarations = declarations;
+    live.version++;
+  }
+  return live;
+}
 
 function invalidate(feature: ContextFeature): void {
   feature.key = undefined;
-  cancelCounting(feature);
-  feature.env.changed(feature.data);
-}
-function cancelCounting(feature: ContextFeature): void {
   feature.counting?.cancel();
   feature.counting = undefined;
+  feature.env.changed(feature.data);
 }
-function cancelPending(feature: ContextFeature): void {
+
+/** Cached rendering of an input has the same lifetime as its text, even on a hidden page. */
+export function onInputDiscard(state: PieBoyState, drop: () => void): void {
+  features.get(state)?.discard.add(drop);
+}
+
+/** Discard both published evidence and any input still being measured. */
+function forget(feature: ContextFeature): void {
   if (feature.timer) clearImmediate(feature.timer);
   feature.timer = undefined;
   feature.pending = undefined;
+  feature.measuringInput?.cancel();
+  feature.measuringInput = undefined;
+  feature.snapshot = undefined;
+  feature.data.last = undefined;
+  feature.data.observing = false;
+  feature.data.captureWarning = undefined;
+  for (const drop of feature.discard) drop();
 }
-function finishPending(feature: ContextFeature): void {
-  const pending = feature.pending;
-  if (!pending) return;
-  cancelPending(feature);
-  try {
-    const request = pending.build();
-    feature.snapshot = { request, hidden: pending.hidden };
-    feature.data.captureWarning = undefined;
-    remembered.delete(pending.sessionId);
-    remembered.set(pending.sessionId, { request: { ...request, conversation: [] }, hidden: pending.hidden });
-    if (remembered.size > MAX_REMEMBERED) remembered.delete(remembered.keys().next().value!);
-  } catch {
-    feature.snapshot = undefined;
-    remembered.delete(pending.sessionId);
-    feature.data.captureWarning = "Request capture unavailable; showing session projection";
-  }
-  invalidate(feature);
+
+const CAPTURE_FAILED = "Input observation unavailable";
+/** A malformed extension message must not take Pi down, even in a later turn. */
+function* safely(steps: Generator<void, RequestSnapshot>): Generator<void, RequestSnapshot | undefined> {
+  try { return yield* steps; }
+  catch { return undefined; }
+}
+
+function measureInput(feature: ContextFeature): void {
+  const steps = feature.pending;
+  if (!steps) return;
+  if (feature.timer) clearImmediate(feature.timer);
+  feature.timer = undefined;
+  feature.pending = undefined;
+  const measuring = startTurns(safely(steps), (snapshot) => {
+    feature.measuringInput = undefined;
+    feature.data.observing = false;
+    feature.snapshot = snapshot;
+    if (!snapshot) feature.data.captureWarning = CAPTURE_FAILED;
+    invalidate(feature);
+  });
+  if (!measuring.finished) feature.measuringInput = measuring;
 }
 
 export function contextData(state: PieBoyState): Readonly<ContextData> {
   const feature = features.get(state);
   if (!feature) return NONE;
-  finishPending(feature);
+  measureInput(feature);
   read(feature);
   return feature.data;
 }
+
 export function contextUsage(state: PieBoyState): ContextUsage | undefined {
   return contextData(state).reportedUsage;
 }
@@ -92,109 +137,79 @@ function read(feature: ContextFeature): void {
   const ctx = feature.env.context();
   if (!ctx) return;
   const selected = ctx.model;
-  const built = feature.data.origin === "built";
-  let fallbackTools: Tool[] = [];
-  let fallbackPrompt = "";
-  const readFallback = () => {
-    const active = new Set(feature.pi.getActiveTools());
-    fallbackTools = feature.pi.getAllTools().filter((tool) => active.has(tool.name));
-    fallbackPrompt = ctx.getSystemPrompt();
-  };
-  if (built) readFallback();
-  const definitionKey = () => JSON.stringify(fallbackTools.map(({ name, description, parameters }) => ({ name, description, parameters })));
-  const key = [ctx.sessionManager.getSessionId(), ctx.sessionManager.getLeafId(), selected?.provider, selected?.api, selected?.id, selected?.contextWindow,
-    built ? fallbackPrompt : undefined, built ? definitionKey() : undefined];
+  const session = ctx.sessionManager;
+  const key = [session.getSessionId(), session.getLeafId(), selected?.provider, selected?.api, selected?.id, selected?.contextWindow];
   if (feature.key && key.every((value, index) => value === feature.key![index])) return;
-  if (!built) readFallback();
-  const projection = ctx.sessionManager.buildSessionProjection();
-  const branch = new Set(ctx.sessionManager.getBranch().map((entry) => entry.id));
-  const captured = feature.snapshot;
-  const snapshotApplies = captured && (captured.request.leafId === null ? projection.entries.length === 0 : branch.has(captured.request.leafId));
-  const run = feature.runLoadout;
-  const runApplies = run && (run.leafId === null || branch.has(run.leafId));
-  const current = projectContext(projection, snapshotApplies ? captured : undefined, fallbackPrompt, fallbackTools, runApplies ? run.hidden : undefined);
-  const nextModel = nextRequestModel(selected, current.branchMessages);
-  const counter = counterForModel(nextModel);
-  Object.assign(feature.data, { counter, prompt: current.prompt, tools: current.tools, origin: current.origin, reportedUsage: ctx.getContextUsage() });
-  cancelCounting(feature);
-  // Measured in turns (a measure stops only between messages, so one long message can
-  // run past a turn); what finishes later draws the screen again.
+  const { messages } = session.buildSessionProjection();
+  const { prompt, tools } = systemOf(messages);
+  const model = nextRequestModel(selected, messages);
+  const data = feature.data;
+  const last = feature.snapshot;
+  data.last = last && (last.leafId === null ? !messages.length : session.getBranch().some((entry) => entry.id === last.leafId)) ? last : undefined;
+  const reportedUsage = ctx.getContextUsage();
+  Object.assign(data, {
+    prompt, tools, counter: counterForModel(model), window: reportedUsage?.contextWindow ?? selected?.contextWindow ?? 0,
+    hasContext: messages.length > 0, reportedUsage,
+  });
+  feature.counting?.cancel();
   let later = false;
-  const counting = startTurns(meter.measuring(current.sources, current.prompt, current.tools, nextModel), (parts) => {
+  const counting = startTurns(meter.measuring(messages, prompt, tools, model), (parts) => {
     feature.counting = undefined;
-    feature.data.contextParts = parts;
-    feature.data.counting = false;
-    if (later) feature.env.changed(feature.data);
+    data.contextParts = parts;
+    data.counting = false;
+    if (later) feature.env.changed(data);
   });
   later = true;
   if (!counting.finished) {
-    Object.assign(feature.data, { contextParts: [], counting: true });
+    data.contextParts = [];
+    data.counting = true;
     feature.counting = counting;
   }
-  feature.data.version++;
-  key[6] = current.origin === "built" ? fallbackPrompt : undefined;
-  key[7] = current.origin === "built" ? definitionKey() : undefined;
+  data.version++;
   feature.key = key;
 }
 
 export function setupContext(pi: ExtensionAPI, env: FeatureEnv): void {
-  const feature: ContextFeature = { pi, env, data: { ...NONE, contextParts: [], tools: [] } };
+  const feature: ContextFeature = { pi, env, discard: new Set(), data: { ...NONE }, loadout: { ...NONE } };
   features.set(env.state, feature);
-  // Pi retains this same settled reference through retry/continue; a new user run replaces it.
+  // The settled reference is reused through retry/continue. Sample it at the hook.
   let runOptions: { hiddenTools?: readonly string[]; forceSystemPrompt?: string } | undefined;
   const changed = () => invalidate(feature);
-  const forget = (sessionId: string) => {
-    cancelPending(feature);
-    feature.snapshot = undefined;
-    remembered.delete(sessionId);
-  };
-  pi.on("session_start", (_event, ctx) => {
-    feature.snapshot = remembered.get(ctx.sessionManager.getSessionId());
-    feature.runLoadout = undefined;
-    changed();
-  });
+  const reset = () => { forget(feature); changed(); };
+  pi.on("session_start", () => { runOptions = undefined; reset(); });
   pi.on("before_agent_start", (event) => { runOptions = event.systemPromptOptions; });
-  pi.on("agent_start", (_event, ctx) => {
-    feature.runLoadout = { leafId: ctx.sessionManager.getLeafId(), hidden: new Set(runOptions?.hiddenTools ?? []) };
-    changed();
-  });
   pi.on("context_with_system", (event, ctx) => {
     if (!ctx.hasUI) return;
-    const sessionId = ctx.sessionManager.getSessionId();
-    forget(sessionId);
+    forget(feature);
     try {
-      const prompt = ctx.getSystemPrompt();
-      const knownPrompt = runOptions ? { forceSystemPrompt: runOptions.forceSystemPrompt === undefined ? undefined : prompt } : undefined;
-      const hidden = new Set(runOptions?.hiddenTools ?? feature.runLoadout?.hidden ?? EMPTY_HIDDEN);
-      feature.runLoadout = { leafId: ctx.sessionManager.getLeafId(), hidden };
-      const build = prepareRequestCapture(ctx.sessionManager.buildSessionProjection(), event.messages, prompt, ctx.sessionManager.getLeafId(), knownPrompt);
-      feature.pending = { build, sessionId, hidden };
-      feature.timer = setImmediate(() => finishPending(feature));
+      const session = ctx.sessionManager;
+      feature.pending = prepareRequestCapture(meter, session.buildSessionProjection(), event.messages, {
+        leafId: session.getLeafId(),
+        forced: runOptions?.forceSystemPrompt === undefined ? undefined : ctx.getSystemPrompt(),
+        hidden: new Set(runOptions?.hiddenTools),
+        model: ctx.model && {
+          provider: ctx.model.provider, api: ctx.model.api, id: ctx.model.id,
+          contextWindow: ctx.model.api === "pi-virtual" ? ctx.getContextUsage()?.contextWindow ?? ctx.model.contextWindow : ctx.model.contextWindow,
+        },
+      });
+      feature.data.observing = true;
+      feature.timer = setImmediate(() => measureInput(feature));
       feature.timer.unref?.();
     } catch {
-      feature.data.captureWarning = "Request capture unavailable; showing session projection";
+      feature.data.captureWarning = CAPTURE_FAILED;
     }
     changed();
   });
-  pi.on("session_compact", (_event, ctx) => {
-    forget(ctx.sessionManager.getSessionId());
-    feature.runLoadout = undefined;
-    changed();
-  });
-  pi.on("session_tree", () => {
-    feature.runLoadout = undefined;
-    changed();
-  });
+  pi.on("session_compact", reset);
+  pi.on("session_tree", changed);
   pi.on("message_end", changed);
   pi.on("turn_end", changed);
-  pi.on("agent_end", () => { feature.runLoadout = undefined; changed(); });
+  pi.on("agent_end", changed);
   pi.on("model_select", changed);
   pi.on("agent_settled", () => { runOptions = undefined; });
   pi.on("session_shutdown", () => {
-    cancelPending(feature);
-    cancelCounting(feature);
-    feature.snapshot = undefined;
-    feature.runLoadout = undefined;
+    forget(feature);
+    feature.counting?.cancel();
     runOptions = undefined;
     features.delete(env.state);
   });

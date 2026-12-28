@@ -1,123 +1,189 @@
-/** Current branch plus the latest observed request's edits, as in pi-context-view. */
-import { contentText, declarationsEqual, getCurrentSystemMessage, getCurrentSystemPrompt, getSystemMessageText, type SystemMessage, type Tool } from "@earendil-works/pi-ai";
+/** Both sides of one observation, never a replay of its edits over a later branch. */
+import { getCurrentSystemMessage, getSystemMessageText, toToolDeclaration, type Tool } from "@earendil-works/pi-ai";
 import type { ContextWithSystemEvent, SessionProjection } from "@earendil-works/pi-coding-agent";
-import { diffConversation, diffSystemState, trimMatchedEnds } from "./context-diff.ts";
-import { messageContribution, type MessageContribution, type MessageSource } from "./context.ts";
+import { changeRanges, messageKey, sameDeclaration, sameMessage, textHunks, type TextHunk } from "./context-diff.ts";
+import { ContextMeter, displayParts, nextRequestModel, toolTokens, type ContextPart, type DisplayPart, type ModelIdentity } from "./context.ts";
+import { counterForModel, type TextCounter } from "./tokenizers.ts";
 
 export type RequestMessage = ContextWithSystemEvent["messages"][number];
-export interface BaselineMessage { readonly entryId: string; readonly message: RequestMessage }
-export type SystemChange =
-  | { readonly type: "content"; readonly text: string }
-  | { readonly type: "section"; readonly name: string; readonly text: string | null }
-  | { readonly type: "tool"; readonly name: string; readonly declaration: Tool | null };
-type ConversationChange =
-  | { readonly type: "added"; readonly contribution: MessageContribution }
-  | { readonly type: "modified"; readonly entryId: string; readonly contribution: MessageContribution }
-  | { readonly type: "deleted"; readonly entryId: string };
+export interface SystemEffect {
+  name: string;
+  before: string[];
+  after: string[];
+  delta: number;
+}
+export interface ToolEffect {
+  name: string;
+  before?: Tool;
+  after?: Tool;
+  hidden: boolean;
+  oldTokens: number;
+  newTokens: number;
+}
+/** Unchanged messages between this and the preceding gap. For a single pair
+ * compare the text in place; a multi-message gap keeps its message boundaries. */
+export type MessageGap = { common: number } & (
+  | { before: DisplayPart[]; after: DisplayPart[]; hunks?: undefined }
+  | { before: [ContextPart]; after: [ContextPart]; hunks: TextHunk[] }
+);
 export interface RequestSnapshot {
   readonly leafId: string | null;
-  readonly baselineSystem?: SystemMessage;
-  readonly systemChanges: readonly SystemChange[];
-  readonly conversation: readonly ConversationChange[];
-  readonly forcedPrompt?: string;
-}
-export interface CapturedContext { request: RequestSnapshot; hidden: ReadonlySet<string> }
-export type ContextOrigin = "built" | "recorded" | "observed";
-export interface ProjectedContext {
-  sources: MessageSource[];
-  branchMessages: RequestMessage[];
-  prompt: string;
-  tools: Tool[];
-  /** Provenance of the projected system/declarations, not every conversation message. */
-  origin: ContextOrigin;
+  readonly counter: TextCounter;
+  readonly window: number;
+  readonly beforeParts: readonly ContextPart[];
+  readonly contextParts: readonly ContextPart[];
+  /** Only affected categories, including zero for changes of equal size. */
+  readonly deltas: ReadonlyMap<string, number>;
+  readonly system: readonly SystemEffect[];
+  readonly tools: readonly ToolEffect[];
+  readonly conversation: readonly MessageGap[];
 }
 
-function readProjection(projection: SessionProjection): BaselineMessage[] {
-  return projection.entries.flatMap(({ sourceEntry, messages }) => messages.map((message) => ({ entryId: sourceEntry.id, message })));
-}
-
-/** Own changed objects at the hook; defer alignment until after the request handler returns. */
-export function prepareRequestCapture(projection: SessionProjection, messages: readonly RequestMessage[], effectivePrompt: string, leafId: string | null, promptOptions?: { forceSystemPrompt?: string }): () => RequestSnapshot {
-  const baseline = readProjection(projection);
-  const unmatched = trimMatchedEnds(baseline, messages);
-  const request = structuredClone(unmatched.request);
+/** Pi applies a forced prompt to the text only. Its hidden set removes direct declarations. */
+export function systemOf(messages: readonly RequestMessage[], options?: { forced?: string; hidden?: ReadonlySet<string> }) {
   const system = getCurrentSystemMessage(messages);
-  const requestSystem = system && structuredClone(system);
-  const originalSystem = getCurrentSystemMessage(projection.messages);
-  const baselineSystem = originalSystem && structuredClone(originalSystem);
-  const replayedPrompt = getCurrentSystemPrompt(projection.messages);
-  // An observed options object distinguishes known no-force from an unavailable force flag.
-  const forcedPrompt = promptOptions ? promptOptions.forceSystemPrompt : effectivePrompt === replayedPrompt ? undefined : effectivePrompt;
-  return () => ({
-    leafId, baselineSystem,
-    systemChanges: diffSystemState(baselineSystem ? [baselineSystem] : [], requestSystem ? [requestSystem] : []),
-    conversation: diffConversation(unmatched.baseline, request).map((edit): ConversationChange => {
-      if (edit.type === "added") return { type: "added", contribution: messageContribution(edit.message) };
-      return edit.type === "deleted"
-        ? { type: "deleted", entryId: edit.baseline.entryId }
-        : { type: "modified", entryId: edit.baseline.entryId, contribution: messageContribution(edit.message) };
-    }),
-    ...(forcedPrompt === undefined ? {} : { forcedPrompt }),
+  return {
+    prompt: options?.forced ?? (system ? getSystemMessageText(system) : ""),
+    tools: (system?.toolsAdded ?? []).filter((tool) => !options?.hidden?.has(tool.name)).map(toToolDeclaration),
+  };
+}
+
+/** An added or removed run can contain several whole sections. Split at
+ * explicit headings after a blank line, never pair or interpret replacements. */
+function sectionRanges(a: string[], b: string[]) {
+  return changeRanges(a, b).flatMap((range) => {
+    const { a: i, b: j, endA, endB } = range;
+    if (i !== endA && j !== endB) return [range];
+    const added = i === endA;
+    const lines = added ? b : a;
+    const end = added ? endB : endA;
+    const pieces = [];
+    let start = added ? j : i;
+    let content = false;
+    const piece = (to: number) => added ? { ...range, b: start, endB: to } : { ...range, a: start, endA: to };
+    for (let k = start; k < end; k++) {
+      if (!lines[k]!.trim()) continue;
+      if (content && !lines[k - 1]!.trim() && /^(?:#{1,6}\s+|<[a-zA-Z][\w-]*>$)/.test(lines[k]!)) {
+        pieces.push(piece(k));
+        start = k;
+      }
+      content = true;
+    }
+    pieces.push(piece(end));
+    return pieces;
   });
 }
 
-/** Synchronous pure convenience for snapshot tests; production schedules the prepared build. */
-export function captureRequest(projection: SessionProjection, messages: readonly RequestMessage[], effectivePrompt: string, leafId: string | null, promptOptions?: { forceSystemPrompt?: string }): RequestSnapshot {
-  return prepareRequestCapture(projection, messages, effectivePrompt, leafId, promptOptions)();
+function systemEffects(before: string, after: string, counter: TextCounter): SystemEffect[] {
+  if (before === after) return [];
+  const a = before ? before.split("\n") : [], b = after ? after.split("\n") : [];
+  const ranges = sectionRanges(a, b);
+  // Tokenizing excerpts independently loses separators and boundary merges. Attribute
+  // the change in cumulative weight at each following unchanged boundary.
+  let previous = 0;
+  return ranges.map(({ a: i, endA, b: j, endB }, index) => {
+    const left = a.slice(i, endA), right = b.slice(j, endB);
+    const heading = left.length && right.length ? a[i - 1]?.match(/^#{1,6}\s+(.+)/)?.[1] : undefined;
+    const sample = (right.length ? right : left).find((line) => line.trim())?.trim();
+    const next = ranges[index + 1];
+    const cumulative = next
+      ? counter.count(b.slice(0, next.b).join("\n")) - counter.count(a.slice(0, next.a).join("\n"))
+      : counter.count(after) - counter.count(before);
+    const delta = cumulative - previous;
+    previous = cumulative;
+    return { name: heading || sample?.replace(/^#{1,6}\s+/, "") || "↵", before: left, after: right, delta };
+  });
 }
 
-/** Same freshness test as pi-context-view: timestamps do not change system meaning. */
-function sameSystemState(a: SystemMessage | undefined, b: SystemMessage | undefined): boolean {
-  if (a === undefined || b === undefined) return a === b;
-  if (JSON.stringify(a.content) !== JSON.stringify(b.content)) return false;
-  if (JSON.stringify(Object.entries(a.sections ?? {})) !== JSON.stringify(Object.entries(b.sections ?? {}))) return false;
-  const before = a.toolsAdded ?? [], after = b.toolsAdded ?? [];
-  return before.length === after.length && before.every((tool, index) => declarationsEqual(tool, after[index]));
+function toolEffects(before: Tool[], after: Tool[], hidden: ReadonlySet<string>, counter: TextCounter): ToolEffect[] {
+  const a = new Map(before.map((tool) => [tool.name, tool]));
+  const b = new Map(after.map((tool) => [tool.name, tool]));
+  const changes: ToolEffect[] = [];
+  for (const name of new Set([...a.keys(), ...b.keys()])) {
+    const old = a.get(name), current = b.get(name);
+    if (old && current && sameDeclaration(old, current)) continue;
+    changes.push({
+      name, before: old, after: current, hidden: !current && hidden.has(name),
+      oldTokens: old ? toolTokens(old, counter) : 0,
+      newTokens: current ? toolTokens(current, counter) : 0,
+    });
+  }
+  return changes;
 }
 
-/** Replay content, section and declaration deltas; force replaces text only, not tools. */
-function applySystemChanges(base: SystemMessage | undefined, changes: readonly SystemChange[]): SystemMessage {
-  let content = base ? contentText(base.content) : "";
-  const sections = { ...base?.sections };
-  const tools = new Map((base?.toolsAdded ?? []).map((tool) => [tool.name, tool]));
-  for (const change of changes) {
-    switch (change.type) {
-      case "content": content = change.text; break;
-      case "section":
-        if (change.text === null) delete sections[change.name];
-        else sections[change.name] = change.text;
-        break;
-      case "tool":
-        if (change.declaration === null) tools.delete(change.name);
-        else tools.set(change.name, change.declaration);
-        break;
+/** Unchanged ends use the session's immutable objects and their cached measurements.
+ * Own the middle before later hooks can change it. The clone lives only during measurement. */
+function conversationAtHook(original: readonly RequestMessage[], observed: readonly RequestMessage[]) {
+  const a = original.filter((m) => m.role !== "system");
+  const b = observed.filter((m) => m.role !== "system");
+  let start = 0, endA = a.length, endB = b.length;
+  while (start < endA && start < endB && sameMessage(a[start]!, b[start]!)) start++;
+  while (endA > start && endB > start && sameMessage(a[endA - 1]!, b[endB - 1]!)) { endA--; endB--; }
+  const left = a.slice(start, endA), right = structuredClone(b.slice(start, endB));
+  return { a, b: a.slice(0, start).concat(right, a.slice(endA)), left, right };
+}
+
+function messageEffects(left: RequestMessage[], right: RequestMessage[], model: ModelIdentity | undefined): MessageGap[] {
+  const changes: MessageGap[] = [];
+  let from = 0;
+  for (const r of changeRanges(left.map(messageKey), right.map(messageKey))) {
+    const before = left.slice(r.a, r.endA).flatMap((m) => displayParts(m, model));
+    const after = right.slice(r.b, r.endB).flatMap((m) => displayParts(m, model));
+    // One assistant message may contribute to three rows. A change to a call
+    // must not make an identical paragraph or thought look edited.
+    const unchanged = new Set<string>();
+    for (const label of new Set(before.map((part) => part.label))) {
+      const old = before.filter((p) => p.label === label), current = after.filter((p) => p.label === label);
+      if (old.length === current.length && old.every((p, i) => p.text === current[i]!.text && p.tokens === current[i]!.tokens && p.text)) unchanged.add(label);
     }
+    const oldParts = before.filter((p) => !unchanged.has(p.label));
+    const newParts = after.filter((p) => !unchanged.has(p.label));
+    const common = r.a - from;
+    if (oldParts.length === 1 && newParts.length === 1) {
+      const { text: oldText, ...old } = oldParts[0]!;
+      const { text: newText, ...current } = newParts[0]!;
+      // A slice can otherwise keep a whole, mostly unchanged summary alive.
+      const hunks = structuredClone(textHunks(oldText, newText));
+      changes.push({ common, before: [old], after: [current], hunks });
+    } else if (oldParts.length || newParts.length) {
+      changes.push({ common, before: oldParts, after: newParts });
+    }
+    from = r.endA;
   }
-  return { role: "system", content, sections, toolsAdded: [...tools.values()], timestamp: base?.timestamp ?? 0 };
+  return changes;
 }
 
-/** The caller supplies a snapshot only while its capture leaf is on this branch. */
-export function projectContext(projection: SessionProjection, captured: CapturedContext | undefined, fallbackPrompt: string, fallbackTools: readonly Tool[], runHidden?: ReadonlySet<string>): ProjectedContext {
-  const snapshot = captured?.request;
-  const current = readProjection(projection);
-  const branchMessages = current.map(({ message }) => message);
-  const replaced = new Map<BaselineMessage, MessageContribution | undefined>();
-  const additions: MessageContribution[] = [];
-  for (const change of snapshot?.conversation ?? []) {
-    if (change.type === "added") { additions.push(change.contribution); continue; }
-    const target = current.find((candidate) => candidate.entryId === change.entryId && candidate.message.role !== "system" && !replaced.has(candidate));
-    if (target) replaced.set(target, change.type === "deleted" ? undefined : change.contribution);
-  }
-  const sources = current.flatMap((entry): MessageSource[] => replaced.has(entry) ? (replaced.get(entry) ? [{ contribution: replaced.get(entry)! }] : []) : [{ message: entry.message }]);
-  sources.push(...additions.map((contribution) => ({ contribution })));
-  const base = getCurrentSystemMessage(branchMessages);
-  const fresh = snapshot !== undefined && sameSystemState(snapshot.baselineSystem, base);
-  const system = fresh ? applySystemChanges(base, snapshot.systemChanges) : base;
-  const hidden = runHidden ?? (fresh ? captured!.hidden : new Set<string>());
-  return {
-    sources, branchMessages,
-    prompt: fresh && snapshot.forcedPrompt !== undefined ? snapshot.forcedPrompt : system ? getSystemMessageText(system) : fallbackPrompt,
-    tools: (system?.toolsAdded ?? (system ? [] : fallbackTools)).filter((tool) => !hidden.has(tool.name)),
-    origin: fresh ? "observed" : base ? "recorded" : "built",
-  };
+interface InputOptions {
+  leafId: string | null;
+  forced?: string;
+  hidden: ReadonlySet<string>;
+  model?: ModelIdentity & { contextWindow: number };
+}
+
+/** Take ownership now; defer alignment and counting until Pi has left the hook. */
+export function prepareRequestCapture(meter: ContextMeter, projection: SessionProjection, messages: readonly RequestMessage[], options: InputOptions) {
+  const original = systemOf(projection.messages), observed = systemOf(messages, options);
+  const { a, b, left, right } = conversationAtHook(projection.messages, messages);
+  const model = nextRequestModel(options.model, projection.messages);
+  const counter = counterForModel(model);
+  const window = options.model?.contextWindow ?? 0;
+  return (function* (): Generator<void, RequestSnapshot> {
+    const beforeParts = yield* meter.measuring(a, original.prompt, original.tools, model);
+    const contextParts = yield* meter.measuring(b, observed.prompt, observed.tools, model);
+    const system = systemEffects(original.prompt, observed.prompt, counter);
+    const tools = toolEffects(original.tools, observed.tools, options.hidden, counter);
+    const conversation = messageEffects(left, right, model);
+    const deltas = new Map<string, number>();
+    function include(label: string) {
+      const tokens = (parts: ContextPart[]) => parts.find((p) => p.label === label)?.tokens ?? 0;
+      deltas.set(label, tokens(contextParts) - tokens(beforeParts));
+    }
+    if (system.length) include("SYSTEM");
+    if (tools.length) include("TOOLS");
+    for (const gap of conversation) {
+      for (const part of gap.before) include(part.label);
+      for (const part of gap.after) include(part.label);
+    }
+    return { leafId: options.leafId, window, counter, beforeParts, contextParts, deltas, system, tools, conversation };
+  })();
 }

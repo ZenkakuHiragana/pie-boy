@@ -1,24 +1,18 @@
-/** Capture only numeric quantities; measure still-available branch text on demand. */
+/** The same per-message meter for the current branch and both sides of a model input. */
 import { atOnce } from "./turns.ts";
 import type { Tool } from "@earendil-works/pi-ai";
 import { convertToLlm, estimateTokens } from "@earendil-works/pi-coding-agent";
-import { chars4, counted, type CounterId, counterForModel, TEXT_COUNTERS, type TextCounter, type TokenCounts } from "./tokenizers.ts";
+import { chars4, type CounterId, counterForModel, type TextCounter } from "./tokenizers.ts";
 import type { RequestMessage } from "./request-context.ts";
 
 export interface ContextPart { label: string; tokens: number }
 export interface ModelIdentity { provider: string; api: string; id: string }
-export interface MessageContribution {
-  parts: readonly { label: string; tokens: TokenCounts }[];
-  thinking?: { model: ModelIdentity; tokens: TokenCounts };
-}
-/** Transient input to measurement, never retained in a request snapshot or display data. */
-export type MessageSource = { message: RequestMessage } | { contribution: MessageContribution };
 interface TextPart { label: string; text: string; extra: number }
 interface MessageText {
   parts: TextPart[];
   thinking?: { model: ModelIdentity; text: string; reported: number };
 }
-interface MeasuredMessage { parts: readonly ContextPart[]; thinking?: { model: ModelIdentity; tokens: number } }
+export interface DisplayPart extends ContextPart { text: string }
 
 export function textTokens(text: string, counter: TextCounter = chars4): number { return counter.count(text); }
 /** Shared with INV; prompt-rendered guidelines belong in SYSTEM. */
@@ -65,27 +59,25 @@ function messageText(message: RequestMessage): MessageText {
 }
 function partTokens(part: TextPart, counter: TextCounter): number { return counter.count(part.text) + part.extra; }
 function thoughtTokens(thought: NonNullable<MessageText["thinking"]>, counter: TextCounter): number { return Math.max(counter.count(thought.text), thought.reported); }
-function allCounts(count: (counter: TextCounter) => number): TokenCounts {
-  return Object.fromEntries(TEXT_COUNTERS.map((counter) => [counter.id, count(counter)])) as TokenCounts;
+function eligible(thought: ModelIdentity, model: ModelIdentity | undefined): boolean {
+  return !model || (thought.provider === model.provider && thought.api === model.api && thought.id === model.id);
 }
-/** Raw request-only payloads do not leave this conversion. */
-export function messageContribution(message: RequestMessage): MessageContribution {
-  const units = messageText(message);
-  return {
-    parts: units.parts.map((part) => ({ label: part.label, tokens: allCounts((counter) => partTokens(part, counter)) })),
-    ...(units.thinking ? { thinking: { model: units.thinking.model, tokens: allCounts((counter) => thoughtTokens(units.thinking!, counter)) } } : {}),
-  };
-}
-function measureSource(source: MessageSource, counter: TextCounter): MeasuredMessage {
-  if ("message" in source) {
-    const units = messageText(source.message);
-    return { parts: units.parts.map((part) => ({ label: part.label, tokens: partTokens(part, counter) })),
-      ...(units.thinking ? { thinking: { model: units.thinking.model, tokens: thoughtTokens(units.thinking, counter) } } : {}) };
+
+/** Keep only the model-facing text of changed messages. No details, signatures, IDs or image data. */
+export function displayParts(message: RequestMessage, model: ModelIdentity | undefined): DisplayPart[] {
+  const counter = counterForModel(model);
+  const { parts, thinking } = messageText(message);
+  const result = parts.filter((part) => part.text || part.extra).map((part) => ({
+    label: part.label, tokens: partTokens(part, counter), text: part.text,
+  }));
+  if (thinking && eligible(thinking.model, model) && (thinking.text || thinking.reported)) {
+    result.push({ label: "THINKING", tokens: thoughtTokens(thinking, counter), text: thinking.text });
   }
-  const contribution = source.contribution;
-  return { parts: contribution.parts.map((part) => ({ label: part.label, tokens: counted(part.tokens, counter) })),
-    ...(contribution.thinking ? { thinking: { model: contribution.thinking.model, tokens: counted(contribution.thinking.tokens, counter) } } : {}) };
+  return result;
 }
+
+interface MeasuredMessage { parts: readonly ContextPart[]; thinking?: { model: ModelIdentity; tokens: number } }
+
 export class ContextMeter {
   /**
    * Each message's measure, by counter. Pi gives a session's messages as the same
@@ -100,31 +92,22 @@ export class ContextMeter {
   private readonly measured = new WeakMap<RequestMessage, Map<CounterId, MeasuredMessage>>();
 
   measure(messages: readonly RequestMessage[], prompt: string, tools: readonly Tool[], model: ModelIdentity | undefined): ContextPart[] {
-    return this.measureSources(messages.map((message) => ({ message })), prompt, tools, model);
+    return atOnce(this.measuring(messages, prompt, tools, model));
   }
-  measureContributions(contributions: Iterable<MessageContribution>, prompt: string, tools: readonly Tool[], model: ModelIdentity | undefined): ContextPart[] {
-    return this.measureSources(Array.from(contributions, (contribution) => ({ contribution })), prompt, tools, model);
-  }
-  measureSources(sources: Iterable<MessageSource>, prompt: string, tools: readonly Tool[], model: ModelIdentity | undefined): ContextPart[] {
-    return atOnce(this.measuring(sources, prompt, tools, model));
-  }
-  /**
-   * measureSources one piece at a time: it pauses after the prompt and the tools, and
-   * after each message, so that a caller can give the event loop back between
-   * messages. Its parts are known only when it finishes.
-   */
-  *measuring(sources: Iterable<MessageSource>, prompt: string, tools: readonly Tool[], model: ModelIdentity | undefined): Generator<void, ContextPart[]> {
+
+  /** Yield between messages so that a long measure need not block Pi's event loop. */
+  *measuring(messages: readonly RequestMessage[], prompt: string, tools: readonly Tool[], model: ModelIdentity | undefined): Generator<void, ContextPart[]> {
     const counter = counterForModel(model), totals = new Map<string, number>();
     const add = (label: string, tokens: number) => totals.set(label, (totals.get(label) ?? 0) + tokens);
     add("SYSTEM", textTokens(prompt, counter));
     yield;
     add("TOOLS", tools.reduce((sum, tool) => sum + toolTokens(tool, counter), 0));
     yield;
-    for (const source of sources) {
-      const contribution = "message" in source ? this.measureMessage(source.message, counter) : measureSource(source, counter);
+    for (const message of messages) {
+      const contribution = this.measureMessage(message, counter);
       for (const part of contribution.parts) add(part.label, part.tokens);
       const thought = contribution.thinking;
-      if (thought && (!model || (thought.model.provider === model.provider && thought.model.api === model.api && thought.model.id === model.id))) add("THINKING", thought.tokens);
+      if (thought && eligible(thought.model, model)) add("THINKING", thought.tokens);
       yield;
     }
     return [...totals].filter(([, tokens]) => tokens > 0).map(([label, tokens]) => ({ label, tokens })).sort((a, b) => b.tokens - a.tokens);
@@ -134,7 +117,12 @@ export class ContextMeter {
     let byCounter = this.measured.get(message);
     if (!byCounter) this.measured.set(message, (byCounter = new Map()));
     let result = byCounter.get(counter.id);
-    if (!result) byCounter.set(counter.id, (result = measureSource({ message }, counter)));
+    if (!result) {
+      const { parts, thinking } = messageText(message);
+      result = { parts: parts.map((part) => ({ label: part.label, tokens: partTokens(part, counter) })) };
+      if (thinking) result.thinking = { model: thinking.model, tokens: thoughtTokens(thinking, counter) };
+      byCounter.set(counter.id, result);
+    }
     return result;
   }
 }

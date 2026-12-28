@@ -17,6 +17,7 @@ export default async function panels() {
   const tag = 'very_long_prompt_section_label_'.repeat(4).replace(/_$/, '');
   const prompt = `<${tag}>\n${'content '.repeat(20)}\n</${tag}>`;
   const h = await harness({messages: [system(prompt, tools), user('hello')], allTools: tools, skills});
+  h.fallback = prompt;
   const make = id => {
     const factory = PANELS.get(id);
     assert.ok(factory, `registered ${id}`);
@@ -75,8 +76,7 @@ export default async function panels() {
     }
   }
 
-  // A part's window share is 100/1000, not 100/200. Mutate only this cached
-  // reading so the actual registered status renderer sees a controlled fixture.
+  // The gauge uses the sum on this view. Each row only has a token column.
   const meter = await harness({messages: [system(), user('x')]});
   meter.reported = {tokens: null, contextWindow: 1000, percent: null};
   await meter.emit('turn_end');
@@ -90,11 +90,11 @@ export default async function panels() {
       const lines = frame(panel, width, split, 10);
       const text = lines.join('\n');
       assert.match(text, /≈200/, 'null report is a marked estimate');
-      assert.match(text, /100\s+10%/, 'part share is of the window');
-      assert.doesNotMatch(text, /100\s+50%/, 'part share is not of the sum');
+      assert.match(text, /100/);
+      assert.equal(text.match(/%/g)?.length, 1, 'only the gauge has a percentage');
       assert.match(text, /[┃│]/, 'context scrollbar is visible');
       assert.doesNotMatch(text, /ESTIMATE|CURRENT\/NEXT|Window %|context hook/);
-      assert.match(text, /of 1\.0k/, 'percentage denominator stays over the numeric column');
+      assert.doesNotMatch(text, /of 1\.0k/);
       if (width >= 60) {
         assert.match(text, /BREAKDOWN/);
         assert.match(text, /≈tok/);
@@ -106,7 +106,8 @@ export default async function panels() {
   await meter.emit('turn_end');
   let lines = frame(PANELS.get('context')(meter.panelEnv), 60, false, 10).join('\n');
   assert.doesNotMatch(lines, /PI ESTIMATE/);
-  assert.match(lines, /123\/1.0k 12%/);
+  assert.match(lines, /≈2\/1\.0k 0%/, 'Pi usage belongs to STATUS, not the breakdown');
+  assert.equal(meter.context.contextUsage(meter.state).tokens,123);
   // The actual Pi API can return a pure chars/4 estimate without any assistant usage.
   const msgs=[system('s'.repeat(400)),user('x'.repeat(400))];
   const entries=msgs.map((message,i)=>({id:'s'+i,type:'message',message}));
@@ -118,15 +119,16 @@ export default async function panels() {
   meter.ctx.model={provider:'router',api:'pi-virtual',id:'route',contextWindow:0};
   meter.reported=undefined;await meter.emit('model_select');
   lines=frame(PANELS.get('context')(meter.panelEnv),30,false,12).join(String.fromCharCode(10));
-  assert.match(lines,/USAGE UNKNOWN/);assert.doesNotMatch(lines,/no model/);
+  assert.match(lines,/≈2\/\? --/);assert.doesNotMatch(lines,/no model/);
   meter.ctx.model = undefined;
   meter.reported = undefined;
   await meter.emit('model_select');
   lines = frame(PANELS.get('context')(meter.panelEnv), 60, false, 10).join('\n');
-  assert.match(lines, /USAGE UNKNOWN/);
+  assert.match(lines, /≈2\/\? --/);
 
   // Two sections with one tag are two parts: picking the second shows its own text.
   const twin = await harness({messages: [system('<note>\nFIRST BODY\n</note>\n<note>\nSECOND BODY\n</note>'), user('hi')]});
+  twin.fallback = twin.entries[0].message.content;
   const twinParts = twin.inventory.prompt(twin.state).parts;
   assert.equal(twinParts.length, 2);
   const twinList = PANELS.get('promptparts')(twin.panelEnv);
@@ -152,18 +154,20 @@ export default async function panels() {
   changed[0].toolsAdded[0].description = 'changed schema description';
   await cached.capture(changed);
   assert.match(frame(cachedPrompt, 60, false).join(' '), /MODEL PROMPT/);
-  assert.match(frame(cachedTools, 60, false).join(' '), /changed schema description/);
+  assert.doesNotMatch(frame(cachedTools, 60, false).join(' '), /changed schema description/);
+  shortTool.description = 'changed live description';
+  assert.match(frame(cachedTools, 60, false).join(' '), /changed live description/);
 
-  // The source label belongs to SYSTEM, not all current conversation categories.
+  // Later branch updates cannot change the input or move it into INV.
   const mixed = await harness();
   const modified = structuredClone(mixed.entries.map(e => e.message));
   modified[1].content = 'x'.repeat(400);
   await mixed.capture(modified);
   mixed.append(system('NEXT'));
   await mixed.emit('turn_end');
-  assert.equal(mixed.context.contextData(mixed.state).contextParts.find(p => p.label === 'USER').tokens, 100);
+  assert.equal(mixed.context.contextData(mixed.state).last.contextParts.find(p => p.label === 'USER').tokens, 100);
   const mixedText=frame(PANELS.get('context')(mixed.panelEnv),30,false,12).join(' ');
-  assert.equal(mixed.context.contextData(mixed.state).origin,'recorded');
+  assert.equal(mixed.context.contextData(mixed.state).prompt,'BASE\n\nNEXT');
   assert.doesNotMatch(mixedText,/context hook|SYS ·/);
   const onlySystem = await harness();
   await onlySystem.capture([...onlySystem.entries.map(e => e.message), user('x'.repeat(400),9)]);
@@ -172,7 +176,7 @@ export default async function panels() {
   restored.sessionId=onlySystem.sessionId;await restored.emit('session_start');
   assert.equal(restored.context.contextData(restored.state).contextParts.find(p => p.label === 'USER').tokens, 2);
   const restoredText=frame(PANELS.get('context')(restored.panelEnv),30,false,12).join(' ');
-  assert.equal(restored.context.contextData(restored.state).origin,'observed');
+  assert.equal(restored.context.contextData(restored.state).last,undefined);
   assert.doesNotMatch(restoredText,/context hook|SYS ·/);
 
 }

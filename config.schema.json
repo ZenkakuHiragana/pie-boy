@@ -76,6 +76,8 @@
           "pieBoy.tree.previousBranch",
           "pieBoy.tree.nextBranch",
           "pieBoy.tree.here",
+          "pieBoy.context.previous",
+          "pieBoy.context.next",
           "pieBoy.field.cancel",
           "pieBoy.quest.complete"
         ]
@@ -235,6 +237,22 @@
           "default": ".",
           "$ref": "#/$defs/keys"
         },
+        "pieBoy.context.previous": {
+          "description": "STAT > DETAIL: show the breakdown to the left (LOADOUT, CONTEXT, LAST INPUT).",
+          "default": [
+            "left",
+            "h"
+          ],
+          "$ref": "#/$defs/keys"
+        },
+        "pieBoy.context.next": {
+          "description": "STAT > DETAIL: show the breakdown to the right (LOADOUT, CONTEXT, LAST INPUT).",
+          "default": [
+            "right",
+            "l"
+          ],
+          "$ref": "#/$defs/keys"
+        },
         "pieBoy.field.cancel": {
           "description": "Stop typing in a text field (RADIO > SEARCH, MAP > TREE).",
           "default": [
@@ -358,6 +376,8 @@
           "enum": [
             "transcript",
             "context",
+            "effectdetail",
+            "effectlist",
             "extensions",
             "history",
             "location",

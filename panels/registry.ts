@@ -24,6 +24,12 @@ export interface PanelEnv {
   focused: (id: string) => boolean;
   /** Select a panel and give it the keys. */
   focusPanel: (id: string) => void;
+  /**
+   * Goes up each time another page (another tab, or another inner tab) is shown; not when
+   * a panel is selected or maximized, nor when the screen is drawn again. A panel that
+   * starts afresh on a page just entered compares it with the count it last saw.
+   */
+  pageEntries?: () => number;
   tui: () => TUI | undefined;
   /** Renderers Pi would use for a tool if pie-boy did not hide it from the transcript. */
   renderersFor: (toolName: string) => ToolRenderers | undefined;
@@ -95,6 +101,8 @@ export interface PanelHandle extends Omit<Framed, "scroll"> {
   scroll?: Scroller;
   list?: ListControl;
   terminal?: TerminalControl;
+  /** A key panel mode has no use for, in a panel without a list (a list has ListControl.key); returns whether the panel used it. */
+  key?(data: string): boolean;
 }
 
 export type PanelFactory = (env: PanelEnv) => PanelHandle;

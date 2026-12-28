@@ -101,6 +101,8 @@ export class TitleLine extends Lines {
   /** The boundaries this title is the handle of, one per layout tree it is in. */
   private readonly handles: Array<{ split: Split; onMouse: (event: TuiMouseEvent) => TuiMouseEventResult | undefined }> = [];
   private dragging?: (event: TuiMouseEvent) => TuiMouseEventResult | undefined;
+  /** A left click at cell `x` of the title (from its left edge); returns whether it changed what the panel shows. */
+  onClick?: (x: number) => boolean;
 
   addHandle(split: Split, boundary: number): void {
     this.handles.push({ split, onMouse: split.dividerMouse(boundary) });
@@ -118,6 +120,7 @@ export class TitleLine extends Lines {
     }
     const result = this.dragging?.(event);
     if (event.type === "release") this.dragging = undefined;
+    if (event.type === "click" && event.button === "left" && this.onClick?.(event.x)) return { handled: true, render: true };
     return result;
   }
 }

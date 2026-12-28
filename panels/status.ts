@@ -1,8 +1,8 @@
 /**
- * STAT's panels: VITALS, CONTEXT and USAGE.
+ * STAT's panels: VITALS and USAGE, and CONTEXT from panels/context.ts.
  */
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { CONTEXT_PANEL, type ContextData, contextData } from "../features/context.ts";
+import { type ContextData, contextData } from "../features/context.ts";
 import { gitData } from "../features/git.ts";
 import { toolData } from "../features/tools.ts";
 import { USAGE_PANEL, usageData } from "../features/usage.ts";
@@ -10,9 +10,10 @@ import { VITALS_PANEL, vitals } from "../features/vitals.ts";
 import { gaugeRatios } from "../state/usage.ts";
 import { framed, type SizedView } from "../screen/frame.ts";
 import { Lines } from "../screen/lines.ts";
-import { alignedRow, bar, compactNumber, elapsedText, textCounterRows } from "./common.ts";
+import { bar, compactNumber, elapsedText } from "./common.ts";
 import { type CardInput, cardsWidth, centerLine, gaugeRow, statCards } from "./status-parts.ts";
 import { type PanelEnv, registerPanel } from "./registry.ts";
+import "./context.ts";
 
 registerPanel(VITALS_PANEL, (env) => {
   let view: SizedView | undefined;
@@ -51,21 +52,6 @@ registerPanel(VITALS_PANEL, (env) => {
   return panel;
 });
 
-registerPanel(CONTEXT_PANEL, (env) => {
-  const panel = framed(
-    env.theme,
-    () => "CONTEXT",
-    new Lines(
-      (width) => contextLines(env, width),
-      () => [contextData(env.state).version],
-    ),
-    "top",
-    () => env.focused(CONTEXT_PANEL),
-  );
-  panel.scroll?.setScrollbar("always");
-  return panel;
-});
-
 registerPanel(USAGE_PANEL, (env) =>
   framed(
     env.theme,
@@ -79,7 +65,7 @@ registerPanel(USAGE_PANEL, (env) =>
   ));
 
 /**
- * The context in use, for DETAIL's CONTEXT and STATUS's CTX. While Pi does not know it
+ * The context in use, for STATUS's CTX. While Pi does not know it
  * (just after a compaction, before the next reply), the sum of the estimated parts
  * stands in, marked with `≈`; while the branch is being measured there is no sum.
  */
@@ -93,73 +79,6 @@ function contextReading(data: Readonly<ContextData>): { count: string; window: n
   if (data.counting) return { count: "≈--", window, estimate: true };
   const estimated = data.contextParts.reduce((sum, part) => sum + part.tokens, 0);
   return { count: `≈${compactNumber(estimated)}`, window, percent: window > 0 ? estimated / window * 100 : undefined, estimate: true };
-}
-
-function contextLines(env: PanelEnv, width: number): string[] {
-  const t = env.theme();
-  const data = contextData(env.state);
-  const reading = contextReading(data);
-  const parts = data.contextParts;
-  const lines: string[] = [];
-  const window = reading?.window;
-  if (reading) {
-    const percent = reading.percent === undefined ? undefined : Math.round(reading.percent);
-    const right = `${reading.count}/${compactNumber(reading.window)} ${percent === undefined ? "--" : `${percent}%`}`;
-    const ratio = (percent ?? 0) / 100;
-    const barWidth = Math.max(0, Math.min(40, width - visibleWidth(right) - 2));
-    const left = barWidth ? ` ${bar(t, ratio, barWidth, ratio > 0.85 ? "error" : ratio > 0.6 ? "warning" : "accent")}` : "";
-    lines.push(alignedRow(left, t.fg("accent", t.bold(right)), width));
-  } else {
-    lines.push(t.fg("dim", " USAGE UNKNOWN"));
-  }
-  if (data.captureWarning) lines.push(t.fg("warning", ` ${data.captureWarning}`));
-  lines.push(...textCounterRows(data.counter.id, width, t, "BREAKDOWN"));
-
-  // The bars compare quantities; the right-hand percentages still use capacity.
-  const values = parts.map((part) => ({
-    part,
-    count: compactNumber(part.tokens),
-    percent: window && window > 0 ? `${Math.round(part.tokens / window * 100)}%` : "--",
-  }));
-  const percentHeading = `of ${window && window > 0 ? compactNumber(window) : "?"}`;
-  const countWidth = Math.max(4, ...values.map((value) => value.count.length));
-  const percentWidth = Math.max(percentHeading.length, ...values.map((value) => value.percent.length));
-  const columns = (count: string, percent: string) => `${count.padStart(countWidth)} ${percent.padStart(percentWidth)}`;
-  const rightWidth = countWidth + 1 + percentWidth;
-  const stacked = width < rightWidth + 15;
-  const maximum = parts.reduce((max, part) => Math.max(max, part.tokens), 0);
-  const limit = contextBarLimit(maximum);
-  const limitText = compactNumber(limit);
-  const available = Math.min(20, Math.max(0, width - rightWidth - 15));
-  const barWidth = maximum > 0 && available >= visibleWidth(limitText) + 2 ? available : 0;
-  const label = (name: string) => ` ${name.padEnd(13)}`;
-  const axis = barWidth ? `0${" ".repeat(barWidth - 1 - visibleWidth(limitText))}${limitText}` : "";
-  lines.push(alignedRow(t.fg("muted", barWidth ? label("") + axis : ""), t.fg("dim", columns("≈tok", percentHeading)), width));
-  if (!parts.length) {
-    lines.push(t.fg("dim", data.counting ? " -- counting --" : " -- no estimated parts --"));
-    return lines;
-  }
-  for (const { part, count, percent } of values) {
-    const right = t.fg("muted", columns(count, percent));
-    if (stacked) {
-      lines.push(alignedRow(t.fg("text", ` ${part.label}`), "", width), alignedRow("", right, width));
-    } else {
-      const left = t.fg("text", label(part.label)) + (barWidth ? bar(t, part.tokens / limit, barWidth, "muted") : "");
-      lines.push(alignedRow(left, right, width));
-    }
-  }
-  return lines;
-}
-
-/** Derived per reading: keep the axis stable until a 1-2-5 threshold is crossed. */
-function contextBarLimit(maximum: number): number {
-  if (maximum <= 0) return 1;
-  const unit = 10 ** Math.floor(Math.log10(maximum));
-  for (const factor of [1, 2, 5, 10]) {
-    const limit = factor * unit;
-    if (Number.isFinite(limit) && limit >= maximum) return limit;
-  }
-  return maximum;
 }
 
 function usageLines(env: PanelEnv, width: number): string[] {

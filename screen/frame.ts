@@ -12,6 +12,14 @@ import {
 import { setTopTitle, TitleLine } from "./layout.ts";
 import type { ThemeRef } from "./lines.ts";
 
+/** What a title rule shows instead of the title in its own colours, and what clicks on it do. */
+export interface Heading {
+  /** The heading, coloured, at most `width` cells wide. */
+  render(width: number): string;
+  /** A left click at cell `x` of the heading as last drawn; returns whether it changed anything. */
+  click?(x: number): boolean;
+}
+
 export interface Framed {
   component: Component;
   scroll?: ScrollView;
@@ -25,7 +33,8 @@ export interface Framed {
  * that height scrolls, with the scrollbar shown while it moves.
  * The focused panel's rule is drawn in the accent colour.
  * A `footer` stays on the panel's last rows, under the body and outside its scrolling,
- * as tall as the lines it draws.
+ * as tall as the lines it draws. A `heading` is drawn in the rule instead of `title`,
+ * which still names the panel elsewhere (the editor border).
  */
 export function framed(
   theme: ThemeRef,
@@ -34,15 +43,23 @@ export function framed(
   scroll: "none" | "top" | "end" | { sized: () => TUI | undefined },
   focused: () => boolean,
   footer?: Component,
+  heading?: Heading,
 ): Framed {
+  /** Where the heading starts on the rule, as last drawn. */
+  let headingAt = 0;
   const titleLine = new TitleLine((width) => {
     const t = theme();
     const on = focused();
-    const label = on ? ` ◆ ${title()} ` : ` ${title()} `;
+    const mark = on ? " ◆ " : " ";
+    headingAt = 2 + visibleWidth(mark);
+    const label = heading
+      ? t.fg("accent", t.bold(mark)) + heading.render(Math.max(0, width - headingAt - 1)) + " "
+      : t.fg("accent", t.bold(`${mark}${title()} `));
     const rest = Math.max(0, width - 2 - visibleWidth(label));
     const rule = on ? "borderAccent" : "borderMuted";
-    return [t.fg(rule, on ? "━━" : "──") + t.fg("accent", t.bold(label)) + t.fg(rule, (on ? "━" : "─").repeat(rest))];
+    return [t.fg(rule, on ? "━━" : "──") + label + t.fg(rule, (on ? "━" : "─").repeat(rest))];
   });
+  if (heading?.click) titleLine.onClick = (x) => x >= headingAt && heading.click!(x - headingAt);
   const options: ScrollViewOptions = {
     primary: false,
     follow: scroll === "end" ? "end" : "none",

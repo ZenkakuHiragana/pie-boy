@@ -6,6 +6,7 @@ import "./tools.ts";
 import "./status.ts";
 import "./history.ts";
 import "./inv.ts";
+import "./effects.ts";
 import "./sessions.ts";
 import "./models.ts";
 import "./extensions.ts";

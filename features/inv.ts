@@ -1,16 +1,17 @@
 /**
- * INV reads the shared current-context projection (features/context.ts) for prompt
- * and declarations. It owns only inventory presentation: picks, namespace folds,
- * loaded skill metadata and bounded background reads of skill bodies.
+ * INV shows the current loadout: the prompt, the tools and the skills Pi would give the
+ * model now, read from the shared loadout (features/context.ts loadoutData), so they can
+ * be checked before any instruction is sent and an earlier input never stands in for them.
+ * It owns only inventory presentation: picks, namespace folds, skill metadata and bounded
+ * background reads of skill files.
  */
 import { readFile } from "node:fs/promises";
-import { stripFrontmatter, type ExtensionAPI, type ToolNamespace } from "@earendil-works/pi-coding-agent";
+import { parseFrontmatter, stripFrontmatter, type ExtensionAPI, type ToolNamespace } from "@earendil-works/pi-coding-agent";
 import { textTokens, toolTokens } from "../state/context.ts";
 import { type PieBoyState, sanitize, type Versioned } from "../state/core.ts";
 import type { FeatureEnv } from "./env.ts";
 import { countText, counted, type TokenCounts, type TextCounter } from "../state/tokenizers.ts";
-import { contextData, type ContextData } from "./context.ts";
-import type { ContextOrigin } from "../state/request-context.ts";
+import { loadoutData, type LoadoutData } from "./context.ts";
 
 /** A part of the system prompt: its instruction text, or one of its named sections. */
 export interface PromptPart {
@@ -23,27 +24,25 @@ export interface PromptPart {
 
 export interface PromptInventory {
   counterId: TextCounter["id"];
-  /** The text the request carries, or the one Pi would build now. */
+  /** The prompt Pi reports for the current loadout. */
   text: string;
   tokens: number;
-  /** Empty until a run has rendered the prompt. */
   parts: PromptPart[];
   /** Tokens in no part: the separators and any text outside the sections, which an extension may have written. */
   rest: number;
-  origin: Origin;
 }
 
 export interface ToolItem {
   name: string;
   description: string;
-  /** Declared by the last request (a loadout may hide a registered tool from the declarations). */
+  /** Active in Pi now, before any per-input transformations. */
   active: boolean;
   exposure: string;
-  /** Tokens of the definition the model gets (name, description, parameters). */
+  /** Tokens of the current definition (name, description, parameters). */
   tokens: number;
-  /** Where the description and the tokens came from. */
-  origin: Origin;
   parameters: unknown;
+  /** The loadout's constrained-sampling setting, when it has one. */
+  constrainedSampling?: unknown;
   guidelines: readonly string[];
   source: string;
   /**
@@ -68,12 +67,11 @@ export interface SkillItem extends Versioned {
   description: string;
   filePath: string;
   /**
-   * In the skill list of the prompt the run sent (Pi writes one block per skill that the
-   * model may load, and another extension may remove that section). Undefined while no
-   * prompt of a run is known.
+   * In the skill list of the current prompt (Pi writes one block per skill that the model
+   * may load, and an extension may remove that section). Undefined while there is no prompt.
    */
   listed?: boolean;
-  /** Whether the model may load the skill; undefined until a request's options say it. */
+  /** Whether the model may load the skill, as its file says; undefined until the file is read. */
   invocable?: boolean;
   /** Tokens of the skill's block in that list; 0 when the prompt lists no such block. */
   tokens: number;
@@ -85,39 +83,18 @@ export interface SkillItem extends Versioned {
 
 type LoadedSkill = Omit<SkillItem, "listed" | "tokens" | "bodyTokens"> & { bodyCounts?: TokenCounts };
 
-/**
- * Evidence for the shared estimate: request edits still applicable to this branch
- * (`observed`), session system replay (`recorded`), or live Pi fallback (`built`).
- * An observed estimate includes current messages, not a frozen prior request.
- */
-export type Origin = ContextOrigin;
-
-/** A skill as a request's options or Pi's loaded skills give it. */
-interface GivenSkill {
-  name: string;
-  description: string;
-  filePath: string;
-  /** Absent when the skill comes from getCommands(), which does not carry it. */
-  disableModelInvocation?: boolean;
-}
-
-/** The part of the request options that INV reads (Pi's NormalizedBuildSystemPromptOptions). */
-interface PromptOptions {
-  skills?: GivenSkill[];
-}
-
 /** One pie-boy instance's inventory. */
 interface Inventory {
   pi: ExtensionAPI;
   env: FeatureEnv;
-  /** Derived prompt and skill views, not additional sources of context state. */
+  /** Derived prompt and skill views, not additional sources of loadout state. */
   prompt?: PromptInventory;
   skillView?: { prompt: PromptInventory; loaded: LoadedSkill[]; version: number; bodiesVersion: number; items: SkillItem[] };
   skills: LoadedSkill[];
   /** Whether the skills have been given yet. */
   skillsKnown: boolean;
   toolList: ToolList;
-  /** Changes whenever the prompt, the skills or the picked part or skill change. */
+  /** Changes whenever the skills or the picked part or skill change. */
   version: number;
   /** Changes whenever a skill file has been read (the skill's own version changes too). */
   bodies: Versioned;
@@ -151,10 +128,10 @@ const inventories = new WeakMap<PieBoyState, Inventory>();
 /** The tools before setupInventory. */
 const NO_TOOLS: readonly ToolItem[] = [];
 
-/** Derive the prompt only when its text or provenance changes. */
-function promptView(inv: Inventory, current: Readonly<ContextData>): PromptInventory {
-  if (!inv.prompt || inv.prompt.text !== current.prompt || inv.prompt.origin !== current.origin || inv.prompt.counterId !== current.counter.id) {
-    inv.prompt = measurePrompt(current.prompt, current.origin, current.counter);
+/** Derive the prompt only when its text or counter changes. */
+function promptView(inv: Inventory, current: Readonly<LoadoutData>): PromptInventory {
+  if (!inv.prompt || inv.prompt.text !== current.prompt || inv.prompt.counterId !== current.counter.id) {
+    inv.prompt = measurePrompt(current.prompt, current.counter);
   }
   // Validate before a panel compares its version key, so a removed part cannot reappear selected.
   if (inv.part !== undefined && !inv.prompt.parts.some((part) => part.key === inv.part)) {
@@ -164,15 +141,18 @@ function promptView(inv: Inventory, current: Readonly<ContextData>): PromptInven
   return inv.prompt;
 }
 
+/** The current prompt; undefined before setupInventory, and while Pi gives no prompt. */
 export function prompt(state: PieBoyState): PromptInventory | undefined {
   const inv = inventories.get(state);
-  return inv ? promptView(inv, contextData(state)) : undefined;
+  if (!inv) return undefined;
+  const view = promptView(inv, loadoutData(state));
+  return view.text ? view : undefined;
 }
 
 export function skills(state: PieBoyState): { known: boolean; items: readonly SkillItem[] } {
   const inv = inventories.get(state);
   if (!inv) return { known: false, items: [] };
-  const current = contextData(state);
+  const current = loadoutData(state);
   const view = promptView(inv, current);
   const cached = inv.skillView;
   if (!cached || cached.prompt !== view || cached.loaded !== inv.skills ||
@@ -199,35 +179,24 @@ export function skills(state: PieBoyState): { known: boolean; items: readonly Sk
  * same ones. A tool registered again under its name replaces its definition, so the
  * parts of the definition the items show are compared the same way.
  *
- * A tool's description and parameters are the ones the last request declared, which a
- * loadout can change (Pi appends its own note to codemode's tools, for example), and
- * only those the request declared are active: a loadout may hide declarations that
- * stay registered. Before a run has declared any, the registered definitions stand in.
+ * The active tools, and the definitions shown for them, are the current loadout's;
+ * the other registered tools show their registered definitions.
  */
 export function tools(state: PieBoyState): readonly ToolItem[] {
   const inv = inventories.get(state);
   if (!inv) return NO_TOOLS;
-  const current = contextData(state);
+  const current = loadoutData(state);
   const list = inv.toolList;
-  /** What the last request declared of each tool, less the declarations its loadout hid. */
-  const declarations = new Map(current.tools.map((tool) => [tool.name, tool]));
-  /** The names in the shared declaration set (the registered loadout for a built prompt). */
-  const declaredNames = new Set(declarations.keys());
-  /** Where the declarations and their tokens come from. */
-  const origin = current.origin;
-  const registered = inv.pi.getAllTools();
-  const registeredNames = new Set(registered.map((tool) => tool.name));
-  // Declaration membership is authoritative; the registry only supplies runtime metadata.
-  const all = [...registered, ...[...declarations.values()].filter((tool) => !registeredNames.has(tool.name)).map((tool) => ({
-    ...tool, exposure: "declared", namespace: undefined, promptGuidelines: undefined,
-    sourceInfo: { path: "session/request (not registered)" },
-  }))];
-  const key = `${current.version}\n${origin}\n${all.map((tool) => `${tool.name}\t${tool.exposure}`).join("\n")}\n\n${[...declaredNames].join("\n")}`;
-  /** What the request said of a tool, or the registered definition while it said nothing. */
-  const said = (tool: (typeof all)[number]) => declarations.get(tool.name) ?? tool;
+  /** The loadout's definition of each active tool. */
+  const loadout = new Map(current.tools.map((tool) => [tool.name, tool]));
+  const all = inv.pi.getAllTools();
+  const key = `${current.version}\n${current.counter.id}\n${all.map((tool) => `${tool.name}\t${tool.exposure}`).join("\n")}\n\n${[...loadout.keys()].join("\n")}`;
+  /** The loadout's definition of an active tool, or the registered one. */
+  const said = (tool: (typeof all)[number]) => loadout.get(tool.name) ?? tool;
   const fields = all.map((tool): ToolFields => ({
     description: said(tool).description,
     parameters: said(tool).parameters,
+    constrainedSampling: loadout.get(tool.name)?.constrainedSampling,
     guidelines: tool.promptGuidelines,
     source: tool.sourceInfo?.path,
     namespace: namespaceFields(tool.namespace),
@@ -236,14 +205,14 @@ export function tools(state: PieBoyState): readonly ToolItem[] {
   const groups = toolGroups(all, fields.map((tool) => tool.namespace));
   list.key = key;
   list.fields = fields;
-  list.items = all.map((tool) => ({
+  list.items = all.map((tool, index) => ({
     name: sanitize(tool.name),
     description: sanitize(said(tool).description ?? ""),
-    active: declaredNames.has(tool.name),
+    active: loadout.has(tool.name),
     exposure: tool.exposure,
     tokens: toolTokens({ name: tool.name, description: said(tool).description, parameters: said(tool).parameters }, current.counter),
-    origin,
     parameters: said(tool).parameters,
+    ...(fields[index]!.constrainedSampling !== undefined ? { constrainedSampling: fields[index]!.constrainedSampling } : {}),
     guidelines: (tool.promptGuidelines ?? []).map(sanitize),
     source: sanitize(tool.sourceInfo?.path ?? ""),
     namespace: tool.namespace && groups.get(tool.namespace.name),
@@ -286,6 +255,7 @@ function sameFields(a: NamespaceFields | undefined, b: NamespaceFields | undefin
 interface ToolFields {
   description?: string;
   parameters: unknown;
+  constrainedSampling?: unknown;
   guidelines?: readonly string[];
   source?: string;
   namespace?: NamespaceFields;
@@ -296,6 +266,7 @@ function sameTool(a: ToolFields, b: ToolFields | undefined): boolean {
     b !== undefined &&
     a.description === b.description &&
     a.parameters === b.parameters &&
+    a.constrainedSampling === b.constrainedSampling &&
     a.guidelines === b.guidelines &&
     a.source === b.source &&
     sameFields(a.namespace, b.namespace)
@@ -336,7 +307,7 @@ function toolGroups(all: readonly { exposure: string }[], fields: readonly (Name
 export function version(state: PieBoyState): number {
   const inv = inventories.get(state);
   if (!inv) return 0;
-  const current = contextData(state);
+  const current = loadoutData(state);
   promptView(inv, current);
   return inv.version + current.version;
 }
@@ -418,27 +389,20 @@ export function setupInventory(pi: ExtensionAPI, env: FeatureEnv): void {
     version: 0, bodies: { version: 0 }, folds: { expanded: new Set(), version: 0 },
   };
   inventories.set(env.state, inv);
-  let pending: PromptOptions | undefined;
+  // Pi loads its skills when a session starts, and again on /reload, which starts it again.
   pi.on("session_start", () => {
-    setSkills(inv, loadedSkills(pi), false);
-  });
-  pi.on("before_agent_start", (event) => { pending = event.systemPromptOptions as PromptOptions; });
-  pi.on("agent_start", () => {
-    if (pending) setSkills(inv, pending.skills ?? [], true);
-    pending = undefined;
-  });
-}
-
-/** The skills Pi has loaded, as its slash commands list them. */
-function loadedSkills(pi: ExtensionAPI): GivenSkill[] {
-  return pi
-    .getCommands()
-    .filter((command) => command.source === "skill")
-    .map((command) => ({
-      name: command.name.replace(/^skill:/, ""),
-      description: command.description ?? "",
+    // Use the registered paths, never a <location> copied from arbitrary prompt text.
+    inv.skills = pi.getCommands().filter((command) => command.source === "skill").map((command) => ({
+      name: sanitize(command.name.replace(/^skill:/, "")),
+      description: sanitize(command.description ?? ""),
       filePath: command.sourceInfo.path,
+      version: 0,
     }));
+    inv.skillsKnown = true;
+    if (inv.skill !== undefined && !inv.skills.some((item) => item.name === inv.skill)) inv.skill = undefined;
+    void readBodies(inv, inv.skills);
+    inv.env.changed(inv);
+  });
 }
 
 /** Labels of the sections Pi writes itself. */
@@ -504,8 +468,8 @@ function fenceAfter(fence: string | undefined, line: string): string | undefined
   return marker[0] === fence[0] && marker.length >= fence.length && fenced[2]!.trim() === "" ? undefined : fence;
 }
 
-/** The prompt a request carries, by the sections rendered into it. */
-function measurePrompt(text: string, origin: Origin, counter: TextCounter): PromptInventory {
+/** The prompt, by the sections rendered into it. */
+function measurePrompt(text: string, counter: TextCounter): PromptInventory {
   const tokens = textTokens(text, counter);
   const sections = renderedSections(text);
   /** Tokens up to `end`: a part costs the difference of two prefixes, so the parts and the rest add up to the whole. */
@@ -524,41 +488,7 @@ function measurePrompt(text: string, origin: Origin, counter: TextCounter): Prom
   add("PREAMBLE", 0, sections[0]?.start ?? text.length);
   for (const section of sections) add(SECTION_LABELS[section.name] ?? `<${section.name}>`, section.start, section.end);
   const counted = parts.reduce((sum, part) => sum + part.tokens, 0);
-  return { counterId: counter.id, text, tokens, parts, rest: Math.max(0, tokens - counted), origin };
-}
-
-/**
- * Take a set of skills; read the files of a new set in the background. A request's
- * set also says which skills the model may load and gives their descriptions; the
- * loaded set leaves an unchanged list as it is, since a request may have said it
- * already.
- */
-function setSkills(inv: Inventory, given: readonly GivenSkill[], fromRequest: boolean): void {
-  const key = given.map((skill) => `${skill.name}\n${skill.filePath}`).join("\n");
-  inv.skillsKnown = true;
-  if (key === inv.skills.map((skill) => `${skill.name}\n${skill.filePath}`).join("\n")) {
-    if (fromRequest) {
-      given.forEach((skill, index) => {
-        const item = inv.skills[index]!;
-        item.description = sanitize(skill.description);
-        item.invocable = !skill.disableModelInvocation;
-      });
-    }
-  } else {
-    inv.skills = given.map((skill) => {
-      const item: LoadedSkill = {
-        name: sanitize(skill.name),
-        description: sanitize(skill.description),
-        filePath: skill.filePath,
-        version: 0,
-      };
-      if (fromRequest) item.invocable = !skill.disableModelInvocation;
-      return item;
-    });
-    if (inv.skill !== undefined && !inv.skills.some((item) => item.name === inv.skill)) inv.skill = undefined;
-    void readBodies(inv, inv.skills);
-  }
-  inv.env.changed(inv);
+  return { counterId: counter.id, text, tokens, parts, rest: Math.max(0, tokens - counted) };
 }
 
 /** One block of Pi's skill list: a `<skill>` element holding the skill's name, description and file. */
@@ -566,12 +496,11 @@ const SKILL_BLOCK = / {2}<skill>\n[\s\S]*?\n {2}<\/skill>/g;
 const SKILL_BLOCK_NAME = /<name>([^<]*)<\/name>/;
 
 /**
- * Derive listed status and block tokens from the sent prompt. Pi escapes the
+ * Derive listed status and block tokens from the current prompt. Pi escapes the
  * names in its skill list; loaded metadata and body state remain independent.
  */
 function listedSkills(prompt: PromptInventory, skills: readonly LoadedSkill[], counter: TextCounter): SkillItem[] {
-  // A prompt no request carried cannot say what the list holds: a handler may keep it or remove it.
-  const list = prompt.origin !== "built" ? (prompt.parts.find((part) => part.label === SECTION_LABELS.skills)?.text ?? "") : undefined;
+  const list = prompt.text ? (prompt.parts.find((part) => part.label === SECTION_LABELS.skills)?.text ?? "") : undefined;
   const blocks = new Map<string, number>();
   for (const [block] of list?.matchAll(SKILL_BLOCK) ?? []) {
     const name = SKILL_BLOCK_NAME.exec(block)?.[1];
@@ -599,11 +528,21 @@ async function readBodies(inv: Inventory, items: LoadedSkill[]): Promise<void> {
       const text = await readFile(item.filePath, "utf8");
       item.body = sanitize(skillBodyPreview(text)).replace(/\t/g, "    ");
       item.bodyCounts = countText(text);
+      item.invocable = skillInvocable(text);
     } catch (error) {
       item.bodyError = sanitize(String((error as Error)?.message ?? error));
     }
     item.version++;
     inv.env.changed(inv.bodies);
+  }
+}
+
+/** Whether the model may load the skill: its frontmatter does not say `disable-model-invocation: true` (as Pi reads it). */
+function skillInvocable(text: string): boolean | undefined {
+  try {
+    return parseFrontmatter(text).frontmatter["disable-model-invocation"] !== true;
+  } catch {
+    return undefined;
   }
 }
 

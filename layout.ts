@@ -37,7 +37,7 @@
  * and the panels (panel mode) on any other page.
  *
  * Panels: transcript, thinking, tools, toollog, vitals, context, usage, history,
- * promptparts, prompttext, toollist, tooldetail,
+ * effectlist, effectdetail, promptparts, prompttext, toollist, tooldetail,
  * skilllist, skilltext, modellist, modeldetail, extensions, tree, location, sessions,
  * stations, radiosearch, radiooutput, nowplaying, nosignal, questlist, questdetail,
  * and term:<name> for each of the config's terminals
@@ -87,6 +87,15 @@ const tabs: TabDef[] = [
           wide: { column: [{ row: ["context", { panel: "usage", size: "45%" }], size: "45%" }, "history"] },
           narrow: { column: [{ panel: "context", size: "35%" }, { panel: "usage", size: "20%" }, "history"] },
         },
+      },
+      {
+        label: "EFFECTS",
+        layout: {
+          minWidth: 120,
+          wide: { row: [{ panel: "effectlist", size: "32%" }, "effectdetail"] },
+          narrow: { column: [{ panel: "effectlist", size: "35%" }, "effectdetail"] },
+        },
+        primary: "effectdetail",
       },
     ],
   },

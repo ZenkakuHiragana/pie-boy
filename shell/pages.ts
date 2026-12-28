@@ -17,6 +17,8 @@ export interface Pages {
   currentPage(): PageDef;
   /** The panel the shown page has maximized, if any. */
   maximized(): string | undefined;
+  /** How many times another page than the one shown has been shown (PanelEnv.pageEntries). */
+  entries(): number;
   /** Panels a page shows at the current width (or its maximized panel), in layout order. */
   panelsOf(tab: number, page: number): string[];
   /** Panels of the shown page. */
@@ -66,6 +68,7 @@ export function createPages(
   /** Selected panel and maximized panel, per page. */
   const focus = new Map<string, string>();
   const maximized = new Map<string, string>();
+  let entries = 0;
 
   const pageKey = (tab: number, page: number) => `${tab}:${page}`;
   const currentKey = () => pageKey(activeTab, activePage[activeTab]!);
@@ -101,13 +104,18 @@ export function createPages(
   const selectTab = (index: number) => {
     if (index < 0 || index >= tabs.length) return;
     if (index !== activeTab) panelChoice = undefined;
+    const before = currentKey();
     activeTab = index;
+    if (currentKey() !== before) entries++;
     onPageChange();
   };
   const selectPage = (index: number) => {
     const count = tabPages[activeTab]!.length;
     if (index < 0 || index >= count) return;
-    if (index !== activePage[activeTab]) panelChoice = undefined;
+    if (index !== activePage[activeTab]) {
+      panelChoice = undefined;
+      entries++;
+    }
     activePage[activeTab] = index;
     onPageChange();
   };
@@ -119,6 +127,7 @@ export function createPages(
     currentKey,
     currentPage: () => tabPages[activeTab]![activePage[activeTab]!]!,
     maximized: () => maximized.get(currentKey()),
+    entries: () => entries,
     panelsOf,
     visiblePanels,
     panelMode,

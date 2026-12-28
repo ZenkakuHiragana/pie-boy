@@ -138,7 +138,7 @@ export default async function () {
   }
 
   // --- pages: replace, append, errors; the defaults are untouched
-  const builtInLabels = [['TERM', ['CHAT', 'LOG']], ['STAT', ['STATUS', 'DETAIL']], ['INV', ['PROMPT', 'TOOLS', 'SKILLS']], ['DATA', ['MODELS', 'EXTENSIONS']], ['MAP', ['TREE', 'SESSIONS']], ['RADIO', ['STATIONS', 'SEARCH', 'OUTPUT']]];
+  const builtInLabels = [['TERM', ['CHAT', 'LOG']], ['STAT', ['STATUS', 'DETAIL', 'EFFECTS']], ['INV', ['PROMPT', 'TOOLS', 'SKILLS']], ['DATA', ['MODELS', 'EXTENSIONS']], ['MAP', ['TREE', 'SESSIONS']], ['RADIO', ['STATIONS', 'SEARCH', 'OUTPUT']]];
   const labelsOf = (tabs) => tabs.map((tab) => [tab.label, tab.pages.map((page) => page.label)]);
   const defaults = JSON.stringify(createTabs(DEFAULT_CONFIG));
   assert.deepEqual(labelsOf(createTabs(settings({}))), builtInLabels);
