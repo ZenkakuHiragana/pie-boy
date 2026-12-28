@@ -1,0 +1,89 @@
+name: Pi compatibility
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: pi-compatibility
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      pi: ${{ steps.install.outputs.pi }}
+      types: ${{ steps.types.outcome }}
+      tests: ${{ steps.tests.outcome }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Install the latest Pi and its matching libraries
+        id: install
+        run: |
+          set -euo pipefail
+          pi=$(npm view @earendil-works/pi-coding-agent@latest version)
+          ai=$(npm view "@earendil-works/pi-coding-agent@$pi" dependencies.@earendil-works/pi-ai)
+          tui=$(npm view "@earendil-works/pi-coding-agent@$pi" dependencies.@earendil-works/pi-tui)
+          npm install --no-save --ignore-scripts --no-audit --no-fund "@earendil-works/pi-coding-agent@$pi" "@earendil-works/pi-ai@$ai" "@earendil-works/pi-tui@$tui"
+          npm ls @earendil-works/pi-coding-agent @earendil-works/pi-ai @earendil-works/pi-tui --depth=0
+          echo "pi=$pi" >> "$GITHUB_OUTPUT"
+      - name: Typecheck
+        id: types
+        run: npm run typecheck
+      - name: Run all tests even if typechecking failed
+        id: tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm test
+
+  report:
+    needs: check
+    if: >-
+      ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (needs.check.outputs.types == 'failure' || needs.check.outputs.tests == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      # Never run repository or npm code with the issue-writing token.
+      - name: Open one issue while the compatibility check is failing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PI_VERSION: ${{ needs.check.outputs.pi }}
+          TYPES: ${{ needs.check.outputs.types }}
+          TESTS: ${{ needs.check.outputs.tests }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          marker='<!-- pie-boy:pi-compatibility -->'
+          open=$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" |
+            jq -r --arg marker "$marker" '
+              .[] | select(.pull_request == null and .user.login == "github-actions[bot]")
+              | select((.body // "") | contains($marker)) | .number')
+          if [[ -n "$open" ]]; then
+            echo "Already tracked in #$open"
+            exit 0
+          fi
+          gh api --method POST "repos/$REPO/issues" -f title="Pi $PI_VERSION compatibility check failed" \
+            -f body="$marker
+          Typecheck: $TYPES
+
+          Tests: $TESTS
+
+          [Workflow log]($RUN_URL) at $GITHUB_SHA. Check the failing step before attributing the failure to Pi."

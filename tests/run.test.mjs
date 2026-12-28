@@ -89,4 +89,5 @@ test('terminal: Deliver keys, pasted text and mouse input to the terminal progra
 test('layout-sizes: Keep panel shares when moving layout boundaries', suite('./layout-sizes.mjs'));
 test('native-copy: Copy native package files into a versioned directory on Windows', suite('./native-copy.mjs'));
 test('pi-internals: Check the Pi internals used by the shell', suite('./pi-internals.mjs'));
+test('pi-chat: The tabs hide tool result images in the transcript built by Pi', suite('./pi-chat.mjs'));
 test('config-schema: Keep the editor schema in sync with accepted settings', suite('./config-schema.mjs'));

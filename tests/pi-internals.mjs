@@ -1,6 +1,7 @@
 // The Pi internals pie-boy reaches into (pi-internals.ts): this Pi has them all; a
 // component without one is told, and stops the tabs when they need it; the accessors
-// do not throw on a shape that does not match.
+// do not throw on a shape that does not match. The chat is also checked as Pi builds it
+// (pi-chat.mjs).
 import assert from 'node:assert/strict';
 import { api, load, loadPi, theme, themes, tui } from './support.mjs';
 
