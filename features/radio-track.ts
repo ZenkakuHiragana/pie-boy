@@ -135,7 +135,12 @@ export async function playTrack(track: Track, signal: AbortSignal, host: TrackHo
   let ended = false;
   output.ensureOpen(loaded.audio);
   /** The device the track plays on now; one that closed is an error. */
-  const device = (): Sdl.Audio.AudioPlaybackInstance => output.device();
+  const device = (): Sdl.Audio.AudioPlaybackStream => output.device();
+  // The output hardware may run at a different rate from the queued PCM.
+  const bufferedFrames = () => {
+    const { buffered, frequency } = device().device;
+    return frequency && buffered ? (buffered * SAMPLE_RATE) / frequency : 0;
+  };
   const download = client.download(track.id, { filter: OPUS_FILTER, signal });
   const demuxer = new loaded.WebmDemuxer();
   /** Read how much SDL took: drop the packets it took whole and count their frames; drop old levels; set where it is heard. */
@@ -167,7 +172,7 @@ export async function playTrack(track: Track, signal: AbortSignal, host: TrackHo
     const taken = takenFrames(unplayed);
     if (taken > 0) {
       const now = Date.now();
-      const buffered = device().buffered;
+      const buffered = bufferedFrames();
       const heard = data.heard;
       if (!heard) data.heard = { frames: taken - buffered, at: now };
       else if (unplayed > 0) {
@@ -210,9 +215,9 @@ export async function playTrack(track: Track, signal: AbortSignal, host: TrackHo
       else {
         // SDL went on playing while the tail was made: queue only what it has not played.
         tail = tail.subarray(tail.length - current.queued);
-        current.clearQueue();
+        current.clear();
       }
-      if (tail.length) target.enqueue(tail);
+      if (tail.length) target.putData(tail);
     },
   };
   host.started(playing);
@@ -230,14 +235,14 @@ export async function playTrack(track: Track, signal: AbortSignal, host: TrackHo
       if (heard && device().queued === 0) {
         // The queue ran dry: the device played silence until this PCM, which is
         // heard about a device buffer after SDL takes it; the clock went on.
-        const silence = Math.max(0, Math.round(heardFrames(heard, Date.now()) + device().buffered - takenFrames(0)));
+        const silence = Math.max(0, Math.round(heardFrames(heard, Date.now()) + bufferedFrames() - takenFrames(0)));
         silentFrames += silence;
         addSilence(silence);
       }
       addLevels(pcm);
       waiting.push(pcm);
       waitingBytes += pcm.length;
-      device().enqueue(atVolume(pcm, data.volume));
+      device().putData(atVolume(pcm, data.volume));
     } catch (error) {
       failTrack(error);
       return;

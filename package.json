@@ -43,7 +43,7 @@
     "yaml": "2.9.0"
   },
   "optionalDependencies": {
-    "@kmamal/sdl": "0.11.13",
+    "@kmamal/sdl": "1.0.0-15",
     "node-pty": "1.2.0-beta.19"
   },
   "devDependencies": {
@@ -62,8 +62,8 @@
     "@toon-format/toon": "^2.3.1"
   },
   "allowScripts": {
-    "@kmamal/sdl@0.11.13": true,
-    "node-pty@1.2.0-beta.19": true
+    "node-pty@1.2.0-beta.19": true,
+    "protobufjs@7.6.6": false
   },
   "pi": {
     "extensions": [

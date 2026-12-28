@@ -173,21 +173,22 @@ export default async function () {
     // A picked device that is gone when the output opens: the music goes to the default, and the change is told so ♪ moves there.
     const { createOutput } = await load('features/radio-output.ts');
     let told = 0;
-    const devices = [{ type: 'playback', name: 'spk' }];
+    const devices = [{ id: 1, name: 'spk' }];
     const opened = [];
-    const audio = {
-      get devices() { return devices; },
-      openDevice(device) { opened.push(device); return { closed: false, play() {}, close() { this.closed = true; }, clearQueue() {} }; },
+    const playback = {
+      devices,
+      openDevice(device) { opened.push(device); return { closed: false, play() {}, close() { this.closed = true; }, clear() {} }; },
     };
     const out = createOutput({ data: { version: 0, outputs: data.outputs }, changed: () => { told++; }, ytdl: async () => { throw new Error('unused'); } });
     const speakers = { name: 'spk', label: 'spk' };
     out.pick(speakers);
-    out.ensureOpen(audio);
+    out.ensureOpen({ playback });
     assert.deepEqual([opened.at(-1).name, told], ['spk', 0]);
+    assert.equal(opened.at(-1), devices[0]);
     devices.length = 0;
     out.close();
-    out.ensureOpen(audio);
-    assert.equal(opened.at(-1).name, undefined, 'opened on the default');
+    out.ensureOpen({ playback });
+    assert.equal(opened.at(-1), null, 'opened on the default');
     assert.deepEqual([out.playsOn(SYSTEM_DEFAULT), out.playsOn(speakers), told], [true, false, 1]);
   } finally {
     handlers.get('session_shutdown')({ reason: 'quit' });

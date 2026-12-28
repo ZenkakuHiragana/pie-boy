@@ -13,17 +13,17 @@ import { loadPackages } from "./radio-packages.ts";
 
 /** The output devices SDL sees now, after SYSTEM_DEFAULT. */
 function outputDevices(audio: Sdl.Audio.Module): OutputDevice[] {
-  const named = audio.devices.filter((device) => device.type === "playback" && device.name);
+  const named = audio.playback.devices.filter((device) => device.name);
   return [SYSTEM_DEFAULT, ...named.map((device) => ({ name: device.name!, label: sanitize(device.name!) }))];
 }
 
 export interface AudioOutput {
   /** The device open now; one that closed is an error. */
-  device(): Sdl.Audio.AudioPlaybackInstance;
+  device(): Sdl.Audio.AudioPlaybackStream;
   /** Open the device unless it is open. */
   ensureOpen(audio: Sdl.Audio.Module): void;
   /** Close the device and open the one picked now. */
-  reopen(audio: Sdl.Audio.Module): Sdl.Audio.AudioPlaybackInstance;
+  reopen(audio: Sdl.Audio.Module): Sdl.Audio.AudioPlaybackStream;
   /** Drop what the open device has not played yet. */
   clearQueue(): void;
   close(): void;
@@ -38,19 +38,19 @@ export interface AudioOutput {
 export function createOutput(core: RadioCore): AudioOutput {
   const { data, changed } = core;
   /** The device the source plays on, from its first track until it stops or another device is picked. */
-  let output: Sdl.Audio.AudioPlaybackInstance | undefined;
+  let output: Sdl.Audio.AudioPlaybackStream | undefined;
   /** The device picked on the OUTPUT page; null plays on the system's default. */
   let picked: string | null = null;
 
   /** Open the picked device, or the default when the picked one is gone, for 48 kHz stereo 16-bit PCM. */
-  const open = (audio: Sdl.Audio.Module): Sdl.Audio.AudioPlaybackInstance => {
-    if (picked !== null && !outputDevices(audio).some((device) => device.name === picked)) {
+  const open = (audio: Sdl.Audio.Module): Sdl.Audio.AudioPlaybackStream => {
+    const device = picked === null ? null : audio.playback.devices.find((item) => item.name === picked);
+    if (device === undefined) {
       picked = null;
       // OUTPUT's ♪ moves to SYSTEM DEFAULT.
       changed();
     }
-    const device: Sdl.Audio.PlaybackDevice = picked === null ? { type: "playback" } : { type: "playback", name: picked };
-    const opened = audio.openDevice(device, { channels: CHANNELS, frequency: SAMPLE_RATE, format: "s16" });
+    const opened = audio.playback.openDevice(device ?? null, { channels: CHANNELS, frequency: SAMPLE_RATE, format: "s16" });
     opened.play();
     return opened;
   };
@@ -71,7 +71,7 @@ export function createOutput(core: RadioCore): AudioOutput {
       return output;
     },
     clearQueue: () => {
-      if (output && !output.closed) output.clearQueue();
+      if (output && !output.closed) output.clear();
     },
     close: () => {
       if (output && !output.closed) output.close();

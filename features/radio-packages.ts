@@ -3,7 +3,7 @@
  * @kmamal/sdl), loaded on first use, and the tracks and playlists taken from
  * YouTube's listings.
  */
-import { createRequire, findPackageJSON } from "node:module";
+import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import type { Ytdl } from "@distube/ytdl-core";
 import type { Sdl } from "@kmamal/sdl";
@@ -44,15 +44,24 @@ export function loadPackages(): Promise<Packages> {
  * inherit it.
  */
 async function loadSdl(): Promise<typeof import("@kmamal/sdl")> {
+  // SDL loads the platform package via NODE_SDL_DIST when set. Only the
+  // binaries need copying; keep both environment changes around synchronous require.
+  const beforeDist = process.env.NODE_SDL_DIST;
+  let dist = beforeDist;
+  if (process.platform === "win32") {
+    const fromSdl = createRequire(require.resolve("@kmamal/sdl"));
+    const source = beforeDist || dirname(fromSdl.resolve(`@kmamal/sdl-win32-${process.arch}`));
+    dist = await nativeCopy("kmamal-sdl", source, ["sdl.node", "SDL3.dll"]);
+  }
   const hint = "SDL_VIDEO_ALLOW_SCREENSAVER";
   const before = process.env[hint];
-  process.env[hint] = "1";
   try {
-    const manifest = findPackageJSON("@kmamal/sdl", import.meta.url);
-    if (!manifest) throw new Error("Cannot find package '@kmamal/sdl'");
-    const folder = await nativeCopy("kmamal-sdl", dirname(manifest), ["package.json", "src/javascript", "dist"]);
-    return require(folder) as typeof import("@kmamal/sdl");
+    process.env[hint] = "1";
+    if (dist) process.env.NODE_SDL_DIST = dist;
+    return require("@kmamal/sdl") as typeof import("@kmamal/sdl");
   } finally {
+    if (beforeDist === undefined) delete process.env.NODE_SDL_DIST;
+    else process.env.NODE_SDL_DIST = beforeDist;
     if (before === undefined) delete process.env[hint];
     else process.env[hint] = before;
   }
