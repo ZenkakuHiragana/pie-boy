@@ -5,7 +5,8 @@
  * file from them. RADIO adds a playlist found on SEARCH to radio.json and removes a
  * station from it by writing the file.
  */
-import { mkdirSync, readFileSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, linkSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -32,13 +33,47 @@ export function readStationsText(file: string): string | undefined {
 }
 
 /**
- * Write the station list, making its folder first. With `create`, the file is
- * expected not to exist and writing fails if it does, so that a list made meanwhile
+ * Write the station list, making its folder first. The text goes to a new file
+ * beside the list (beside the file a link points to) and replaces the list only
+ * once written, so a failed write leaves the list as it was. With `create`, the file
+ * is expected not to exist and writing fails if it does, so that a list made meanwhile
  * (by chezmoi, say) is not overwritten by one edited from the default stations.
  */
 export function writeStationsText(file: string, text: string, create: boolean): void {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, text, { flag: create ? "wx" : "w" });
+  // For creation even a dangling symlink counts as an existing directory entry.
+  const target = create ? file : realpathSync(file);
+  // A list that cannot be written to is not replaced either; the new file keeps its mode.
+  let mode: number | undefined;
+  if (!create) {
+    accessSync(target, constants.W_OK);
+    mode = statSync(target).mode & 0o7777;
+  }
+  const temp = join(dirname(target), `.radio.${randomUUID()}.tmp`);
+  let created = false;
+  try {
+    const fd = openSync(temp, "wx", mode);
+    created = true;
+    try {
+      writeFileSync(fd, text);
+      if (mode !== undefined && process.platform !== "win32") chmodSync(temp, mode);
+    } finally {
+      closeSync(fd);
+    }
+    if (create) linkSync(temp, target);
+    else {
+      renameSync(temp, target);
+      created = false;
+    }
+  } finally {
+    if (created) {
+      try {
+        unlinkSync(temp);
+      } catch {
+        // Left for the user to delete; the list itself is whole.
+      }
+    }
+  }
 }
 
 /** What makes two stations the same, whatever their names. */
@@ -182,11 +217,8 @@ export function watchStations(core: RadioCore, halt: () => void): StationList {
     },
     removeStation: (station) => {
       editStations((stations, items) => {
-        // The station by its source; of two with the same source, the one with its name.
-        // It may have been renamed since the list was read.
-        const same = (item: Station) => stationKey(item) === stationKey(station);
-        let at = stations.findIndex((item) => same(item) && item.name === station.name);
-        if (at < 0) at = stations.findIndex(same);
+        // ADR 0005: a different name may belong to another station on the same source.
+        const at = stations.findIndex((item) => stationKey(item) === stationKey(station) && item.name === station.name);
         if (at < 0) return false;
         items.splice(at, 1);
         return true;

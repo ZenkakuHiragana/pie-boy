@@ -37,7 +37,7 @@ A task runs from a \`## \` heading to the next one or the end of the file. Write
 `;
 
 type Line = { text: string; start: number; end: number; fenced: boolean };
-type Parsed = { quest: Quest; raw: string; start: number; end: number; objectives: { object: QuestObjective; raw: string; start: number; end: number }[] };
+type Parsed = { duplicated: boolean; quest: Quest; raw: string; start: number; end: number; objectives: { object: QuestObjective; raw: string; start: number; end: number }[] };
 
 function parse(text: string): Parsed[] {
   const lines: Line[] = [];
@@ -65,7 +65,7 @@ function parse(text: string): Parsed[] {
     const provenance = body.filter(l => !l.fenced && /^\s*<!--.*-->\s*$/.test(l.text)).map(l => sanitize(l.text.trim())).join("\n") || undefined;
     const description = body.filter(l => !objectives.some(o => o.start === l.start) && !(!l.fenced && /^\s*<!--.*-->\s*$/.test(l.text))).map(l => sanitize(l.text)).join("\n").trim();
     const raw = text.slice(first.start, end);
-    return { quest: { key: raw, title: sanitize(first.text.slice(3)), description, provenance, objectives: objectives.map(o => o.object) }, raw, start: first.start, end, objectives };
+    return { duplicated: false, quest: { key: raw, title: sanitize(first.text.slice(3)), description, provenance, objectives: objectives.map(o => o.object) }, raw, start: first.start, end, objectives };
   });
   const groups = new Map<string, Parsed[]>();
   for (const p of parsed) {
@@ -77,6 +77,7 @@ function parse(text: string): Parsed[] {
     for (const p of entries) {
       const raw = canonical(p.raw);
       const same = entries.filter(entry => canonical(entry.raw) === raw).length;
+      p.duplicated = same > 1;
       const occurrence = counts.get(raw) ?? 0;
       counts.set(raw, occurrence + 1);
       p.quest = { ...p.quest, key: entries.length === 1 ? JSON.stringify([group]) : JSON.stringify([group, raw, ...(same > 1 ? [occurrence] : [])]) };
@@ -112,7 +113,8 @@ async function serialized<T>(target: string, operation: () => Promise<T>): Promi
 }
 
 export function createMarkdownQuestStore(file = questFile()): QuestStore {
-  const identities = new WeakMap<Quest, { target: string; raw: string; objectives: WeakMap<QuestObjective, string> }>();
+  // `duplicated`: the selection had an identical twin when read, so no later file can show which one was chosen (ADR 0005).
+  const identities = new WeakMap<Quest, { target: string; raw: string; duplicated: boolean; objectives: WeakMap<QuestObjective, string> }>();
   return {
     source: file,
     async initialize() {
@@ -133,7 +135,10 @@ export function createMarkdownQuestStore(file = questFile()): QuestStore {
     async read() {
       const target = await realpath(file);
       const parsed = parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readFile(target)));
-      for (const p of parsed) identities.set(p.quest, { target, raw: p.raw, objectives: new WeakMap(p.objectives.map(o => [o.object, o.raw])) });
+      for (const p of parsed) identities.set(p.quest, {
+        target, raw: p.raw, duplicated: p.duplicated,
+        objectives: new WeakMap(p.objectives.map(o => [o.object, o.raw])),
+      });
       return parsed.map(p => p.quest);
     },
     async complete(quest, objective) {
@@ -147,7 +152,7 @@ export function createMarkdownQuestStore(file = questFile()): QuestStore {
         if (await realpath(file) !== target) throw new Error("TODO target changed; reload before completing");
         const text = await readTarget(), parsed = parse(text);
         const matches = parsed.filter(p => canonical(p.raw) === canonical(identity.raw));
-        if (matches.length !== 1 || matches[0]!.raw !== identity.raw) throw new Error("Quest changed or is duplicated; reload before completing");
+        if (identity.duplicated || matches.length !== 1 || matches[0]!.raw !== identity.raw) throw new Error("Quest changed or is duplicated; reload before completing");
         const match = matches[0]!;
         let start = match.start, end = match.end;
         if (objective) {

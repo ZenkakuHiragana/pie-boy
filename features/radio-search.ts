@@ -29,7 +29,7 @@ export function createSearch(core: RadioCore): Search {
   const pages = searchPages();
   /** The search's own client: its requests go through the pages kept. */
   let client: Ytdl | undefined;
-  const empty = (query: string, loading: boolean) => ({ query, results: [], playlists: [], songLimit: SONG_PAGE, playlistLimit: PLAYLIST_PAGE, loading });
+  const empty = (query: string, loading: boolean) => ({ query, errors: {}, results: [], playlists: [], songLimit: SONG_PAGE, playlistLimit: PLAYLIST_PAGE, loading });
   /** One kind of the search, up to `limit`. */
   const find = async (query: string, kind: "song" | "playlist", limit: number, signal: AbortSignal) => {
     const { loaded } = await core.ytdl();
@@ -51,12 +51,14 @@ export function createSearch(core: RadioCore): Search {
       void (async () => {
         const [songs, lists] = await Promise.allSettled([find(text, "song", SONG_PAGE, signal), find(text, "playlist", PLAYLIST_PAGE, signal)]);
         if (signal.aborted) return;
-        const failed = songs.status === "rejected" ? songs : lists.status === "rejected" ? lists : undefined;
         data.search = {
           ...empty(text, false),
           ...(songs.status === "fulfilled" ? songs.value : {}),
           ...(lists.status === "fulfilled" ? lists.value : {}),
-          error: failed && messageOf(failed.reason),
+          errors: {
+            song: songs.status === "rejected" ? messageOf(songs.reason) : undefined,
+            playlist: lists.status === "rejected" ? messageOf(lists.reason) : undefined,
+          },
         };
         changed();
       })();
@@ -71,12 +73,12 @@ export function createSearch(core: RadioCore): Search {
       void find(search.query, kind, limit, signal).then(
         (found) => {
           if (signal.aborted || data.search !== search) return;
-          data.search = { ...search, ...found, ...(kind === "song" ? { songLimit: limit } : { playlistLimit: limit }), loadingMore: undefined };
+          data.search = { ...search, ...found, errors: { ...search.errors, [kind]: undefined }, ...(kind === "song" ? { songLimit: limit } : { playlistLimit: limit }), loadingMore: undefined };
           changed();
         },
         (error: unknown) => {
           if (signal.aborted || data.search !== search) return;
-          data.search = { ...search, loadingMore: undefined, error: messageOf(error) };
+          data.search = { ...search, loadingMore: undefined, errors: { ...search.errors, [kind]: messageOf(error) } };
           changed();
         },
       );

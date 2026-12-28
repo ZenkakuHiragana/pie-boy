@@ -31,8 +31,10 @@ export default async function () {
   const handlers = new Map();
   const state = {};
   // YouTube, as far as SEARCH asks it: as many songs as asked for, one playlist.
+  const failures = new Set();
   const client = {
     async search(query, { type, limit }) {
+      if (failures.has(type)) throw new Error(type + ' unavailable');
       if (type === 'playlist') return [{ id: 'PL', title: 'Jazz List', author: { name: 'Someone' }, videoCount: 12 }];
       return Array.from({ length: limit }, (_, index) => ({ id: `s${index}`, title: `Song ${index}`, author: { name: 'Artist' }, lengthSeconds: 61 }));
     },
@@ -70,6 +72,12 @@ export default async function () {
     frame(stations);
     stations.list.key('d');
     assert.deepEqual(saved(), ['ONE', 'TWO', 'THREE'], 'the presses were on two stations');
+    // Leave TWO and come back before the next frame. The next d starts a new confirmation.
+    stations.list.move(1);
+    stations.list.move(-1);
+    stations.list.key('d');
+    assert.deepEqual(saved(), ['ONE', 'TWO', 'THREE'], 'leaving TWO cancels removal even without a redraw');
+    assert.match(frame(stations), /TWO +D AGAIN TO REMOVE/);
     stations.list.key('d');
     assert.deepEqual(saved(), ['ONE', 'THREE']);
     assert.deepEqual(data.stations.map((station) => station.name), ['ONE', 'THREE']);
@@ -77,6 +85,8 @@ export default async function () {
     // The selection stays with its station when radio.json changes: one renamed, one added before it.
     frame(stations);
     stations.list.move(1);
+    stations.list.key('d');
+    assert.match(frame(stations), /THREE +D AGAIN TO REMOVE/);
     const selected = stations.list.selectedKey;
     assert.equal(data.stations[stations.list.index].name, 'THREE');
     writeStations([{ name: 'NEW', playlist: 'P9' }, { name: 'ONE', playlist: 'P1' }, { name: 'THREE RENAMED', query: 'three' }]);
@@ -84,6 +94,7 @@ export default async function () {
     frame(stations);
     assert.equal(stations.list.selectedKey, selected);
     assert.equal(data.stations[stations.list.index].name, 'THREE RENAMED');
+    assert.doesNotMatch(frame(stations), /D AGAIN TO REMOVE/, 'a rename keeps the cursor, not permission to remove');
     // A file that cannot be used keeps the last good list.
     writeFileSync(file, '[{"name": ');
     await reread(() => data.stationsError !== undefined);
@@ -160,6 +171,41 @@ export default async function () {
     assert.match(frame(search, 60, 30), /Someone +STATION {2}12 song/);
     search.list.move(1);
     assert.equal(search.list.key('a'), false, 'a song is no playlist');
+
+    // Failed playlists and a failed second page of songs: retrying songs fixes only songs.
+    failures.add('playlist');
+    radio.searchSongs(state, 'swing');
+    await until(() => !data.search.loading, 'first page');
+    failures.add('song');
+    const moreSongs = async () => {
+      frame(search, 60, 110);
+      search.list.toEnd();
+      search.list.activate();
+      await until(() => !data.search.loadingMore, 'more songs finished');
+      search.list.toStart();
+      return frame(search, 60, 110);
+    };
+    text = await moreSongs();
+    assert.match(text, /song unavailable/);
+    assert.match(text, /playlist unavailable/);
+    failures.delete('song');
+    text = await moreSongs();
+    assert.match(text, /Song 39\b/);
+    assert.doesNotMatch(text, /song unavailable/);
+    assert.match(text, /playlist unavailable/);
+
+    // The confirmation stays on the selected line. Display text is not station identity.
+    const raw = 'Left\r\nRight\tX\b\u0007';
+    const clean = 'Left Right X';
+    writeStations([{ name: raw, query: 'rock' }, { name: clean, query: 'rock' }]);
+    await reread(() => data.stations[0]?.name === raw);
+    stations.list.toStart();
+    frame(stations);
+    stations.list.key('d');
+    assert.match(frame(stations), /Left Right X +D AGAIN TO REMOVE/);
+    assert.deepEqual(saved(), [raw, clean]);
+    stations.list.key('d');
+    assert.deepEqual(saved(), [clean]);
 
     // OUTPUT: a device's adapter on its second line; the music goes to the device picked.
     const output = make('radiooutput');

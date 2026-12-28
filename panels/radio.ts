@@ -43,6 +43,7 @@ import {
 } from "../features/radio.ts";
 import { bindingText, panelKeys, type PieBoyAction } from "../keybindings.ts";
 import { framed, type SizedView } from "../screen/frame.ts";
+import { sanitize } from "../state/core.ts";
 import { Lines } from "../screen/lines.ts";
 import { noSignalLines } from "../screen/nosignal.ts";
 import { bar, ListLines, Selection, spinner, withCursor } from "./common.ts";
@@ -91,24 +92,43 @@ function spread(left: string, right: string, width: number): string {
 
 /* ------------------------------------------------------------ STATIONS */
 
+function stationLabel(station: Station): string {
+  return sanitize(station.name.replace(/\r\n|[\r\n\t]/g, " "));
+}
+
+function stationId(station: Station): string {
+  return JSON.stringify([stationKey(station), station.name]);
+}
+
 registerPanel("stations", (env) => {
-  /** The station Delete was pressed on once; a second Delete on it removes it. */
-  const armed: { key?: unknown } = {};
+  // A rename can carry the cursor, but not a confirmation made under the old name.
+  let armed: string | undefined;
+  const selectedId = (index: number) => {
+    const station = radioData(env.state).stations[index];
+    return station && stationId(station);
+  };
   const keys = stationKeys();
-  const selection = new RadioSelection(
+  class StationSelection extends RadioSelection {
+    protected override select(index: number): void {
+      super.select(index);
+      // A move away and back can happen entirely between frames.
+      if (armed !== selectedId(this.index)) armed = undefined;
+    }
+  }
+  const selection = new StationSelection(
     () => keys(radioData(env.state).stations),
     (index) => toggleStation(env.state, index),
     (data) => {
       if (!panelKeys(env).matches(data, "pieBoy.radio.deleteStation")) {
-        armed.key = undefined;
+        armed = undefined;
         return radioKey(env, data);
       }
       const index = selection.index;
       if (index < 0) return true;
-      if (armed.key === selection.selectedKey) {
-        armed.key = undefined;
+      if (armed === selectedId(index)) {
+        armed = undefined;
         removeStation(env.state, index);
-      } else armed.key = selection.selectedKey;
+      } else armed = selectedId(index);
       return true;
     },
   );
@@ -122,11 +142,11 @@ registerPanel("stations", (env) => {
       selection,
       (width) => {
         selection.reset();
-        // Moving to another station takes back the first Delete.
-        if (armed.key !== selection.selectedKey) armed.key = undefined;
-        return withCursor(env, selection, "stations", stationLines(env, selection, armed.key, width - 1));
+        // Reloading the list can also change the selection without a move.
+        if (armed !== selectedId(selection.index)) armed = undefined;
+        return withCursor(env, selection, "stations", stationLines(env, selection, armed, width - 1));
       },
-      () => [radioData(env.state).version, selection.selectedKey, env.focused("stations"), armed.key],
+      () => [radioData(env.state).version, selection.selectedKey, env.focused("stations"), armed],
     ),
     "top",
     () => env.focused("stations"),
@@ -141,17 +161,16 @@ registerPanel("stations", (env) => {
  * may share a source), and it keeps its key when it is renamed: of the stations of one
  * source, one that went and one that came are one station renamed (a station is its
  * source, as what plays is). Any other new station gets a new key, so that the selection
- * and a first Delete never pass to another station. No two stations have the same
+ * does not pass to an unrelated station. No two stations have the same
  * source and name (parseStations keeps one).
  */
 function stationKeys(): (stations: readonly Station[]) => readonly object[] {
   /** By the id of each station (its source and name): its source and its key. */
   type Known = Map<string, { source: string; key: object }>;
   let last: { stations: readonly Station[]; known: Known; keys: readonly object[] } = { stations: [], known: new Map(), keys: [] };
-  const idOf = (station: Station) => JSON.stringify([stationKey(station), station.name]);
   return (stations) => {
     if (stations === last.stations) return last.keys;
-    const ids = new Set(stations.map(idOf));
+    const ids = new Set(stations.map(stationId));
     // By source: the keys of the stations that went, and the ids of those that came.
     const went = new Map<string, object[]>();
     for (const [id, { source, key }] of last.known) if (!ids.has(id)) went.set(source, [...(went.get(source) ?? []), key]);
@@ -167,22 +186,23 @@ function stationKeys(): (stations: readonly Station[]) => readonly object[] {
       const renamed = came.get(source)?.has(id) && came.get(source)!.size === 1 && gone?.length === 1 ? gone[0] : undefined;
       known.set(id, { source, key: last.known.get(id)?.key ?? renamed ?? {} });
     }
-    last = { stations, known, keys: stations.map((station) => known.get(idOf(station))!.key) };
+    last = { stations, known, keys: stations.map((station) => known.get(stationId(station))!.key) };
     return last.keys;
   };
 }
 
-/** `armed`: the key of the station Delete was pressed on once, which says so. */
-function stationLines(env: PanelEnv, selection: Selection, armed: unknown, width: number): string[] {
+/** `armed`: the source and name of the station Delete was pressed on once, which says so. */
+function stationLines(env: PanelEnv, selection: Selection, armed: string | undefined, width: number): string[] {
   const t = env.theme();
   const data = radioData(env.state);
   const lines: string[] = [];
   data.stations.forEach((station, index) => {
     selection.place(index, lines.length, 1);
     const on = playsStation(data, station);
-    const name = on ? `${t.fg("accent", "♪")} ${t.fg("accent", t.bold(station.name))}` : `  ${t.fg("text", station.name)}`;
+    const label = stationLabel(station);
+    const name = on ? `${t.fg("accent", "♪")} ${t.fg("accent", t.bold(label))}` : `  ${t.fg("text", label)}`;
     const place = on && data.position && data.position.index > 0 ? t.fg("muted", `${data.position.index} / ${data.position.total}`) : "";
-    const armedHere = armed !== undefined && index === selection.index;
+    const armedHere = armed === stationId(station);
     if (!armedHere) lines.push(spread(name, place, width));
     else {
       // The note is kept on a narrow panel: the name gives way to it, and then it shortens.
@@ -311,8 +331,14 @@ function searchLines(env: PanelEnv, selection: Selection, input: Input, typing: 
   saveErrorLines(env, width, lines);
   lines.push(t.fg("borderMuted", ` ${"─".repeat(Math.max(0, width - 2))}`));
   if (search.loading) lines.push(` ${t.fg("warning", spinner(env.every(120)))} ${t.fg("muted", "searching…")}`);
-  else if (search.error) for (const line of wrapTextWithAnsi(search.error, Math.max(1, width - 2))) lines.push(` ${t.fg("error", line)}`);
-  else if (search.query && !search.results.length && !search.playlists.length) lines.push(t.fg("dim", " -- nothing found --"));
+  else if (search.errors.song !== undefined || search.errors.playlist !== undefined) {
+    for (const kind of ["song", "playlist"] as const) {
+      const error = search.errors[kind];
+      if (error === undefined) continue;
+      const label = kind === "song" ? "SONGS" : "PLAYLISTS";
+      for (const line of wrapTextWithAnsi(`${label}: ${error}`, Math.max(1, width - 2))) lines.push(` ${t.fg("error", line)}`);
+    }
+  } else if (search.query && !search.results.length && !search.playlists.length) lines.push(t.fg("dim", " -- nothing found --"));
   // The playlists, then the songs, each kind under its heading, and a row that reads more of it.
   let heading: string | undefined;
   searchItems(search).forEach((item, index) => {
@@ -471,7 +497,7 @@ function sourceLabel(data: Readonly<RadioData>): string {
   if (!source) return "";
   if (source.kind === "song") return `RADIO: ${source.seed.title}`;
   if (source.kind === "playlist") return source.playlist.title;
-  return source.station.name;
+  return stationLabel(source.station);
 }
 
 /** Braille dots of one column of a cell, top to bottom. */

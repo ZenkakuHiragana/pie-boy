@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import fs, { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { load } from './support.mjs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const defaults = [
   { name: 'DIAMOND CITY RADIO', playlist: 'PLxprHD0XC6ct27PHzErvjgfExoHXaTr0s' },
@@ -24,7 +27,52 @@ async function withEnv(env, body) {
   }
 }
 
+// The station file is written through these, so that a test can make one of them fail.
+const faulty = ['writeFileSync', 'closeSync', 'renameSync', 'linkSync'];
+const reals = Object.fromEntries(faulty.map(name => [name, fs[name]]));
+const fakes = {};
+
+/** Run `body` with `fs[name]` replaced by `fake`, which gets the real function first. */
+function withFault(name, fake, body) {
+  let hits = 0;
+  fakes[name] = (...args) => { hits++; return fake(reals[name], ...args); };
+  try {
+    body();
+  } finally {
+    delete fakes[name];
+  }
+  assert.ok(hits > 0, `${name} was not called`);
+}
+
+/** Write the start of the text, then fail as a full disk would. */
+const partialWrite = (real, target, text, ...rest) => {
+  real(target, String(text).slice(0, 1), ...rest);
+  throw Object.assign(new Error('injected write failure'), { code: 'ENOSPC' });
+};
+const failing = (what) => () => { throw Object.assign(new Error(`injected ${what} failure`), { code: 'EIO' }); };
+
 export default async function radioStations() {
+  if (!process.argv.includes('--radio-stations-worker')) {
+    // The faults must be in place before the first import of the radio, and must not
+    // reach the other suites.
+    const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--radio-stations-worker'], { env: process.env, encoding: 'utf8', timeout: 60000 });
+    assert.equal(child.status, 0, `${child.error ?? ''}\n${child.stdout}\n${child.stderr}`);
+    if (child.stdout) process.stdout.write(child.stdout);
+    return;
+  }
+  for (const name of faulty) fs[name] = (...args) => (fakes[name] ?? reals[name])(...args);
+  syncBuiltinESMExports();
+  try {
+    await stationTests();
+  } finally {
+    Object.assign(fs, reals);
+    syncBuiltinESMExports();
+  }
+}
+
+if (process.argv.includes('--radio-stations-worker')) await radioStations();
+
+async function stationTests() {
   const { stationsFile, defaultStationsText, readStationsText, writeStationsText, parseStations, createRadio, retryWait } = await load('features/radio.ts');
   // After an error the radio waits 5 s, twice as long after each error in a row, up to 5 minutes.
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 10].map(retryWait), [5000, 10000, 20000, 40000, 80000, 160000, 300000, 300000]);
@@ -67,6 +115,26 @@ export default async function radioStations() {
       }
     });
 
+    // ADR 0005: Alpha vanished before confirmation. Beta is not a renamed Alpha.
+    const aliases = join(dir, 'aliases');
+    await withEnv({ PI_CODING_AGENT_DIR: aliases }, () => {
+      const file = stationsFile(aliases);
+      const alpha = { name: 'Alpha', query: 'rock' };
+      const beta = { name: 'Beta', query: 'rock' };
+      writeStationsText(file, JSON.stringify([alpha, beta]), true);
+      const radio = createRadio();
+      try {
+        const selected = radio.data.stations[0];
+        writeStationsText(file, JSON.stringify([beta]), false);
+        radio.removeStation(selected);
+        assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), [beta]);
+        radio.removeStation(selected);
+        assert.deepEqual(radio.data.stations, [beta], 'retry must not remove Beta either');
+      } finally {
+        radio.dispose();
+      }
+    });
+
     // Removing a default station makes the file without it; removing them all leaves an empty list.
     const removeAgent = join(dir, 'remove-agent');
     await withEnv({ PI_CODING_AGENT_DIR: removeAgent }, () => {
@@ -84,6 +152,105 @@ export default async function radioStations() {
       }
     });
 
+    // A failed save leaves the list whole, as it was, and the same edit can be tried again.
+    for (const [name, fake] of [['writeFileSync', partialWrite], ['closeSync', (real, fd) => { real(fd); failing('close')(); }], ['renameSync', failing('rename')]]) {
+      const agent = join(dir, `update-${name}`);
+      await withEnv({ PI_CODING_AGENT_DIR: agent }, () => {
+        const file = stationsFile(agent);
+        const before = `${JSON.stringify([{ name: 'A', query: 'a' }, { name: 'B', query: 'b' }])}\n`;
+        mkdirSync(join(agent, 'pie-boy'), { recursive: true });
+        writeFileSync(file, before);
+        const radio = createRadio();
+        try {
+          withFault(name, fake, () => radio.addPlaylist({ id: 'PL1', title: 'ONE', author: '', count: undefined }));
+          assert.match(radio.data.saveError, /injected/, name);
+          assert.equal(readFileSync(file, 'utf8'), before, name);
+          assert.deepEqual(readdirSync(join(agent, 'pie-boy')), ['radio.json'], name);
+          withFault(name, fake, () => radio.removeStation(radio.data.stations[1]));
+          assert.equal(readFileSync(file, 'utf8'), before, name);
+          radio.addPlaylist({ id: 'PL1', title: 'ONE', author: '', count: undefined });
+          radio.removeStation(radio.data.stations[1]);
+          assert.equal(radio.data.saveError, undefined, name);
+          assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), [{ name: 'A', query: 'a' }, { name: 'ONE', playlist: 'PL1' }], name);
+          assert.deepEqual(readdirSync(join(agent, 'pie-boy')), ['radio.json'], name);
+        } finally {
+          radio.dispose();
+        }
+      });
+    }
+
+    // A failed first save makes no list, so the default stations stay; trying again makes it.
+    for (const [name, fake] of [['writeFileSync', partialWrite], ['linkSync', failing('link')]]) {
+      const agent = join(dir, `create-${name}`);
+      await withEnv({ PI_CODING_AGENT_DIR: agent }, () => {
+        const file = stationsFile(agent);
+        const radio = createRadio();
+        try {
+          withFault(name, fake, () => radio.removeStation(radio.data.stations[0]));
+          assert.match(radio.data.saveError, /injected/, name);
+          assert.equal(readStationsText(file), undefined, name);
+          assert.deepEqual(readdirSync(join(agent, 'pie-boy')), [], name);
+          assert.deepEqual(radio.data.stations, defaults, name);
+          radio.removeStation(radio.data.stations[0]);
+          assert.equal(radio.data.saveError, undefined, name);
+          assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), defaults.slice(1), name);
+          assert.deepEqual(readdirSync(join(agent, 'pie-boy')), ['radio.json'], name);
+        } finally {
+          radio.dispose();
+        }
+      });
+    }
+
+    // A list made while the first one is written is kept, and nothing is left beside it.
+    const raced = join(dir, 'raced', 'pie-boy', 'radio.json');
+    withFault('linkSync', (real, from, to) => { writeFileSync(to, '[]\n'); return real(from, to); }, () => {
+      assert.throws(() => writeStationsText(raced, '[{"name":"A","playlist":"P"}]\n', true), error => error.code === 'EEXIST');
+    });
+    assert.equal(readFileSync(raced, 'utf8'), '[]\n');
+    assert.deepEqual(readdirSync(join(dir, 'raced', 'pie-boy')), ['radio.json']);
+
+    // A list that is a link stays a link; the file it points to is changed.
+    const linked = join(dir, 'linked');
+    mkdirSync(join(linked, 'pie-boy'), { recursive: true });
+    mkdirSync(join(linked, 'dotfiles'));
+    const real = join(linked, 'dotfiles', 'radio.json');
+    writeFileSync(real, '[]\n');
+    let links = true;
+    try {
+      symlinkSync(real, stationsFile(linked), 'file');
+    } catch (error) {
+      if (!['EPERM', 'EACCES', 'ENOSYS'].includes(error.code)) throw error;
+      links = false;
+      console.log('radio-stations: symlink test skipped (OS permissions)');
+    }
+    if (links) {
+      writeStationsText(stationsFile(linked), '[{"name":"A","playlist":"P"}]\n', false);
+      assert.ok(lstatSync(stationsFile(linked)).isSymbolicLink());
+      assert.equal(readFileSync(real, 'utf8'), '[{"name":"A","playlist":"P"}]\n');
+      assert.deepEqual(readdirSync(join(linked, 'dotfiles')), ['radio.json']);
+      assert.throws(() => writeStationsText(stationsFile(linked), '[]\n', true), error => error.code === 'EEXIST');
+      assert.equal(readFileSync(real, 'utf8'), '[{"name":"A","playlist":"P"}]\n');
+    }
+
+    // The list keeps its permissions; one that cannot be written to is not replaced.
+    const modes = join(dir, 'modes', 'pie-boy', 'radio.json');
+    writeStationsText(modes, '[]\n', true);
+    if (process.platform !== 'win32') {
+      chmodSync(modes, 0o640);
+      writeStationsText(modes, '[{"name":"A","playlist":"P"}]\n', false);
+      assert.equal(statSync(modes).mode & 0o777, 0o640);
+    }
+    chmodSync(modes, 0o444);
+    try {
+      if (process.platform === 'win32' || process.getuid?.() !== 0) {
+        const kept = readFileSync(modes, 'utf8');
+        assert.throws(() => writeStationsText(modes, '[{"name":"B","playlist":"Q"}]\n', false), error => ['EACCES', 'EPERM'].includes(error.code));
+        assert.equal(readFileSync(modes, 'utf8'), kept);
+        assert.deepEqual(readdirSync(dirname(modes)), ['radio.json']);
+      }
+    } finally {
+      chmodSync(modes, 0o644);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

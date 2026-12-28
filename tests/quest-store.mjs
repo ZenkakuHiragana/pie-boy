@@ -147,6 +147,22 @@ export default async function questStoreTests() {
     await put('## Q\r\n- x\r\n- x');
     let [q] = await store.read(); await assert.rejects(store.complete(q, q.objectives[1]), /duplicated/);
     assert.equal(await read(), '## Q\r\n- x\r\n- x');
+    // Twins that were indistinguishable when selected stay ambiguous after another edit
+    // removes or changes either one: the remaining match is not known to be the selection.
+    for (const edit of ['remove selected', 'remove other', 'rename selected']) {
+      await put('## A\n## A\n'); duplicate = await store.read();
+      await put(edit === 'rename selected' ? '## B\n## A\n' : '## A\n');
+      await assert.rejects(store.complete(duplicate[edit === 'remove other' ? 1 : 0]), /duplicated/, edit);
+      assert.equal(await read(), edit === 'rename selected' ? '## B\n## A\n' : '## A\n', edit);
+      await put('## Q\n- x\n- x\n'); [q] = await store.read();
+      await put(edit === 'rename selected' ? '## Q\n- y\n- x\n' : '## Q\n- x\n');
+      await assert.rejects(store.complete(q, q.objectives[edit === 'remove other' ? 1 : 0]), /duplicated/, edit);
+      assert.equal(await read(), edit === 'rename selected' ? '## Q\n- y\n- x\n' : '## Q\n- x\n', edit);
+    }
+    // Only the read-time twin matters: a fresh read of the survivor completes it.
+    await put('## A\n'); const [survivor] = await store.read(); await store.complete(survivor);
+    await put('## Q\n- x\n'); [q] = await store.read(); await store.complete(q, q.objectives[0]);
+    assert.equal(await read(), '## Q\n');
     await put('\ufeffpreamble\r\n## Q\r\n- one\r\n- two\r\n');
     [q] = await store.read(); await store.complete(q, q.objectives[0]);
     assert.equal(await read(), '\ufeffpreamble\r\n## Q\r\n- two\r\n');

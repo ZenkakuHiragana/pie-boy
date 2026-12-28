@@ -81,8 +81,8 @@ export interface SearchData {
   loading: boolean;
   /** The kind whose next page is being read. */
   loadingMore?: "song" | "playlist";
-  /** Why a search failed; the results of the other search, songs or playlists, still show. */
-  error?: string;
+  /** A retry clears only the failure of the kind it fetched. */
+  errors: { song?: string; playlist?: string };
 }
 
 export interface RadioData {
@@ -140,7 +140,7 @@ export function idleData(): RadioData {
     playedFrames: 0,
     levels: [],
     levelsFrom: 0,
-    search: { query: "", results: [], playlists: [], songLimit: SONG_PAGE, playlistLimit: PLAYLIST_PAGE, loading: false },
+    search: { query: "", errors: {}, results: [], playlists: [], songLimit: SONG_PAGE, playlistLimit: PLAYLIST_PAGE, loading: false },
     outputs: { devices: [], loading: false },
   };
 }
