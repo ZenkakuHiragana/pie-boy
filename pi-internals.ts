@@ -26,6 +26,9 @@
  *
  * Copies of Pi's code and values, and behaviour relied on, that no check can see go
  * stale; to look over when Pi changes:
+ * - The overlap between pages when scrolling (panels/registry.ts).
+ * - System prompt section boundaries and skill blocks (features/inv.ts).
+ * - Session shutdown before the replacement session starts on reload (shell/mount.ts).
  * - CustomEditor's shortcuts, in shell/editor.ts (piShortcut).
  * - The two columns pi-tui's Image leaves of its width (imageMargin): the size an image
  *   is shrunk to, and the rows kept for it meanwhile (features/image.ts).

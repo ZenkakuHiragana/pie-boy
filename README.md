@@ -25,17 +25,17 @@ select `pipboy-bright` in `/settings`.
 
 | Default keys | Action |
 | --- | --- |
-| Alt+O | Switch between the chat input and the panels |
-| Alt+J / Alt+K | Next / previous main tab |
+| Alt+O | Switch keyboard focus between the editor and the panels |
+| Alt+J / Alt+K | Next / previous outer tab |
 | Alt+H / Alt+L | Previous / next inner tab |
 | Tab / Shift+Tab | Next / previous panel when the panels have focus |
-| Z | Maximize or restore the focused panel |
+| Z | Maximize or restore the selected panel |
 
-Drag the rule with the mouse to resize the panels.
+Drag a divider with the mouse to resize the panels.
 
 ## Tabs
 
-| Shortcut | Tab | What you can do |
+| Shortcut | Outer tab | What you can do |
 | --- | --- | --- |
 | Alt+1 | [TERM](#term) | Follow the conversation and tool calls |
 | Alt+2 | [STAT](#stat) | Check usage and see what went into the last model call |
@@ -117,14 +117,14 @@ QUEST is off by default. Enabling it also asks the agent to maintain your task
 list in `pie-boy/TODO.md`. To edit tasks by hand, follow the instructions at the
 top of that file.
 
+To disable RADIO, set `features.radio` to `false`.
+
 You can use `config.jsonc`, `config.yaml` or `config.yml` instead. For YAML
 completion, put this comment on the first line:
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/config.schema.json
 ```
-
-To disable RADIO, set `features.radio` to `false`.
 
 ### Keybindings
 
@@ -140,7 +140,7 @@ adds Alt+I as a second focus shortcut and unbinds Z:
 }
 ```
 
-Change Pi's own shortcuts in `keybindings.json`.
+Change Pi's own shortcuts in `keybindings.json` in Pi's agent directory, not in `pie-boy/config.json`.
 
 ### Terminal panels
 
@@ -166,8 +166,8 @@ colors instead of using Pi's theme.
 
 ### Inner tabs
 
-Use `tabs` to add an inner tab or change the layout of an existing one, by its
-tab and name.
+Under `tabs`, give the outer tab name, then the inner tab name. Use a new
+inner tab name to add a page or an existing one to replace its layout.
 
 This example adds **TERM > WORK**. At 160 columns or more, usage and the
 conversation are on the left and lazygit is on the right. On narrower screens,

@@ -27,7 +27,7 @@
       "additionalProperties": false,
       "properties": {
         "art": {
-          "description": "STAT > STATUS artwork: 'auto' (default) shows your images, as images when the terminal can show them, and the Pi logo otherwise. 'pixel-art' draws them, or the Pi logo, with text characters. 'off' shows no artwork.",
+          "description": "Artwork for the vitals panel wherever it appears. 'auto' (default) uses Kitty graphics when available and text characters otherwise. 'pixel-art' always uses text characters. Both show the Pi logo if no image is supplied. 'off' hides only the artwork.",
           "enum": [
             "auto",
             "pixel-art",
@@ -128,7 +128,7 @@
           "$ref": "#/$defs/keys"
         },
         "focus.toggle": {
-          "description": "Switch the keys between the chat input and the panels.",
+          "description": "Switch keyboard focus between the editor and the panels.",
           "default": "alt+o",
           "$ref": "#/$defs/keys"
         },
@@ -304,7 +304,7 @@
     },
     "tabs": {
       "type": "object",
-      "description": "Use an existing inner tab name to replace its layout. New inner tabs follow the built-in tabs in the order written.",
+      "description": "Outer tabs. Inside one, name an existing inner tab to replace its layout, or a new name to add one. New inner tabs follow the built-in ones in the order written.",
       "propertyNames": {
         "enum": [
           "TERM",
@@ -467,6 +467,7 @@
       "pattern": "^(?!(?:(?:ctrl|shift|alt|super)\\+)*(ctrl|shift|alt|super)\\+(?:(?:ctrl|shift|alt|super)\\+)*\\1\\+)(?:(?:ctrl|shift|alt|super)\\+)*(?:[a-z0-9]|`|-|=|\\[|\\]|\\\\|;|'|,|\\.|\\/|!|@|#|\\$|%|\\^|&|\\*|\\(|\\)|_|\\+|\\||~|\\{|\\}|:|<|>|\\?|escape|esc|enter|return|tab|space|backspace|delete|insert|clear|home|end|pageUp|pageDown|up|down|left|right|f1|f2|f3|f4|f5|f6|f7|f8|f9|f10|f11|f12)$"
     },
     "panel": {
+      "description": "Choose a panel. 'tools' shows the compact TOOL LOG, 'toollog' shows EXEC LOG (TERM > LOG), and 'toollist' lists available tools (INV > TOOLS). 'vitals' shows STATUS. Use 'terminal:<name>' for a session defined under terminals.",
       "anyOf": [
         {
           "enum": [
@@ -526,7 +527,7 @@
             "size": {
               "type": "string",
               "pattern": "^0*(?:[1-9][0-9]?(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)%$",
-              "description": "A share of the space its parent has for its parts: the width in leftToRight, the height in topToBottom. More than 0% and less than 100%, such as \"30%\". If every part has a size, they add up to 100%, give or take rounding; otherwise they add up to less, and the parts without one share the rest. Moving the boundary with the mouse writes the new shares here."
+              "description": "A share of the space its parent has for its parts: the width in leftToRight, the height in topToBottom. More than 0% and less than 100%, such as \"30%\". If every part has a size, they add up to 100%, give or take rounding; otherwise they add up to less, and the parts without one share the rest. Dragging a divider with the mouse writes the new shares here."
             }
           }
         },
@@ -548,7 +549,7 @@
             "size": {
               "type": "string",
               "pattern": "^0*(?:[1-9][0-9]?(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)%$",
-              "description": "A share of the space its parent has for its parts: the width in leftToRight, the height in topToBottom. More than 0% and less than 100%, such as \"30%\". If every part has a size, they add up to 100%, give or take rounding; otherwise they add up to less, and the parts without one share the rest. Moving the boundary with the mouse writes the new shares here."
+              "description": "A share of the space its parent has for its parts: the width in leftToRight, the height in topToBottom. More than 0% and less than 100%, such as \"30%\". If every part has a size, they add up to 100%, give or take rounding; otherwise they add up to less, and the parts without one share the rest. Dragging a divider with the mouse writes the new shares here."
             }
           }
         },
@@ -570,7 +571,7 @@
             "size": {
               "type": "string",
               "pattern": "^0*(?:[1-9][0-9]?(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)%$",
-              "description": "A share of the space its parent has for its parts: the width in leftToRight, the height in topToBottom. More than 0% and less than 100%, such as \"30%\". If every part has a size, they add up to 100%, give or take rounding; otherwise they add up to less, and the parts without one share the rest. Moving the boundary with the mouse writes the new shares here."
+              "description": "A share of the space its parent has for its parts: the width in leftToRight, the height in topToBottom. More than 0% and less than 100%, such as \"30%\". If every part has a size, they add up to 100%, give or take rounding; otherwise they add up to less, and the parts without one share the rest. Dragging a divider with the mouse writes the new shares here."
             }
           }
         }
