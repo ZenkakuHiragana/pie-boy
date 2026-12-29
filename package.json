@@ -1,6 +1,6 @@
 {
   "name": "pie-boy",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A Pip-Boy-style terminal UI for Pi Coding Agent. Inspect tools, context and token usage alongside your conversation.",
   "keywords": [
     "pi-package",
@@ -36,6 +36,7 @@
     "themes/",
     "radio.default.json",
     "config.schema.json",
+    "CHANGELOG.md",
     "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {

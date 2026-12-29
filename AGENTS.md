@@ -46,6 +46,26 @@ If not, leave it out.
 - Being true is not a reason to include a sentence. The reader needing
   it is.
 
+## Writing the changelog
+
+Pi shows entries from `CHANGELOG.md` under **Extension Updates**. Write for
+someone who already uses pie-boy: what will they notice after updating,
+and what, if anything, do they need to do?
+
+- Update the changelog only when preparing a release. Compare the release
+  candidate with the last published version and summarize the net changes.
+  Do not maintain an `Unreleased` section.
+- Use a heading like `## [0.1.1]` for each release, newest first. Match
+  the version in `package.json` so Pi can identify the release.
+- Write one short bullet per user-visible change, not per commit. Name
+  the affected screen, command or setting and describe the effect.
+  For example, write "Switching back to CHAT is faster in long sessions."
+  rather than "Reuse cached transcript rendering across page switches."
+- If users need to act, say who is affected and exactly what to do.
+  For a renamed setting, give both the old and new names.
+- Omit changes that only affect development, such as internal refactors,
+  new tests and CI maintenance.
+
 ## Writing readable tests
 
 Readers should be able to explain what a test protects, the scenario it
