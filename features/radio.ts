@@ -32,7 +32,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { PieBoyState } from "../state/core.ts";
 import type { FeatureEnv } from "./env.ts";
-import { RADIO } from "../state/radio-lifetime.ts";
+import { RADIO, stopRadio } from "../state/radio-lifetime.ts";
 import {
   heardFrames,
   idleData,
@@ -322,10 +322,7 @@ export function setupRadio(pi: ExtensionAPI, env: FeatureEnv, ytdl?: RadioCore["
     if (ctx.mode !== "tui" || !ctx.hasUI || radio) return;
     // A reload starts its new code with a new radio, even when a session switch that
     // failed after its shutdown left one behind, shown by nobody.
-    if (event.reason === "reload") {
-      shared[RADIO]?.dispose();
-      delete shared[RADIO];
-    }
+    if (event.reason === "reload") stopRadio();
     radio = shared[RADIO] ??= createRadio(ytdl);
     radios.set(env.state, radio);
     radio.show(env);

@@ -3,7 +3,7 @@
  * RADIO's panels: STATIONS (the stations in radio.json), SEARCH (a search box and
  * the playlists and songs it found), OUTPUT (the output devices) and NOW PLAYING.
  * Enter on a station, a playlist or a song plays it, or stops it when it is
- * playing; Enter on a device plays on it. Delete twice on a station removes it from
+ * playing; Enter on a device plays on it. Pressing `d` twice on a station removes it from
  * radio.json, and `a` on a playlist adds it there. On every RADIO panel `n` skips
  * to the next song and `+` / `-` change the volume.
  *
