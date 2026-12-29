@@ -333,7 +333,19 @@ export async function parseText(file: string, text: string, note: (message: stri
     if (!(value instanceof Map)) return value;
     if (converting.has(value)) throw new Error("cyclic YAML mapping");
     converting.add(value);
-    const object = writtenObject([...value].map(([key, item]) => [key === null ? "" : typeof key === "object" ? JSON.stringify(key) : String(key), plain(item)] as const));
+    // The YAML parser keeps distinct complex keys as objects. A layout uses
+    // string labels, so two different keys can still overwrite the same label.
+    const labels = new Map<string, boolean>();
+    const object = writtenObject([...value].map(([key, item]) => {
+      const complex = key !== null && typeof key === "object";
+      const label = complex ? JSON.stringify(key) : String(key ?? "");
+      // Scalar duplicates were already reported with their source positions.
+      if (labels.has(label) && (complex || labels.get(label))) {
+        note(JSON.stringify(label) + " is written twice; the later one is used");
+      }
+      labels.set(label, complex);
+      return [label, plain(item)] as const;
+    }));
     converting.delete(value);
     objects.set(value, object);
     return object;

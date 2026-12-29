@@ -254,6 +254,11 @@ export default async function () {
     read = await only('config.yaml', 'vitals:\n  art: off\n  art: pixel-art\nfeatures:\n  quest: true\n');
     assert.deepEqual(read.config, { ...DEFAULT_CONFIG, vitals: { art: 'pixel-art' }, features: { radio: true, quest: true } });
     assert.deepEqual(read.warnings, [join(folder, 'config.yaml') + ': line 3, column 3: "art" is written twice; the later one is used']);
+    // Distinct mapping keys both become the label "{}" in a string-keyed layout.
+    read = await only('config.yaml', 'tabs: { TERM: { {a: 1}: {layout: vitals}, {b: 2}: {layout: toollog} } }');
+    assert.equal(read.warnings.length, 1);
+    assert.match(read.warnings[0], /"{}" is written twice/);
+    assert.equal(read.config.pages[0].layout, 'toollog');
     read = await only('config.yaml', 'vitals: [\n');
     assert.match(read.warnings[0], /config\.yaml: .*line \d+, column \d+.*; the defaults are used$/);
     read = await only('config.json', '{"features": {"radio": "no"}}');
