@@ -1,138 +1,132 @@
 # Pie-Boy
 
-A Pip-Boy-style terminal UI for Pi Coding Agent.
+A Pip-Boy-style terminal UI for [Pi Coding Agent](https://pi.dev/) that lets you
+inspect the agent's tools, context and token usage alongside your conversation.
+
+[Install](#installation) · [Controls](#controls) · [Tabs](#tabs) · [Customize](#customization)
 
 ## Installation
 
+- Pi Coding Agent in full-screen mode (tested with Pi 1.12.0)
+- Node.js 22.22.2 or later in the 22.x series, 24.15.0 or later in the 24.x series, or 26+
+- A terminal at least 80 columns wide and 14 rows tall
+
 ```bash
-pi install git:github.com/ZenkakuHiragana/pie-boy
+pi install npm:pie-boy
 ```
 
-The tabs need Pi's full-screen mode and a terminal of at least 80 columns and
-14 rows. In a smaller terminal Pi's own screen is shown, and the tabs come back when
-the terminal is larger.
+Start Pi or run `/reload` in an open session. For the green theme shown below,
+select `pipboy-bright` in `/settings`.
 
-## Controls (defaults)
+## Controls
 
-- Alt+O: Switch focus between the panels and chat input.
-- Alt+J / Alt+K: Next / previous primary tab.
-- Alt+H / Alt+L: Previous / next inner tab.
-- Alt+1–6: Open a primary tab:
-  - 1: TERM
-  - 2: STAT
-  - 3: INV
-  - 4: DATA
-  - 5: MAP
-  - 6: RADIO
-- You can drag the rule with the mouse to resize the panels.
+| Default keys | Action |
+| --- | --- |
+| Alt+O | Switch between the chat input and the panels |
+| Alt+J / Alt+K | Next / previous main tab |
+| Alt+H / Alt+L | Previous / next inner tab |
+| Tab / Shift+Tab | Next / previous panel when the panels have focus |
+| Z | Maximize or restore the focused panel |
 
-## Features
+Drag the rule with the mouse to resize the panels.
+
+## Tabs
+
+| Shortcut | Tab | What you can do |
+| --- | --- | --- |
+| Alt+1 | [TERM](#term) | Follow the conversation and tool calls |
+| Alt+2 | [STAT](#stat) | Check usage and see what went into the last model call |
+| Alt+3 | [INV](#inv) | Inspect the current prompt, tools and skills |
+| Alt+4 | [DATA](#data) | Track tasks, switch models and browse extensions |
+| Alt+5 | [MAP](#map) | Explore conversation branches and resume sessions |
+| Alt+6 | [RADIO](#radio) | Play music from YouTube |
 
 ### TERM
 
-- CHAT: The conversation, with thinking and tool-log panels.
-- LOG: Tool execution history.
+- **CHAT** shows the conversation alongside thinking and tool calls.
+- **LOG** shows the history of tool calls.
 
-<img width="1325" height="766" alt="image" src="https://github.com/user-attachments/assets/81bc6ca1-5a59-431f-8bfd-460f7c06b828" />
+![TERM — Chat transcript, thinking and tool log](https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/docs/screenshots/term.png)
 
 ### STAT
 
-- STATUS: Context usage, cache hit rate, and 5-hour and weekly limits.
-- DETAIL: Usage and response history. Use Left/Right or h/l to compare the current loadout, session context, and last model input.
-- EFFECTS: Changes to the prompt, tools, and messages observed while preparing the last model input.
+- **STATUS** shows context usage, cache hit rate and, when available, 5-hour and weekly limits.
+- **DETAIL** shows token counts and response history. Use Left/Right or H/L to compare the current loadout, session context and last model input.
+- **EFFECTS** shows how the prompt, tools and messages changed while Pi prepared the last model input.
 
-<img width="1325" height="766" alt="image" src="https://github.com/user-attachments/assets/0a9a6b1a-e60e-4806-8f6a-0d5b466b0ff2" />
+![STAT — Context usage and the Pi logo](https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/docs/screenshots/status.png)
 
-<img width="1325" height="766" alt="image" src="https://github.com/user-attachments/assets/cda78e9f-47d9-4f9b-ab3a-84cc16f01d11" />
+![STAT — Context breakdown and response history](https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/docs/screenshots/detail.png)
 
 ### INV
 
-Inspect the agent's current loadout.
+- **PROMPT** breaks down the current system prompt by token count.
+- **TOOLS** shows tool definitions, including MCP and extension tools.
+- **SKILLS** shows skill definitions.
 
-- PROMPT: System prompt and its token breakdown.
-- TOOLS: Tool definitions, including MCP and extension tools.
-- SKILLS: Skill definitions.
+![INV — System prompt and token counts](https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/docs/screenshots/prompt.png)
 
-<img width="1325" height="766" alt="image" src="https://github.com/user-attachments/assets/a3acc9e6-97b0-4f7a-bb72-e4c121aa5d77" />
-
-<img width="1325" height="766" alt="image" src="https://github.com/user-attachments/assets/08ab93ee-778f-4e23-bfed-b6ef25b0cdd1" />
+![INV — Tool definitions](https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/docs/screenshots/tools.png)
 
 ### DATA
 
-- QUEST: A local TODO list, disabled by default. See [QUEST](#quest).
-- MODELS: Browse and switch models, like `/model`.
-- EXTENSIONS: Browse enabled and disabled extensions.
+- **QUEST** lets you track tasks and mark them complete. [Enable it in your config](#configuration).
+- **MODELS** lets you browse and switch models, like `/model`.
+- **EXTENSIONS** lists enabled and disabled extensions.
 
-<img width="1325" height="766" alt="image" src="https://github.com/user-attachments/assets/6ad4e938-0b4c-42ef-9882-3705e385ab3e" />
+![DATA — Quests and subgoals](https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/docs/screenshots/data.png)
 
 ### MAP
 
-- TREE: Browse the conversation tree and preview messages, like `/tree`.
-- SESSIONS: Browse and resume saved sessions, like `/resume`.
+- **TREE** lets you explore conversation branches and preview messages, like `/tree`.
+- **SESSIONS** lets you browse and resume saved sessions, like `/resume`.
 
-<img width="1325" height="766" alt="image" src="https://github.com/user-attachments/assets/5bb92f30-3efe-45ed-bd0f-10645cf00c63" />
+![MAP — Conversation tree and message preview](https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/docs/screenshots/map.png)
 
 ### RADIO
 
-Play music from YouTube, powered by [distubejs/ytdl-core](https://github.com/distubejs/ytdl-core).
+- **STATIONS**: Tune in to a saved station.
+- **SEARCH**: Play songs and playlists from YouTube Music. Save playlists as stations.
+- **OUTPUT**: Choose an audio device.
 
-- STATIONS: Saved stations from `pie-boy/radio.json` in Pi's agent directory.
-- SEARCH: Find songs and playlists on YouTube Music to play or save.
-- OUTPUT: Choose an audio output device.
-
-<img width="1325" height="766" alt="image" src="https://github.com/user-attachments/assets/8595c4a2-672b-43db-800b-8358b895b5e8" />
+![RADIO — Saved stations and playback panel](https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/docs/screenshots/radio.png)
 
 ## Customization
 
+[Configuration](#configuration) · [Keybindings](#keybindings) · [Terminal panels](#terminal-panels) · [Inner tabs](#inner-tabs) · [STAT images](#stat-images)
+
 ### Configuration
 
-Create `pie-boy/config.json` in Pi's agent directory (`~/.pi/agent` by default),
-then run `/reload`. `config.jsonc` (with comments and trailing commas),
-`config.yaml` and `config.yml` are read as well; with more than one, the first in that order
-is used. For example, this enables QUEST and renders STAT images as text:
+Create `pie-boy/config.json` in Pi's agent directory (`~/.pi/agent` by default).
+Run `/reload` after editing it.
+
+For example, this enables **DATA > QUEST** and adds editor completion for settings,
+keybindings and panel names:
 
 ```json
 {
-  "quest": { "enabled": true },
-  "stat": { "kitty": false }
+  "$schema": "https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/config.schema.json",
+  "quest": { "enabled": true }
 }
 ```
 
-Omitted settings keep their defaults. To have your editor check the file and
-complete its keys as you type, add the schema:
+QUEST is off by default. Enabling it also asks the agent to maintain your task
+list in `pie-boy/TODO.md`. To edit tasks by hand, follow the instructions at the
+top of that file.
 
-```json
-{
-  "$schema": "https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/config.schema.json"
-}
+You can use `config.jsonc`, `config.yaml` or `config.yml` instead. For YAML
+completion, put this comment on the first line:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/config.schema.json
 ```
 
-In `config.yaml`, editors with the YAML language server read the schema from a
-first-line comment:
-`# yaml-language-server: $schema=https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/config.schema.json`.
-
-| Setting         | Default  | Description                                                                                                                             |
-| --------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `stat.art`      | `"auto"` | [Custom images](#stat-images) with a built-in logo fallback. Use `"pixel-art"` for the built-in logo only, or `"off"` to hide the logo. |
-| `stat.kitty`    | `true`   | Use Kitty graphics when supported. Set to `false` to render the same images with text characters.                                       |
-| `radio.enabled` | `true`   | Enable RADIO and audio playback.                                                                                                        |
-| `quest.enabled` | `false`  | Enable DATA > QUEST and the agent's TODO instructions.                                                                                  |
-| `terminals`     | `{}`     | Programs to run in [terminal panels](#terminal-panels).                                                                                 |
-| `pages`         | `[]`     | [Inner tabs](#inner-tabs) to add or replace.                                                                                            |
-
-A mistake in the file does not stop Pi: Pie-Boy shows a warning saying what it did
-not use, and uses the defaults instead.
-
-### QUEST
-
-QUEST uses `pie-boy/TODO.md` in Pi's agent directory. Enabling it creates the file
-if needed, with a note at the top on how to write tasks. The agent is told where the
-file is, when to add or remove tasks, and to follow that note.
+To disable RADIO, set `radio.enabled` to `false`.
 
 ### Keybindings
 
-Add `keybindings` to the config file to change Pie-Boy's keys. A key or a list of
-keys replaces the defaults, and `[]` removes them:
+Set an action to a key, a list of keys or `[]` to unbind it. This example
+adds Alt+I as a second focus shortcut and unbinds Z:
 
 ```json
 {
@@ -143,26 +137,44 @@ keys replaces the defaults, and `[]` removes them:
 }
 ```
 
-With the [schema](#configuration), your editor completes the action names.
-
-Pi's own keys, such as scrolling and text editing, are set in Pi's
-`keybindings.json`.
+Change Pi's own shortcuts in `keybindings.json`.
 
 ### Terminal panels
 
-`terminals` names programs to run. Each becomes the panel `term:<name>`, which
-`pages` places on an inner tab like any other panel (see [Inner tabs](#inner-tabs)):
+To run a program inside a tab, name it in `terminals` and use `term:<name>`
+in the tab's layout. This adds **DATA > GIT** if you have lazygit on your PATH:
 
 ```json
 {
   "terminals": {
-    "lazygit": { "command": "lazygit" },
-    "lazydocker": { "command": "lazydocker" },
+    "git": { "command": "lazygit" }
+  },
+  "pages": [
+    { "tab": "DATA", "label": "GIT", "layout": "term:git" }
+  ]
+}
+```
+
+Programs start in Pi's working directory. Use `args` for command-line arguments.
+Omit `command` to run your shell. Set `theme` to `"native"` to keep the program's
+colors instead of using Pi's theme.
+
+### Inner tabs
+
+Use `pages` to add a tab or change an existing one. Match its `tab` and `label`
+to keep the settings you don't specify.
+
+This example opens **TERM > CHAT** with the panels focused and adds **TERM > SHELL**.
+At 160 columns or more, the shell shares the screen with the conversation.
+On narrower screens, the shell gets the whole tab.
+
+```json
+{
+  "terminals": {
     "shell": { "theme": "native" }
   },
   "pages": [
-    { "tab": "DATA", "label": "GIT", "layout": "term:lazygit" },
-    { "tab": "DATA", "label": "DOCKER", "layout": "term:lazydocker" },
+    { "tab": "TERM", "label": "CHAT", "focus": "panels" },
     {
       "tab": "TERM",
       "label": "SHELL",
@@ -178,65 +190,16 @@ Pi's own keys, such as scrolling and text editing, are set in Pi's
 }
 ```
 
-This adds DATA > GIT with lazygit, DATA > DOCKER with lazydocker, and
-TERM > SHELL with your shell beside the conversation.
-
-A terminal has these keys:
-
-- `command`: the program to run. Without it, your shell: `SHELL` if it is set, else
-  PowerShell on Windows and your login shell elsewhere.
-- `args`: its arguments, as an array of strings.
-- `theme`: `"pie-boy"` (the default) replaces the program's colors with the Pi
-  theme's colors (red with its error color, green with its success color, and so
-  on); `"native"` keeps the program's own colors.
-
-Programs start in Pi's working directory.
-
-### Inner tabs
-
-Each entry in `pages` sets up one inner tab:
-
-| Key       | Meaning                                                                                                                                                                            |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tab`     | The tab it is on: TERM, STAT, INV, DATA, MAP or RADIO.                                                                                                                             |
-| `label`   | Its name. An entry with the label of an existing inner tab replaces it; otherwise it adds one.                                                                                     |
-| `layout`  | Which panels it shows, and where, as in the [example](#terminal-panels).                                                                                                           |
-| `focus`   | Who has the keys when you switch to it: `"editor"` (the chat input) or `"panels"`. By default, the chat input on an inner tab that shows the transcript, and the panels elsewhere. |
-| `primary` | The panel that Pi's scrolling keys (PageUp, PageDown and the rest) scroll while you type.                                                                                          |
-
-An entry that replaces an inner tab keeps what it leaves out, so
-`{ "tab": "TERM", "label": "CHAT", "focus": "panels" }` changes only who has the keys.
-
-The panels are `term:<name>` for each terminal, and the built-in panels, by the inner
-tab that shows them:
-
-| Inner tab         | Panels                                                     |
-| ----------------- | ---------------------------------------------------------- |
-| TERM > CHAT       | `transcript`, `thinking`, `toollog`, `tools` (narrow form) |
-| TERM > LOG        | `toollog`                                                  |
-| STAT > STATUS     | `vitals`                                                   |
-| STAT > DETAIL     | `context`, `usage`, `history`                              |
-| STAT > EFFECTS    | `effectlist`, `effectdetail`                               |
-| INV > PROMPT      | `promptparts`, `prompttext`                                |
-| INV > TOOLS       | `toollist`, `tooldetail`                                   |
-| INV > SKILLS      | `skilllist`, `skilltext`                                   |
-| DATA > QUEST      | `questlist`, `questdetail`                                 |
-| DATA > MODELS     | `modellist`, `modeldetail`                                 |
-| DATA > EXTENSIONS | `extensions`                                               |
-| MAP > TREE        | `tree`, `location`                                         |
-| MAP > SESSIONS    | `sessions`                                                 |
-| RADIO             | `stations`, `radiosearch`, `radiooutput`, `nowplaying`     |
+Set `focus` to `"editor"` to start in the chat input. Set `primary` to the name of
+the panel you want to scroll with PageUp and PageDown while typing.
 
 ### STAT images
 
-Place animated GIF or WebP files in `pie-boy/assets` in Pi's agent directory to
-customize the STAT logo. These files are used when `stat.art` is `"auto"`.
-pie-boy looks at the folder when STATUS comes on screen and every second while it
-is shown, so added, replaced and removed files show without `/reload`.
+To replace the Pi logo, put `logo.gif` or `logo.webp` in `pie-boy/assets`
+in Pi's agent directory. You can also add animations for individual states:
 
-- `logo.*`: Fallback image.
 - `logo-standby.*`: Idle.
-- `logo-tool.*`: Running a tool.
-- `logo-done.*`: Work finished while the conversation was out of view.
-- `logo-error.*`: Briefly shown after a tool fails while the agent is working.
 - `logo-thinking.*`: Thinking.
+- `logo-tool.*`: Running a tool.
+- `logo-error.*`: A tool just failed.
+- `logo-done.*`: Work finished while the conversation was out of view.

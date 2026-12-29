@@ -13,6 +13,7 @@
       "additionalProperties": false,
       "properties": {
         "art": {
+          "description": "STATUS artwork: 'auto' (default) shows custom images when available and the Pi logo otherwise. 'pixel-art' always shows the Pi logo. 'off' hides both.",
           "enum": [
             "auto",
             "pixel-art",
@@ -20,6 +21,7 @@
           ]
         },
         "kitty": {
+          "description": "Use Kitty graphics for custom STATUS images when supported (default: true). Set to false to draw them with text characters instead.",
           "type": "boolean"
         }
       }
