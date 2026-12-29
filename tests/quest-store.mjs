@@ -1,9 +1,10 @@
+// QUEST preserves unrelated work when completing a task and leaves the original file intact on failure.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { mkdir, mkdtemp, readFile, writeFile, readdir, rm, symlink, lstat, unlink, chmod, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { load } from './support.mjs';
+import { api, load } from './support.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -75,7 +76,34 @@ export default async function questStoreTests() {
     const [a] = await store.read(), [, b] = await store2.read();
     await Promise.all([store.complete(a), store2.complete(b)]);
     assert.equal(await read(), '');
-    assert.equal(globalThis[Symbol.for('pie-boy.quest-store.queue')].size, 0);
+
+    // Pi has read A and B and is about to save a revision of B. Completing A
+    // must wait for that edit, or the edit will bring A back.
+    await put('## A\n## B\n');
+    const [selected] = await store.read();
+    const stagedEdit = Promise.withResolvers();
+    const releaseEdit = Promise.withResolvers();
+    const edit = api.createEditToolDefinition(dir, { operations: {
+      access: path => fs.promises.access(path),
+      readFile: path => readFile(path),
+      async writeFile(path, text) {
+        stagedEdit.resolve();
+        await releaseEdit.promise;
+        await writeFile(path, text);
+      },
+    } });
+    const editing = edit.execute('revise-b', { path: file, edits: [{ oldText: '## B', newText: '## B revised' }] });
+    await Promise.race([stagedEdit.promise, editing]);
+    const completing = store.complete(selected);
+    // Give an unqueued completion a chance to finish. Assert the file, not the delay.
+    const timer = setTimeout(releaseEdit.resolve, 150);
+    try {
+      await Promise.all([editing, completing.finally(releaseEdit.resolve)]);
+    } finally {
+      clearTimeout(timer);
+      releaseEdit.resolve();
+    }
+    assert.equal(await read(), '## B revised\n', 'Pi revises B without restoring the completed task A');
 
     // Each failed completion must preserve the original bytes and release all resources.
     for (const failure of ['write', 'close', 'rename']) {
@@ -108,7 +136,8 @@ export default async function questStoreTests() {
       assert.equal(injectedFailure, true, failure);
       assert.deepEqual(await readFile(file), original, failure);
       assert.deepEqual(await temps(join(dir, 'nested')), [], failure);
-      assert.equal(globalThis[Symbol.for('pie-boy.quest-store.queue')].size, 0, failure);
+      await store.complete(item);
+      assert.equal(await read(), 'preamble\r\n', `completion can be retried after a ${failure} failure`);
     }
 
     if (process.platform !== 'win32') {
@@ -196,7 +225,6 @@ export default async function questStoreTests() {
       assert.equal(await readFile(target, 'utf8'), '## A\n- same\n');
       assert.equal(await readFile(beforeOther, 'utf8'), '## A\n- same\n');
       assert.equal((await lstat(alias)).isSymbolicLink(), true);
-      assert.equal(globalThis[Symbol.for('pie-boy.quest-store.queue')].size, 0);
       await unlink(alias); await symlink(target, alias);
       // Retarget after staging but before the compare must reject, preserving both files.
       await writeFile(target, '## A\n');

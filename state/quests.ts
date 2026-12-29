@@ -2,7 +2,7 @@ import { watchFile, unwatchFile } from "node:fs";
 import { link, mkdir, open, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { sanitize } from "./core.ts";
 
 export interface QuestObjective { readonly key: unknown; readonly text: string }
@@ -89,10 +89,6 @@ function parse(text: string): Parsed[] {
 // Equality for ambiguity only; exact bytes remain the stale-snapshot check.
 function canonical(raw: string): string { return raw.replace(/\r\n|\r/g, "\n").replace(/\n+$/, ""); }
 
-const queueSymbol = Symbol.for("pie-boy.quest-store.queue");
-const shared = globalThis as typeof globalThis & { [queueSymbol]?: Map<string, Promise<void>> };
-const queues = shared[queueSymbol] ??= new Map<string, Promise<void>>();
-
 async function resolveTarget(file: string): Promise<string> {
   try { return await realpath(file); }
   catch (error) {
@@ -102,16 +98,6 @@ async function resolveTarget(file: string): Promise<string> {
   }
 }
 
-async function serialized<T>(target: string, operation: () => Promise<T>): Promise<T> {
-  const key = process.platform === "win32" ? target.toLowerCase() : target;
-  const previous = queues.get(key) ?? Promise.resolve();
-  const result = previous.then(operation);
-  const tail = result.then(() => { }, () => { });
-  queues.set(key, tail);
-  try { return await result; }
-  finally { if (queues.get(key) === tail) queues.delete(key); }
-}
-
 export function createMarkdownQuestStore(file = questFile()): QuestStore {
   // `duplicated`: the selection had an identical twin when read, so no later file can show which one was chosen (ADR 0005).
   const identities = new WeakMap<Quest, { target: string; raw: string; duplicated: boolean; objectives: WeakMap<QuestObjective, string> }>();
@@ -119,7 +105,7 @@ export function createMarkdownQuestStore(file = questFile()): QuestStore {
     source: file,
     async initialize() {
       const target = await resolveTarget(file);
-      await serialized(target, async () => {
+      await withFileMutationQueue(target, async () => {
         try { await stat(target); return; }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
         const temp = join(dirname(target), `.TODO.${randomUUID()}.tmp`);
@@ -146,9 +132,10 @@ export function createMarkdownQuestStore(file = questFile()): QuestStore {
       if (!identity) throw new Error("Quest is stale or invalid; reload before completing");
       const target = await resolveTarget(file);
       if (target !== identity.target) throw new Error("TODO target changed; reload before completing");
-      await serialized(target, async () => {
+      await withFileMutationQueue(target, async () => {
         const readTarget = async () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readFile(target));
-        // The target used here is exactly the one used to choose the queue.
+        // Share Pi's edit/write queue for the entire read-modify-write. Other
+        // processes and shell commands do not participate, so recheck before saving.
         if (await realpath(file) !== target) throw new Error("TODO target changed; reload before completing");
         const text = await readTarget(), parsed = parse(text);
         const matches = parsed.filter(p => canonical(p.raw) === canonical(identity.raw));
