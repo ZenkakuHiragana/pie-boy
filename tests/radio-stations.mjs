@@ -1,3 +1,4 @@
+// Station edits preserve unrelated entries, playback identity and recoverable files.
 import assert from 'node:assert/strict';
 import fs, { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -73,7 +74,8 @@ export default async function radioStations() {
 if (process.argv.includes('--radio-stations-worker')) await radioStations();
 
 async function stationTests() {
-  const { stationsFile, defaultStationsText, readStationsText, writeStationsText, parseStations, createRadio, retryWait } = await load('features/radio.ts');
+  const { stationsFile, defaultStationsText, readStationsText, writeStationsText, parseStations, createRadio, playsStation, retryWait } = await load('features/radio.ts');
+  const { idleData } = await load('features/radio-data.ts');
   // After an error the radio waits 5 s, twice as long after each error in a row, up to 5 minutes.
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 10].map(retryWait), [5000, 10000, 20000, 40000, 80000, 160000, 300000, 300000]);
   await import('node:fs/promises').then(fs => fs.mkdir(join(process.env.PI_SCRATCHPAD ?? tmpdir(), 'pi'), { recursive: true }));
@@ -134,6 +136,35 @@ async function stationTests() {
         radio.dispose();
       }
     });
+
+    // ADR 0005: the station playing is the one selected, not another on the same source.
+    const { watchStations } = await load('features/radio-stations.ts');
+    /** Play `name` from the stations in radio.json, apply `edit`, and report what then plays and how often it was stopped. */
+    const playing = (agent, stations, name, edit) => withEnv({ PI_CODING_AGENT_DIR: agent }, () => {
+      const file = stationsFile(agent);
+      writeStationsText(file, JSON.stringify(stations), true);
+      const data = idleData();
+      let halts = 0;
+      const list = watchStations({ data, changed: () => data.version++, ytdl: () => assert.fail('no YouTube') }, () => { halts++; data.source = undefined; });
+      try {
+        data.source = { kind: 'station', station: data.stations.find(station => station.name === name) };
+        assert.deepEqual(data.stations.filter(station => playsStation(data, station)).map(s => s.name), [name],
+          'only the selected station is marked as playing');
+        edit(list, file, data);
+        return { halts, station: data.source?.station };
+      } finally {
+        list.dispose();
+      }
+    });
+    const rock = name => ({ name, query: 'rock' });
+    const removeAlpha = list => list.removeStation(rock('Alpha'));
+    assert.deepEqual(await playing(join(dir, 'play-remove'), [rock('Alpha'), rock('Beta')], 'Alpha', removeAlpha), { halts: 1, station: undefined }, 'removing Alpha stops it rather than playing Beta');
+    assert.deepEqual(await playing(join(dir, 'play-other'), [rock('Alpha'), rock('Beta')], 'Beta', removeAlpha), { halts: 0, station: rock('Beta') }, 'removing Alpha leaves Beta playing');
+    /** Another editor writes `stations`; a removal of nothing makes the radio read them at once. */
+    const external = (stations) => (list, file) => { writeStationsText(file, JSON.stringify(stations), false); list.removeStation({ name: 'none', query: 'none' }); };
+    assert.deepEqual(await playing(join(dir, 'play-keep'), [rock('Beta'), rock('Alpha')], 'Alpha', external([rock('Beta'), rock('Alpha'), { name: 'X', query: 'x' }])), { halts: 0, station: rock('Alpha') }, 'Alpha stays Alpha when Beta comes first');
+    assert.deepEqual(await playing(join(dir, 'play-rename'), [rock('Alpha')], 'Alpha', external([rock('Alpha 2')])), { halts: 0, station: rock('Alpha 2') }, 'the only station on its source renamed keeps playing');
+    assert.deepEqual(await playing(join(dir, 'play-split'), [rock('Alpha')], 'Alpha', external([rock('Beta'), rock('Gamma')])), { halts: 1, station: undefined }, 'two stations replacing Alpha are not Alpha renamed');
 
     // Removing a default station makes the file without it; removing them all leaves an empty list.
     const removeAgent = join(dir, 'remove-agent');

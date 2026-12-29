@@ -76,9 +76,14 @@ export function writeStationsText(file: string, text: string, create: boolean): 
   }
 }
 
-/** What makes two stations the same, whatever their names. */
+/** The playback source, which distinct stations can share. */
 export function stationKey(station: Station): string {
   return "playlist" in station ? `playlist:${station.playlist}` : `query:${station.query}`;
+}
+
+/** The entry selected in STATIONS (ADR 0005). */
+export function stationId(station: Station): string {
+  return JSON.stringify([stationKey(station), station.name]);
 }
 
 /**
@@ -95,11 +100,27 @@ export function parseStations(text: string): Station[] {
 function firstOfEach(stations: readonly Station[]): boolean[] {
   const seen = new Set<string>();
   return stations.map((station) => {
-    const id = JSON.stringify([stationKey(station), station.name]);
+    const id = stationId(station);
     if (seen.has(id)) return false;
     seen.add(id);
     return true;
   });
+}
+
+/**
+ * `station` (from `before`) in `after`: the entry with its source and name, or the
+ * station renamed when it was the only one on its source and still is (ADR 0005).
+ * Otherwise another station on the same source may be all that is left of a removed
+ * one, so there is none.
+ */
+function sameStation(station: Station, before: readonly Station[], after: readonly Station[]): Station | undefined {
+  const key = stationKey(station);
+  const kept = after.find((item) => stationKey(item) === key && item.name === station.name);
+  if (kept) return kept;
+  const onSource = (stations: readonly Station[]) => stations.filter((item) => stationKey(item) === key);
+  const [was, ...othersBefore] = onSource(before);
+  const [renamed, ...othersAfter] = onSource(after);
+  return was?.name === station.name && othersBefore.length === 0 && renamed && othersAfter.length === 0 ? renamed : undefined;
 }
 
 /** The station of each entry of radio.json, in its order, or why one cannot be used. */
@@ -145,6 +166,7 @@ export function watchStations(core: RadioCore, halt: () => void): StationList {
       changed();
       return;
     }
+    const before = data.stations;
     try {
       data.stations = parseStations(text);
       data.stationsError = undefined;
@@ -157,12 +179,11 @@ export function watchStations(core: RadioCore, halt: () => void): StationList {
     }
     const source = data.source;
     if (source?.kind === "station") {
-      const station = data.stations.find((item) => stationKey(item) === stationKey(source.station));
+      const station = sameStation(source.station, before, data.stations);
       if (!station) {
         halt();
         return;
       }
-      // A renamed station keeps playing under its new name.
       source.station = station;
     }
     changed();
@@ -218,7 +239,7 @@ export function watchStations(core: RadioCore, halt: () => void): StationList {
     removeStation: (station) => {
       editStations((stations, items) => {
         // ADR 0005: a different name may belong to another station on the same source.
-        const at = stations.findIndex((item) => stationKey(item) === stationKey(station) && item.name === station.name);
+        const at = stations.findIndex((item) => stationId(item) === stationId(station));
         if (at < 0) return false;
         items.splice(at, 1);
         return true;

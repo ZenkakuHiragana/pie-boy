@@ -35,7 +35,7 @@ import {
   searchMore,
   searchSongs,
   type Station,
-  stationKey,
+  stationId,
   togglePlaylist,
   toggleSong,
   toggleStation,
@@ -94,10 +94,6 @@ function spread(left: string, right: string, width: number): string {
 
 function stationLabel(station: Station): string {
   return sanitize(station.name.replace(/\r\n|[\r\n\t]/g, " "));
-}
-
-function stationId(station: Station): string {
-  return JSON.stringify([stationKey(station), station.name]);
 }
 
 registerPanel("stations", (env) => {

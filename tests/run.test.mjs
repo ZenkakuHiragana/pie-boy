@@ -48,7 +48,7 @@ test('skills: List skills and show their loaded state', suite('./skills.mjs'));
 test('skill-preview: Preview the skill body without repeating its description', suite('./skill-preview.mjs'));
 test('foreground: Leave the foreground alone when the theme uses the terminal default', suite('./foreground.mjs'));
 
-test('radio-stations: Edit stations without overwriting a file created in the meantime', suite('./radio-stations.mjs'));
+test('radio-stations: Preserve station identity and concurrent edits when changing the list', suite('./radio-stations.mjs'));
 test('radio-panels: Removing a station takes two presses without selecting another station', suite('./radio-panels.mjs'));
 test('radio-retry: Decode stereo audio and reset retry delays after recovery', suite('./radio-retry.mjs'));
 test('radio-queue: Avoid consecutive repeats across playlist passes and skip played songs on radio', suite('./radio-queue.mjs'));

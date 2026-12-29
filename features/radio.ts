@@ -50,7 +50,7 @@ import { createOutput } from "./radio-output.ts";
 import { youtube } from "./radio-packages.ts";
 import { createPlayer } from "./radio-player.ts";
 import { createSearch } from "./radio-search.ts";
-import { stationKey, watchStations } from "./radio-stations.ts";
+import { stationId, watchStations } from "./radio-stations.ts";
 
 export {
   type OutputDevice,
@@ -65,7 +65,7 @@ export {
 } from "./radio-data.ts";
 export { retryWait } from "./radio-player.ts";
 export { PLAYLIST_PAGE, SONG_PAGE } from "./radio-search.ts";
-export { defaultStationsText, parseStations, readStationsText, stationKey, stationsFile, writeStationsText } from "./radio-stations.ts";
+export { defaultStationsText, parseStations, readStationsText, stationId, stationKey, stationsFile, writeStationsText } from "./radio-stations.ts";
 
 /**
  * The ids of NOW PLAYING (panels/radio.ts draws it and asks for its own redraws),
@@ -134,7 +134,7 @@ export function radioData(state: PieBoyState): Readonly<RadioData> {
 /** Whether `station` is playing. */
 export function playsStation(data: Readonly<RadioData>, station: Station): boolean {
   const source = data.source;
-  return source?.kind === "station" && stationKey(source.station) === stationKey(station);
+  return source?.kind === "station" && stationId(source.station) === stationId(station);
 }
 
 /** Whether the radio of `track` is playing. */
