@@ -139,13 +139,18 @@ export interface KeyUse {
   field: readonly PieBoyAction[];
 }
 
+/** Routing and conflict checks must agree on which shortcuts apply across panels. */
+export function globalActions(tabs: readonly TabDef[]): PieBoyAction[] {
+  const tabKeys = tabs.map((tab) => "pieBoy.tab." + tab.label.toLowerCase()).filter((action): action is PieBoyAction => Object.hasOwn(PIE_BOY_BINDINGS, action));
+  return [...tabKeys, "pieBoy.tab.next", "pieBoy.tab.previous", "pieBoy.page.next", "pieBoy.page.previous", "pieBoy.focus.toggle"];
+}
+
 /**
  * The actions read on the screen of `tabs`: the key of each tab there (shell/input.ts registers
  * those), and the actions of each panel placed on an inner tab (`panelActions`): its own, named by
  * the panel's id and the inner tabs that show it, and its text field's.
  */
 export function keyUse(tabs: readonly TabDef[], panelActions: (id: string) => PanelActions): KeyUse {
-  const tabKeys = tabs.map((tab) => "pieBoy.tab." + tab.label.toLowerCase()).filter((action): action is PieBoyAction => Object.hasOwn(PIE_BOY_BINDINGS, action));
   const places = new Map<string, string[]>();
   for (const tab of tabs) {
     for (const page of tab.pages) {
@@ -160,7 +165,7 @@ export function keyUse(tabs: readonly TabDef[], panelActions: (id: string) => Pa
     for (const action of actions.field) field.add(action);
   }
   return {
-    global: [...tabKeys, "pieBoy.tab.next", "pieBoy.tab.previous", "pieBoy.page.next", "pieBoy.page.previous", "pieBoy.focus.toggle"],
+    global: globalActions(tabs),
     panel: ["pieBoy.panel.down", "pieBoy.panel.up", "pieBoy.panel.start", "pieBoy.panel.end", "pieBoy.panel.next",
       "pieBoy.panel.previous", "pieBoy.panel.activate", "pieBoy.panel.maximize"],
     own,

@@ -1,7 +1,7 @@
 /** The tab shortcuts and the keys routed to the selected panel. */
 import { getKeybindings, isKeyRelease, type Keybinding, type KeyId, matchesKey } from "@earendil-works/pi-tui";
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { bindingHint, canonicalKey, configAction, createKeybindings, type KeyUse, type PieBoyAction, type PieBoyKeys } from "../keybindings.ts";
+import { bindingHint, canonicalKey, configAction, createKeybindings, globalActions, type KeyUse, type PieBoyAction, type PieBoyKeys } from "../keybindings.ts";
 import { typedText } from "../state/typed-text.ts";
 import { type ListControl, type TerminalControl, VIEWPORT_KEYS } from "../panels/registry.ts";
 import type { ThemeRef } from "../screen/lines.ts";
@@ -58,10 +58,7 @@ export function scrollTarget(shell: Shell): string | undefined {
 export function setupInput(pi: ExtensionAPI, shell: Shell): void {
   let unsubscribe: (() => void) | undefined;
   const keys = shell.keys;
-  const globalActions: PieBoyAction[] = [
-    ...shell.tabs.map((tab) => `pieBoy.tab.${tab.label.toLowerCase()}` as PieBoyAction),
-    "pieBoy.tab.next", "pieBoy.tab.previous", "pieBoy.page.next", "pieBoy.page.previous", "pieBoy.focus.toggle",
-  ];
+  const globalKeys = globalActions(shell.tabs);
 
   const focusedHandle = () => {
     const id = shell.focusedId();
@@ -138,7 +135,7 @@ export function setupInput(pi: ExtensionAPI, shell: Shell): void {
     // focus-toggle key, which run as Pi's shortcuts do (registered below).
     const terminal = capturingTerminal(shell);
     if (terminal) {
-      if (globalActions.some((action) => keys.matches(data, action))) return undefined;
+      if (globalKeys.some((action) => keys.matches(data, action))) return undefined;
       terminal.input(data);
       shell.requestRender();
       return { consume: true };
@@ -159,7 +156,7 @@ export function setupInput(pi: ExtensionAPI, shell: Shell): void {
     if (!shell.panelMode()) return undefined;
     if (PASS_THROUGH.some((key) => matchesKey(data, key))) return undefined;
     // Printable extension shortcuts must reach Pi before stray panel text is consumed.
-    if (globalActions.some((action) => keys.matches(data, action))) return undefined;
+    if (globalKeys.some((action) => keys.matches(data, action))) return undefined;
     if (!panelAction(data)) {
       // Text a panel has no use for is not typed into the editor, so that a stray
       // key and Enter cannot send a prompt. In an empty editor, `/` (a command) and
