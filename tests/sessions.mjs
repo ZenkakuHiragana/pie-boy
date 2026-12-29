@@ -1,13 +1,15 @@
 // MAP › SESSIONS: which files are listed (sessions of this directory, the one in progress
 // first), what a session's title is (its latest name, else the first line of its first
 // message), and switching to a session: only one the list shows, only while the agent is idle.
+import { open } from 'node:fs/promises';
+import { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { load, plain, renderLayoutFrame, theme } from './support.mjs';
 
 export default async function () {
-  const { setupSessions, sessions } = await load('features/sessions.ts');
+  const { setupSessions, sessions, refreshSessions, wantTitles } = await load('features/sessions.ts');
   await load('panels/sessions.ts');
   const { PANELS } = await load('panels/registry.ts');
   const root = mkdtempSync(join(process.env.PI_SCRATCHPAD, 'sessions-'));
@@ -142,6 +144,38 @@ export default async function () {
     handlers.get('agent_end')();
     await settle();
     assert.equal(sessions(state).sessions.find((session) => session.path.endsWith('big.jsonl')).title, 'Across the boundary');
+
+    // A rescan can replace the file while its old title is still arriving.
+    const path = write('race.jsonl', [header(), name('Earlier')]);
+    const rescan = async () => {
+      handlers.get('session_info_changed')();
+      refreshSessions(state);
+      while (sessions(state).loading) await new Promise(resolve => setImmediate(resolve));
+      return sessions(state).sessions.find(item => item.path === path);
+    };
+    const earlier = await rescan();
+    const handle = await open(path);
+    const prototype = Object.getPrototypeOf(handle);
+    await handle.close();
+    const read = prototype.read;
+    const received = Promise.withResolvers(), release = Promise.withResolvers();
+    const once = mock.method(prototype, 'read', async function (...args) {
+      const result = await read.apply(this, args);
+      received.resolve();
+      await release.promise;
+      return result;
+    }, { times: 1 });
+    try {
+      wantTitles(state, [earlier]);
+      await received.promise;
+      appendFileSync(path, JSON.stringify(name('Renamed during read')) + '\n');
+      assert.equal((await rescan()).title, undefined);
+    } finally {
+      once.mock.restore();
+      release.resolve();
+    }
+    await settle();
+    assert.equal(sessions(state).sessions.find(item => item.path === path).title, 'Renamed during read');
 
     // A session folder that cannot be read says why.
     const broken = {};

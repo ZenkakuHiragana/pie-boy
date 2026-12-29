@@ -290,6 +290,12 @@ async function readTitleOf(feature: SessionFeature, path: string): Promise<void>
     file.unreadable = sanitize(error instanceof Error ? error.message : String(error));
     return undefined;
   });
+  // A rescan can replace a file at the same path during the read. Let
+  // the next frame request the new title instead of publishing the old one.
+  if (feature.files.get(path) !== file) {
+    env.changed(data);
+    return;
+  }
   if (title !== undefined) file.title = title;
   const index = data.sessions.findIndex((session) => session.path === path);
   if (index >= 0) data.sessions = data.sessions.with(index, { ...data.sessions[index]!, title, unreadable: file.unreadable });
