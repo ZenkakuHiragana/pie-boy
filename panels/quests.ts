@@ -132,5 +132,6 @@ registerPanel("questdetail", (env) => {
     () => env.focused("questdetail"),
   );
   selection.scrollIn(panel.scroll);
-  return { ...panel, list: selection };
+  // The objectives of the quest chosen in QUEST LIST: the keys start there.
+  return { ...panel, list: selection, start: false };
 }, { own: ["pieBoy.quest.complete"] });

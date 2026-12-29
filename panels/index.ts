@@ -17,7 +17,7 @@ import type { PieBoyConfig } from "../config.ts";
 
 export async function loadPanels(config: PieBoyConfig): Promise<void> {
   // One after another, as index.ts imports: a module loading meanwhile is not shared half done.
-  if (config.radio.enabled) await import("./radio.ts");
-  if (config.quest.enabled) await import("./quests.ts");
+  if (config.features.radio) await import("./radio.ts");
+  if (config.features.quest) await import("./quests.ts");
   if (Object.keys(config.terminals).length) (await import("./terminal.ts")).registerTerminalPanels(config.terminals);
 }

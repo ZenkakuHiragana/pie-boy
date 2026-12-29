@@ -31,12 +31,15 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   const registry = await import("./panels/registry.ts");
   const sizes = await import("./layout-sizes.ts");
   await panels.loadPanels(config);
+  // VITALS' art: the custom image (logo.* in the assets folder) before Pi's logo, as a
+  // Kitty image where the terminal shows one with "auto", always in characters with
+  // "pixel-art". "off" loads no image; VITALS still shows the state.
   let art: import("./panels/status-art.ts").StatusArt | undefined;
   let logo: typeof import("./features/logo.ts") | undefined;
-  if (config.stat.art !== "off") {
+  if (config.vitals.art !== "off") {
     const { createStatusArt } = await import("./panels/status-art.ts");
-    if (config.stat.art === "auto") logo = await import("./features/logo.ts");
-    art = createStatusArt(logo, config.stat.kitty);
+    logo = await import("./features/logo.ts");
+    art = createStatusArt(logo, config.vitals.art === "auto");
   }
   const keys = bindings.createKeybindings(config.keybindings);
   const pageProblems: string[] = [];
@@ -73,7 +76,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   extensions.setupExtensions(pi, env);
   tree.setupTree(pi, env);
   inventory.setupInventory(pi, env);
-  if (config.radio.enabled) {
+  if (config.features.radio) {
     const { setupRadio } = await import("./features/radio.ts");
     setupRadio(pi, env);
   } else {
@@ -86,7 +89,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     const { setupTerminals } = await import("./features/terminals.ts");
     setupTerminals(pi, env, config.terminals);
   }
-  if (config.quest.enabled) {
+  if (config.features.quest) {
     const [{ setupQuests }, { createMarkdownQuestStore }] = await Promise.all([
       import("./features/quests.ts"), import("./state/quests.ts"),
     ]);

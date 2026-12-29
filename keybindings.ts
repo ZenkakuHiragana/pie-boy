@@ -48,6 +48,18 @@ declare module "@earendil-works/pi-tui" {
   interface Keybindings extends Record<PieBoyAction, true> {}
 }
 
+/**
+ * Inside, an action keeps the pieBoy. prefix, so that its id in Pi's keybinding manager
+ * cannot be taken for one of Pi's own. The config names it without the prefix (tab.term),
+ * as do the problems told about it.
+ */
+const ACTION_PREFIX = "pieBoy.";
+
+/** An action as the config names it: tab.term for pieBoy.tab.term. */
+export function configAction(action: PieBoyAction): string {
+  return action.slice(ACTION_PREFIX.length);
+}
+
 // Match the KeyId grammar in Pi's keybindings reference, including the '+' key.
 const specialKeys = new Set([
   "escape", "esc", "enter", "return", "tab", "space", "backspace", "delete", "insert", "clear",
@@ -78,7 +90,7 @@ function validKey(value: string): boolean {
 
 /**
  * Read the keybindings of the config, an untrusted boundary: the values returned are safe
- * for Pi's manager. An entry that is not right is left out (its action keeps its default
+ * for Pi's manager, by the actions' ids inside. An entry that is not right is left out (its action keeps its default
  * keys), and `problems` says why.
  */
 export function parseKeybindings(value: unknown, problems: string[]): KeybindingsConfig {
@@ -88,7 +100,8 @@ export function parseKeybindings(value: unknown, problems: string[]): Keybinding
     return result;
   }
   for (const [action, binding] of Object.entries(value)) {
-    if (!Object.hasOwn(PIE_BOY_BINDINGS, action)) {
+    const id = ACTION_PREFIX + action;
+    if (!Object.hasOwn(PIE_BOY_BINDINGS, id)) {
       problems.push("keybindings." + action + ": no such action; ignored");
       continue;
     }
@@ -99,7 +112,7 @@ export function parseKeybindings(value: unknown, problems: string[]): Keybinding
       problems.push("keybindings." + action + ": " + (typeof wrong === "string" ? JSON.stringify(wrong) + " is not a key" : "must be a key or a list of keys") + "; its default keys are used");
       continue;
     }
-    result[action as PieBoyAction] = (Array.isArray(binding) ? [...list] : binding) as KeyId | KeyId[];
+    result[id as PieBoyAction] = (Array.isArray(binding) ? [...list] : binding) as KeyId | KeyId[];
   }
   return result;
 }
@@ -193,9 +206,12 @@ export function keyProblems(keys: PieBoyKeys, use: KeyUse): string[] {
     for (const action of actions) {
       for (const key of new Set(keys.getKeys(action).map(canonicalKey))) {
         const other = byKey.get(key);
-        const pair = other + " and " + action + " both use " + key;
-        if (other === undefined) byKey.set(key, action);
-        else pairs.set(pair, [...(pairs.get(pair) ?? []), where]);
+        if (other === undefined) {
+          byKey.set(key, action);
+          continue;
+        }
+        const pair = configAction(other) + " and " + configAction(action) + " both use " + key;
+        pairs.set(pair, [...(pairs.get(pair) ?? []), where]);
       }
     }
   }
@@ -208,7 +224,7 @@ export function keyProblems(keys: PieBoyKeys, use: KeyUse): string[] {
   for (const [actions, there] of [[global, "in Pi's editor it runs the action"], [field, "in a text field it runs the action"]] as const) {
     for (const action of actions) {
       for (const key of keys.getKeys(action)) {
-        if (typesText(key)) problems.push("keybindings." + action + ": " + key + " types a character; " + there + " instead");
+        if (typesText(key)) problems.push("keybindings." + configAction(action) + ": " + key + " types a character; " + there + " instead");
       }
     }
   }

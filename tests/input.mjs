@@ -18,7 +18,7 @@ export default async function () {
     on(name, fn) { handlers.set(name, fn); },
     registerShortcut(key, spec) { assert.ok(!shortcuts.has(key), key); shortcuts.set(key, spec.handler); },
   };
-  let panelMode = true, shown = true, editorFocused = true, typing = false, focus = 'list', primary = 'list', menuOpen = false, editor = '', listener, unsubscribed = 0;
+  let panelMode = true, shown = true, editorFocused = true, typing = false, focus = 'list', menuOpen = false, editor = '', listener, unsubscribed = 0;
   const list = {
     move(n) { calls.push(['move', n]); }, toStart() { calls.push(['start']); }, toEnd() { calls.push(['end']); },
     activate() { calls.push(['activate']); }, scroll(by) { calls.push(['scroll', by(10)]); },
@@ -30,7 +30,7 @@ export default async function () {
     setPanelMode(value) { calls.push(['mode', value]); panelMode = value; },
     focusedId: () => focus, handleFor: () => ({ list }), visiblePanels: () => ['list', 'other'],
     focusPanel(id) { focus = id; calls.push(['focus', id]); },
-    primaryPanel: () => primary, editorMenuOpen: () => menuOpen,
+    editorMenuOpen: () => menuOpen,
     selectTab(n) { calls.push(['tab', n]); }, stepTab(n) { calls.push(['stepTab', n]); },
     stepPage(n) { calls.push(['stepPage', n]); }, toggleMaximized() { calls.push(['max']); },
     requestRender() { calls.push(['render']); }, ignoreTyping() { calls.push(['ignored']); },
@@ -48,10 +48,19 @@ export default async function () {
   for (const key of ['a', 'b']) { assert.deepEqual(send(key), { consume: true }); assert.ok(calls.some(c => c[0] === 'activate')); }
   assert.deepEqual(send('k'), { consume: true }); assert.ok(!calls.some(c => c[0] === 'move'));
   assert.equal(send('\x1b'), undefined); assert.equal(send('\x03'), undefined);
+  // Pi's viewport keys act on the panel that has the keys; one that does not scroll
+  // takes them and does nothing. The transcript is Pi's to scroll.
   assert.deepEqual(send('\x1b[5~'), { consume: true }); assert.ok(calls.some(c => c[0] === 'scroll'));
-  panelMode = false; primary = 'transcript'; assert.equal(send('\x1b[5~'), undefined);
-  primary = 'list'; menuOpen = true; assert.equal(send('\x1b[5~'), undefined);
-  menuOpen = false; assert.deepEqual(send('\x1b[5~'), { consume: true });
+  const scrollable = shell.handleFor;
+  shell.handleFor = () => ({});
+  assert.deepEqual(send('\x1b[5~'), { consume: true }); assert.ok(!calls.some(c => c[0] === 'ignored'), 'nothing to scroll is not stray text');
+  shell.handleFor = scrollable;
+  focus = 'transcript'; assert.equal(send('\x1b[5~'), undefined); focus = 'list';
+  // While the editor has the keys they are Pi's, as its other keys are: Pi scrolls the
+  // conversation, or the editor pages its autocomplete menu.
+  panelMode = false; assert.equal(send('\x1b[5~'), undefined); assert.ok(!calls.some(c => c[0] === 'scroll'));
+  menuOpen = true; assert.equal(send('\x1b[5~'), undefined);
+  menuOpen = false;
   panelMode = true;
   typing = true;
   assert.equal(send('\x03'), undefined); assert.ok(!calls.length);
@@ -147,7 +156,7 @@ export default async function () {
   const editorShell = {
     tabs: [], keys: createKeybindings(), theme: () => piTheme, state: {}, now: () => 0, every: () => 0, typingIgnored: () => false,
     tabsShown: () => true, editorFocused: () => true, panelMode: () => editorPanelMode, setPanelMode(value) { editorPanelMode = value; },
-    focusedId: () => 'panel', handleFor: () => ({ list: panelList }), visiblePanels: () => ['panel'], primaryPanel: () => 'panel',
+    focusedId: () => 'panel', handleFor: () => ({ list: panelList }), visiblePanels: () => ['panel'],
     editorMenuOpen: () => false, focusPanel() {}, selectTab() {}, stepTab() {}, stepPage() {}, toggleMaximized() {},
     ignoreTyping() { editorCalls.push('ignored'); }, requestRender() {},
   };

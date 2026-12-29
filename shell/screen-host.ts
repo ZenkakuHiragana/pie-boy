@@ -8,8 +8,8 @@ export interface ShellScreenHost extends ScreenHost {
 }
 
 /**
- * The layout's view of the screen: the terminal size that the shares in layout.ts
- * are taken of, and a guide line drawn as a non-capturing overlay while a
+ * The layout's view of the screen: the terminal size that the page space is measured
+ * from, and a guide line drawn as a non-capturing overlay while a
  * boundary is dragged, so the panels are not laid out again on every step.
  */
 export function createScreenHost(tui: () => TUI | undefined, theme: () => Theme): ShellScreenHost {

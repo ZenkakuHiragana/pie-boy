@@ -57,7 +57,7 @@ export default async function () {
   const shell = createShell(pi, [
     ...['TERM', 'STAT', 'INV', 'DATA', 'MAP'].map((label) => ({ label, pages: [{ label, layout: 'transcript' }] })),
     { label: 'RADIO', pages: [
-      { label: 'SEARCH', layout: { row: [{ panel: 'radiosearch', size: '50%' }, 'testrows'] } },
+      { label: 'SEARCH', layout: { leftToRight: [{ panel: 'radiosearch', size: '50%' }, 'testrows'] } },
       { label: 'STATIONS', layout: 'nosignal' },
     ] },
   ]);

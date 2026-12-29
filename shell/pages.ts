@@ -3,7 +3,7 @@
  * editor have the keys. It knows the pages' layouts only by the panels they show,
  * and nothing of Pi's screen (shell/mount.ts).
  */
-import type { PanelHandle } from "../panels/registry.ts";
+import { isStart, type PanelHandle } from "../panels/registry.ts";
 import type { PageDef, TabDef } from "../screen/layout.ts";
 
 export interface Pages {
@@ -23,16 +23,14 @@ export interface Pages {
   panelsOf(tab: number, page: number): string[];
   /** Panels of the shown page. */
   visiblePanels(): string[];
-  /** The panels have the keys: as chosen since the page was shown, else as the page asks (PageDef.focus), else when the page does not show the transcript. */
+  /** The panels have the keys: as chosen since the page was shown, else when the page does not show the transcript. */
   panelMode(): boolean;
   setPanelMode(on: boolean): void;
   /**
-   * The panel the panel-mode keys act on: the one selected on the page, else the first
-   * list or terminal, else the primary panel.
+   * The panel the panel-mode keys act on: the one last selected on the page while it is
+   * on screen, else the first panel to start from (isStart), else the first panel.
    */
   focusedId(): string | undefined;
-  /** The page's `primary` panel present now, else the transcript, else the first scrollable panel. */
-  primaryPanel(): string | undefined;
   /** Select a panel of the shown page (kept per page). Who has the keys stays. */
   selectPanel(id: string): void;
   /** Maximize the selected panel, or put the page back. Who has the keys stays. */
@@ -57,7 +55,7 @@ export interface Pages {
 export function createPages(
   tabs: readonly TabDef[],
   layoutPanels: (key: string, page: PageDef) => string[],
-  panel: (id: string) => Pick<PanelHandle, "list" | "scroll" | "terminal">,
+  panel: (id: string) => Pick<PanelHandle, "list" | "terminal" | "start">,
   onPageChange: () => void,
 ): Pages {
   const tabPages = tabs.map((tab) => tab.pages);
@@ -79,27 +77,12 @@ export function createPages(
     return layoutPanels(key, tabPages[tab]![page]!);
   };
   const visiblePanels = (): string[] => panelsOf(activeTab, activePage[activeTab]!);
-  const panelMode = () => {
-    if (panelChoice !== undefined) return panelChoice;
-    const pageFocus = tabPages[activeTab]![activePage[activeTab]!]?.focus;
-    return pageFocus ? pageFocus === "panels" : !visiblePanels().includes("transcript");
-  };
-  const primaryPanel = (): string | undefined => {
-    const ids = visiblePanels();
-    const wanted = tabPages[activeTab]![activePage[activeTab]!]?.primary;
-    for (const id of wanted === undefined ? [] : Array.isArray(wanted) ? wanted : [wanted]) if (ids.includes(id)) return id;
-    if (ids.includes("transcript")) return "transcript";
-    return ids.find((id) => panel(id).scroll) ?? ids[0];
-  };
+  const panelMode = () => panelChoice ?? !visiblePanels().includes("transcript");
   const focusedId = (): string | undefined => {
     const ids = visiblePanels();
     const chosen = focus.get(currentKey());
     if (chosen && ids.includes(chosen)) return chosen;
-    return ids.find((id) => {
-      if (id === "transcript") return false;
-      const handle = panel(id);
-      return handle.list !== undefined || handle.terminal !== undefined;
-    }) ?? primaryPanel();
+    return ids.find((id) => id !== "transcript" && isStart(panel(id))) ?? ids[0];
   };
   const selectTab = (index: number) => {
     if (index < 0 || index >= tabs.length) return;
@@ -135,7 +118,6 @@ export function createPages(
       panelChoice = on;
     },
     focusedId,
-    primaryPanel,
     selectPanel: (id) => {
       focus.set(currentKey(), id);
     },

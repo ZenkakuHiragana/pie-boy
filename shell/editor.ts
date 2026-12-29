@@ -99,11 +99,11 @@ export function pieBoyEditor(shell: Shell, onRender: () => void, ...args: Editor
   class PieBoyEditor extends CustomEditor {
     /**
      * Pi's full screen takes its viewport keys (PageUp / PageDown and the rest) ahead
-     * of extensions, for the first scrolling panel it finds, unless the focused
-     * component captures them. They are left to pie-boy (shell/input.ts) whenever it
-     * scrolls a panel other than the transcript; Pi's keys to the previous and next
-     * prompt then do nothing. Editor captures them itself while its autocomplete
-     * menu is open.
+     * of extensions, for its primary scroll view (the transcript, or the empty view in
+     * its place, shell/controller.ts), unless the focused component captures them. They
+     * are left to pie-boy (shell/input.ts) while a panel other than the transcript has
+     * the keys; Pi's keys to the previous and next prompt then do nothing. Editor
+     * captures them itself while its autocomplete menu is open.
      */
     override get capturesViewportInput(): boolean {
       return super.capturesViewportInput || (shell.tabsShown() && scrollTarget(shell) !== undefined);

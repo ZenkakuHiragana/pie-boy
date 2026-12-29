@@ -1,5 +1,5 @@
 /**
- * Terminal panels: term:<name> for each entry of the config's `terminals`, showing
+ * Terminal panels: terminal:<name> for each entry of the config's `terminals`, showing
  * the program that entry runs (features/terminals.ts) at the panel's size.
  *
  * The title rule says the terminal's name, then the window title the program set,
@@ -144,7 +144,7 @@ function titleState(session: TerminalSession | undefined): string {
 }
 
 /**
- * Register term:<name> for each terminal. A panel registered already (by an earlier
+ * Register terminal:<name> for each terminal. A panel registered already (by an earlier
  * instance in this process) stays: it finds its session by name when it is made.
  */
 export function registerTerminalPanels(terminals: Readonly<Record<string, TerminalConfig>>): void {

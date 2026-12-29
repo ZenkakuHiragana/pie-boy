@@ -1,15 +1,13 @@
 import { lstatSync, readFileSync, statSync } from "node:fs";
 import { extname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { parseJsonText } from "./jsonc.ts";
+import { parseJsonText, writtenKeys, writtenObject } from "./jsonc.ts";
 import { parseKeybindings, type KeybindingsConfig } from "./keybindings.ts";
-import { type Arrangement, type LayoutNode, type PageFocus, type Share, shareFraction } from "./screen/layout-rules.ts";
-
-export type { PageFocus };
+import { type Arrangement, type LayoutNode, type Share, shareFraction, shareProblem } from "./screen/layout-rules.ts";
 
 /**
  * A program to run in a terminal panel (panels/terminal.ts). Its panel's id is
- * "term:" followed by its name in `terminals` (term:lazygit); `pages` places it.
+ * "terminal:" followed by its name in `terminals` (terminal:lazygit); `tabs` places it.
  */
 export interface TerminalConfig {
   /** The program, found on PATH as the platform finds it; without it, the user's shell (defaultShell in state/terminal.ts). */
@@ -21,34 +19,29 @@ export interface TerminalConfig {
 }
 
 /**
- * An inner tab to put in one of the tabs layout.ts defines: it replaces the tab's
- * inner tab of the same label, or comes after its last one. The layout and `primary`
- * are written as in layout.ts; what an entry that replaces an inner tab leaves out
- * (`layout`, `focus`, `primary`) is kept from that inner tab.
+ * An inner tab of the file's `tabs` (tabs.<tab>.<label>), to put in one of the tabs
+ * layout.ts defines: it replaces the tab's inner tab of the same label, or comes after
+ * its last one. The layout is written as in layout.ts; without one, an inner tab it
+ * replaces keeps its own.
  */
 export interface PageConfig {
   tab: string;
   label: string;
   layout?: Arrangement;
-  focus?: PageFocus;
-  primary?: string | string[];
-  /** Where the entry is in the file's `pages`, as problems name it. */
-  index: number;
 }
 
 export interface PieBoyConfig {
-  stat: { art: "auto" | "pixel-art" | "off"; kitty: boolean };
-  radio: { enabled: boolean };
-  quest: { enabled: boolean };
+  features: { radio: boolean; quest: boolean };
+  vitals: { art: "auto" | "pixel-art" | "off" };
   keybindings: KeybindingsConfig;
   terminals: Record<string, TerminalConfig>;
+  /** The file's inner tabs, tab by tab, each in the order the file has them. */
   pages: PageConfig[];
 }
 
 export const DEFAULT_CONFIG: PieBoyConfig = {
-  stat: { art: "auto", kitty: true },
-  radio: { enabled: true },
-  quest: { enabled: false },
+  features: { radio: true, quest: false },
+  vitals: { art: "auto" },
   keybindings: {},
   terminals: {},
   pages: [],
@@ -64,7 +57,7 @@ function plainObject(value: unknown): Record<string, unknown> | undefined {
   return prototype === Object.prototype ? (value as Record<string, unknown>) : undefined;
 }
 
-/** An object of an entry of `terminals` or `pages`, whose keys are all in `allowed` (any keys without it); throws otherwise. */
+/** An object of an entry of `terminals` or `tabs`, whose keys are all in `allowed` (any keys without it); throws otherwise. */
 function entryObject(value: unknown, path: string, allowed?: readonly string[]): Record<string, unknown> {
   const object = plainObject(value);
   if (!object) throw new Error(path + ": must be an object");
@@ -79,9 +72,9 @@ function text(value: unknown, path: string): string {
   return value;
 }
 
-/** A terminal's name, as it appears in its panel id (term:name). */
+/** A terminal's name, as it appears in its panel id (terminal:name). */
 const TERMINAL_NAME = /^[a-z0-9][a-z0-9_-]*$/i;
-const TERMINAL_PREFIX = "term:";
+const TERMINAL_PREFIX = "terminal:";
 
 /** The panel id of the terminal named `name` in the config. */
 export function terminalPanelId(name: string): string {
@@ -115,13 +108,14 @@ function terminal(name: string, value: unknown): TerminalConfig {
 
 /** Tell `problems` of each key of `object` not in `allowed`, which is ignored. `path` is "" for the file's top. */
 function ignoreOthers(object: Record<string, unknown>, path: string, allowed: readonly string[], problems: string[]): void {
-  for (const key of Object.keys(object)) if (!allowed.includes(key)) problems.push((path ? path + "." : "") + key + ": no such setting; ignored");
+  for (const key of writtenKeys(object)) if (!allowed.includes(key)) problems.push((path ? path + "." : "") + key + ": no such setting; ignored");
 }
 
 /**
  * A layout node as the file has it. What is wrong stays where it is, so that the rest of
  * the layout (the transcript, for one) is shown: a part that cannot be shown as written
- * becomes a LayoutError, shown in its place, and a size that is not a share is ignored.
+ * becomes a LayoutError, shown in its place (a split whose sizes cannot be shared out
+ * as shareProblem tells, as a whole), and a size that is not a share is ignored.
  * `seen`: the panels named so far in this layout, of which one is shown once. `problems`
  * is told each.
  */
@@ -137,8 +131,8 @@ function layoutNode(value: unknown, path: string, seen: Set<string>, problems: s
   };
   if (typeof value === "string" && value !== "") return panel(value);
   const node = plainObject(value);
-  const kinds = (["panel", "row", "column"] as const).filter((key) => node && Object.hasOwn(node, key));
-  if (!node || kinds.length !== 1) return broken(": must be a panel id or an object with one of panel, row or column");
+  const kinds = (["panel", "leftToRight", "topToBottom"] as const).filter((key) => node && Object.hasOwn(node, key));
+  if (!node || kinds.length !== 1) return broken(": must be a panel id or an object with one of panel, leftToRight or topToBottom");
   const kind = kinds[0]!;
   ignoreOthers(node, path, [kind, "size"], problems);
   let size: Share | undefined;
@@ -156,7 +150,10 @@ function layoutNode(value: unknown, path: string, seen: Set<string>, problems: s
   const parts = node[kind];
   if (!Array.isArray(parts) || parts.length === 0) return broken("." + kind + ": must be a non-empty array", size);
   const children = parts.map((part, index) => layoutNode(part, path + "." + kind + "[" + index + "]", seen, problems));
-  return kind === "row" ? withSize({ row: children }) : withSize({ column: children });
+  // Read to the end first, so that what is wrong inside is told too.
+  const shares = shareProblem(children);
+  if (shares !== undefined) return broken("." + kind + ": " + shares, size);
+  return kind === "leftToRight" ? withSize({ leftToRight: children }) : withSize({ topToBottom: children });
 }
 
 /** A layout as the file has it, read as layoutNode reads a node. A `minWidth` that is not right is ignored, and `wide` is always shown. */
@@ -177,26 +174,16 @@ function arrangement(value: unknown, path: string, problems: string[]): Arrangem
 }
 
 /**
- * One entry of `pages`, the `index`th. Throws when it names no inner tab (not an
- * object, or no `tab` or `label`); what else is not right is ignored or, in the layout,
- * shown where it is, and `problems` is told.
+ * The inner tab `label` of the file's tab `tab`. Throws when it is not an object; what
+ * else is not right is ignored or, in the layout, shown where it is, and `problems` is told.
  */
-function page(value: unknown, index: number, problems: string[]): PageConfig {
-  const path = "pages[" + index + "]";
+function page(tab: string, label: string, value: unknown, problems: string[]): PageConfig {
+  if (label === "") throw new Error("tabs." + tab + ": an inner tab needs a non-empty name");
+  const path = "tabs." + tab + "." + label;
   const entry = entryObject(value, path);
-  const result: PageConfig = { tab: text(entry.tab, path + ".tab"), label: text(entry.label, path + ".label"), index };
-  ignoreOthers(entry, path, ["tab", "label", "layout", "focus", "primary"], problems);
+  ignoreOthers(entry, path, ["layout"], problems);
+  const result: PageConfig = { tab, label };
   if (Object.hasOwn(entry, "layout")) result.layout = arrangement(entry.layout, path + ".layout", problems);
-  if (Object.hasOwn(entry, "focus")) {
-    if (entry.focus === "editor" || entry.focus === "panels") result.focus = entry.focus;
-    else problems.push(path + '.focus: must be "editor" or "panels"; ignored');
-  }
-  if (Object.hasOwn(entry, "primary")) {
-    const primary = entry.primary;
-    if (typeof primary === "string" && primary !== "") result.primary = primary;
-    else if (Array.isArray(primary) && primary.length > 0 && primary.every((id) => typeof id === "string" && id !== "")) result.primary = [...primary];
-    else problems.push(path + ".primary: must be a panel id or a non-empty array of them; ignored");
-  }
   return result;
 }
 
@@ -207,9 +194,8 @@ function page(value: unknown, index: number, problems: string[]): PageConfig {
 export function parseConfig(value: unknown): { config: PieBoyConfig; problems: string[] } {
   const problems: string[] = [];
   const config: PieBoyConfig = {
-    stat: { ...DEFAULT_CONFIG.stat }, radio: { ...DEFAULT_CONFIG.radio },
-    quest: { ...DEFAULT_CONFIG.quest }, keybindings: {},
-    terminals: {}, pages: [],
+    features: { ...DEFAULT_CONFIG.features }, vitals: { ...DEFAULT_CONFIG.vitals },
+    keybindings: {}, terminals: {}, pages: [],
   };
   /** The section at `path`, with only the keys `allowed`; a problem for anything else. */
   const section = (value: unknown, path: string, allowed: readonly string[]): Record<string, unknown> | undefined => {
@@ -228,47 +214,51 @@ export function parseConfig(value: unknown): { config: PieBoyConfig; problems: s
     else problems.push(path + "." + key + ": must be " + what + "; the default, " + JSON.stringify(fallback) + ", is used");
   };
   const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
-  const isArt = (value: unknown): value is PieBoyConfig["stat"]["art"] => value === "auto" || value === "pixel-art" || value === "off";
+  const isArt = (value: unknown): value is PieBoyConfig["vitals"]["art"] => value === "auto" || value === "pixel-art" || value === "off";
 
   // $schema names the file's schema for an editor, as in Pi's settings.json.
-  const root = section(value, "", ["$schema", "stat", "radio", "quest", "keybindings", "terminals", "pages"]);
+  const root = section(value, "", ["$schema", "features", "vitals", "keybindings", "terminals", "tabs"]);
   if (!root) return { config, problems };
-  if (Object.hasOwn(root, "stat")) {
-    const stat = section(root.stat, "stat", ["art", "kitty"]);
-    if (stat) {
-      setting(stat, "stat", "art", isArt, '"auto", "pixel-art" or "off"', (art) => { config.stat.art = art; }, DEFAULT_CONFIG.stat.art);
-      setting(stat, "stat", "kitty", isBoolean, "true or false", (kitty) => { config.stat.kitty = kitty; }, DEFAULT_CONFIG.stat.kitty);
+  if (Object.hasOwn(root, "features")) {
+    const features = section(root.features, "features", ["radio", "quest"]);
+    if (features) {
+      setting(features, "features", "radio", isBoolean, "true or false", (radio) => { config.features.radio = radio; }, DEFAULT_CONFIG.features.radio);
+      setting(features, "features", "quest", isBoolean, "true or false", (quest) => { config.features.quest = quest; }, DEFAULT_CONFIG.features.quest);
     }
   }
-  if (Object.hasOwn(root, "radio")) {
-    const radio = section(root.radio, "radio", ["enabled"]);
-    if (radio) setting(radio, "radio", "enabled", isBoolean, "true or false", (enabled) => { config.radio.enabled = enabled; }, DEFAULT_CONFIG.radio.enabled);
-  }
-  if (Object.hasOwn(root, "quest")) {
-    const quest = section(root.quest, "quest", ["enabled"]);
-    if (quest) setting(quest, "quest", "enabled", isBoolean, "true or false", (enabled) => { config.quest.enabled = enabled; }, DEFAULT_CONFIG.quest.enabled);
+  if (Object.hasOwn(root, "vitals")) {
+    const vitals = section(root.vitals, "vitals", ["art"]);
+    if (vitals) setting(vitals, "vitals", "art", isArt, '"auto", "pixel-art" or "off"', (art) => { config.vitals.art = art; }, DEFAULT_CONFIG.vitals.art);
   }
   if (Object.hasOwn(root, "keybindings")) config.keybindings = parseKeybindings(root.keybindings, problems);
-  // A terminal with anything not right is not used, and an inner tab whose entry names none (page); the others are.
+  // A terminal with anything not right is not used, and an inner tab that is not an object (page); the others are.
   const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
   if (Object.hasOwn(root, "terminals")) {
     const names = plainObject(root.terminals);
     if (!names) problems.push("terminals: must be an object; no terminal is used");
-    for (const [name, value] of Object.entries(names ?? {})) {
+    for (const name of names ? writtenKeys(names) : []) {
       try {
-        config.terminals[name] = terminal(name, value);
+        config.terminals[name] = terminal(name, names![name]);
       } catch (error) {
         problems.push(message(error) + "; this terminal is not used");
       }
     }
   }
-  if (Object.hasOwn(root, "pages")) {
-    if (!Array.isArray(root.pages)) problems.push("pages: must be an array; no inner tab is added or changed");
-    for (const [index, value] of (Array.isArray(root.pages) ? root.pages : []).entries()) {
-      try {
-        config.pages.push(page(value, index, problems));
-      } catch (error) {
-        problems.push(message(error) + "; this inner tab is not used");
+  if (Object.hasOwn(root, "tabs")) {
+    const tabs = plainObject(root.tabs);
+    if (!tabs) problems.push("tabs: must be an object of tabs; no inner tab is added or changed");
+    for (const tab of tabs ? writtenKeys(tabs) : []) {
+      const labels = plainObject(tabs![tab]);
+      if (!labels) {
+        problems.push("tabs." + tab + ": must be an object of inner tabs; no inner tab of it is added or changed");
+        continue;
+      }
+      for (const label of writtenKeys(labels)) {
+        try {
+          config.pages.push(page(tab, label, labels[label], problems));
+        } catch (error) {
+          problems.push(message(error) + "; this inner tab is not used");
+        }
       }
     }
   }
@@ -315,7 +305,8 @@ export async function parseText(file: string, text: string, note: (message: stri
       if (!isMap(map)) return;
       const seen = new Set<unknown>();
       for (const pair of map.items) {
-        const key = isScalar(pair.key) ? pair.key.value : pair.key;
+        // Numeric labels and their quoted forms address the same tab.
+        const key = isScalar(pair.key) ? String(pair.key.value ?? "") : pair.key;
         if (!seen.has(key)) {
           seen.add(key);
           continue;
@@ -326,7 +317,28 @@ export async function parseText(file: string, text: string, note: (message: stri
     },
   });
   // A file of comments only is no settings.
-  return document.contents === null ? {} : document.toJS();
+  if (document.contents === null) return {};
+  // Maps, as toJS gives them with mapAsMap, keep the order of keys such as 1 and 2 (writtenKeys);
+  // each becomes an object with the keys toJS would give it.
+  const objects = new Map<unknown, unknown>();
+  const converting = new Set<unknown>();
+  const plain = (value: unknown): unknown => {
+    if (objects.has(value)) return objects.get(value);
+    if (Array.isArray(value)) {
+      const array: unknown[] = [];
+      objects.set(value, array);
+      array.push(...value.map(plain));
+      return array;
+    }
+    if (!(value instanceof Map)) return value;
+    if (converting.has(value)) throw new Error("cyclic YAML mapping");
+    converting.add(value);
+    const object = writtenObject([...value].map(([key, item]) => [key === null ? "" : typeof key === "object" ? JSON.stringify(key) : String(key), plain(item)] as const));
+    converting.delete(value);
+    objects.set(value, object);
+    return object;
+  };
+  return plain(document.toJS({ mapAsMap: true }));
 }
 
 /**

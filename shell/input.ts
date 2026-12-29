@@ -1,7 +1,7 @@
 /** The tab shortcuts and the keys routed to the selected panel. */
 import { getKeybindings, isKeyRelease, type Keybinding, type KeyId, matchesKey } from "@earendil-works/pi-tui";
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { bindingHint, canonicalKey, createKeybindings, type KeyUse, type PieBoyAction, type PieBoyKeys } from "../keybindings.ts";
+import { bindingHint, canonicalKey, configAction, createKeybindings, type KeyUse, type PieBoyAction, type PieBoyKeys } from "../keybindings.ts";
 import { typedText } from "../state/typed-text.ts";
 import { type ListControl, type TerminalControl, VIEWPORT_KEYS } from "../panels/registry.ts";
 import type { ThemeRef } from "../screen/lines.ts";
@@ -43,13 +43,15 @@ export function capturingTerminal(shell: Shell): TerminalControl | undefined {
 }
 
 /**
- * The panel Pi's viewport keys scroll: in panel mode the selected panel, while the
- * editor has the keys the page's primary one, unless its autocomplete menu is open
- * (PageUp and PageDown page the menu then). None for the transcript, which Pi
- * scrolls itself.
+ * The panel Pi's viewport keys act on: in panel mode the selected panel. None for the
+ * transcript, and none while the editor has the keys: they are Pi's then, as Pi's
+ * other keys are, and scroll the conversation, or page the editor's autocomplete menu
+ * while it is open. On a page without the conversation they move nothing (the shell
+ * gives Pi an empty view to scroll in its place, shell/controller.ts).
  */
 export function scrollTarget(shell: Shell): string | undefined {
-  const id = shell.panelMode() ? shell.focusedId() : shell.editorMenuOpen() ? undefined : shell.primaryPanel();
+  if (!shell.panelMode()) return undefined;
+  const id = shell.focusedId();
   return id === "transcript" ? undefined : id;
 }
 
@@ -88,8 +90,9 @@ export function setupInput(pi: ExtensionAPI, shell: Shell): void {
   /**
    * Pi's viewport keys scroll the panel scrollTarget names, as they scroll the
    * transcript. A list goes on to select the item at the top (to the ends: the first or
-   * the last item), so that the arrow keys continue from what is on screen. Returns false when the keys are left to Pi: the
-   * transcript, or nothing to scroll.
+   * the last item), so that the arrow keys continue from what is on screen; a panel
+   * that does not scroll takes them and does nothing. Returns false when the keys are
+   * left to Pi: no panel to act on.
    */
   const scrollPanel = (data: string): boolean => {
     const keybindings = getKeybindings();
@@ -109,7 +112,7 @@ export function setupInput(pi: ExtensionAPI, shell: Shell): void {
     } else if (handle.scroll) {
       if (!step) down ? handle.scroll.scrollToEnd() : handle.scroll.scrollToStart();
       else handle.scroll.scrollBy(by(Math.max(1, handle.scroll.viewportHeight)));
-    } else return false;
+    } else return true;
     shell.requestRender();
     return true;
   };
@@ -154,8 +157,6 @@ export function setupInput(pi: ExtensionAPI, shell: Shell): void {
     }
     if (scrollPanel(data)) return { consume: true };
     if (!shell.panelMode()) return undefined;
-    const keybindings = getKeybindings();
-    if (VIEWPORT_KEYS.some(({ keys }) => keys.some((key) => keybindings.matches(data, key)))) return undefined;
     if (PASS_THROUGH.some((key) => matchesKey(data, key))) return undefined;
     // Printable extension shortcuts must reach Pi before stray panel text is consumed.
     if (globalActions.some((action) => keys.matches(data, action))) return undefined;
@@ -223,7 +224,7 @@ export function piKeyProblems(keys: PieBoyKeys, use: KeyUse): string[] {
   const check = (actions: readonly PieBoyAction[], piKeys: (readonly [string, string])[]) => {
     for (const action of actions) {
       for (const key of keys.getKeys(action)) {
-        for (const [piKey, why] of piKeys) if (piKey === canonicalKey(key)) problems.add("keybindings." + action + ": " + key + why);
+        for (const [piKey, why] of piKeys) if (piKey === canonicalKey(key)) problems.add("keybindings." + configAction(action) + ": " + key + why);
       }
     }
   };

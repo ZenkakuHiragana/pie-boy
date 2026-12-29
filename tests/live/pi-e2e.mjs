@@ -24,18 +24,16 @@ const agent = mkdtempSync(join(process.env.PI_SCRATCHPAD, 'pi-e2e-'));
 mkdirSync(join(agent, 'pie-boy'), { recursive: true });
 writeFileSync(join(agent, 'settings.json'), JSON.stringify({ tuiMode: 'fullscreen', theme: 'dark', lastChangelogVersion: '99.0.0' }));
 writeFileSync(join(agent, 'pie-boy', 'config.json'), JSON.stringify({
-  radio: { enabled: false },
+  features: { radio: false },
   terminals: {
     pager: { command: less, args: ['README.md'] }, sh: { command: bash, args: ['--norc'], theme: 'native' }, nope: { command: 'nope-xyz' },
     mousepager: { command: less, args: ['--mouse', 'README.md'] },
   },
-  pages: [
-    { tab: 'DATA', label: 'PAGER', layout: 'term:pager' },
-    { tab: 'DATA', label: 'NOPE', layout: 'term:nope' },
-    { tab: 'TERM', label: 'BASH', layout: { row: ['transcript', { panel: 'term:sh', size: '50%' }] } },
-    { tab: 'MAP', label: 'TREE', focus: 'editor' },
-    { tab: 'INV', label: 'MOUSE', layout: 'term:mousepager' },
-  ],
+  tabs: {
+    DATA: { PAGER: { layout: 'terminal:pager' }, NOPE: { layout: 'terminal:nope' } },
+    TERM: { BASH: { layout: { leftToRight: ['transcript', { panel: 'terminal:sh', size: '50%' }] } } },
+    INV: { MOUSE: { layout: 'terminal:mousepager' } },
+  },
 }));
 
 const COLS = 170, ROWS = 46;
@@ -98,7 +96,7 @@ try {
   await key(alt('o'), 500);
   check('Alt+O gives the keys back to the editor', !has('◆ SH'));
   await key(alt('5'), 800);
-  check('focus: editor keeps the keys in the editor on MAP > TREE', !has('◆ TREE'));
+  check('the panels have the keys on MAP > TREE, which has no transcript', has('◆ TREE'));
   // The mouse: a click in a terminal panel gives it the keys (bash does not ask for
   // the mouse); a program that asks for the mouse (less --mouse) gets the wheel.
   await key(alt('1'), 800);

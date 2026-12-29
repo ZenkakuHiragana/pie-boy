@@ -11,7 +11,7 @@ export default async function questUI() {
   const { DEFAULT_CONFIG } = await load('config.ts');
   const { createKeybindings } = await load('keybindings.ts');
   const quest = await load('features/quests.ts');
-  const tabs = createTabs({...DEFAULT_CONFIG, quest:{enabled:true}});
+  const tabs = createTabs({...DEFAULT_CONFIG, features:{...DEFAULT_CONFIG.features, quest:true}});
   const questPage = tabs.find(t => t.label === 'DATA').pages.find(p => p.label === 'QUEST');
   const invPage = tabs.find(t => t.label === 'INV').pages.find(p => p.label === 'PROMPT');
   const data = [

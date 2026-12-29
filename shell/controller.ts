@@ -8,6 +8,9 @@
  *
  *   VStack([tab area (tab bar, inner tab bar, page), dock])
  *
+ * with two parts of no height before them: NO_CONVERSATION and the guard against tool
+ * images.
+ *
  * The transcript ScrollView is one of the panels a page can place, so Pi keeps
  * drawing the conversation itself (Mermaid, images, other extensions' views).
  * Tool calls are drawn in the execution log panel instead of the transcript, and
@@ -19,6 +22,7 @@
  */
 import {
   type Component,
+  ScrollView,
   Text,
   type TUI,
   TuiAltScreen,
@@ -50,8 +54,19 @@ import { createMount } from "./mount.ts";
 import { createPages } from "./pages.ts";
 import { createRedraw } from "./redraw.ts";
 import { createScreenHost } from "./screen-host.ts";
+import { pageSpace } from "../screen/page-space.ts";
 import { toolImageGuard } from "./tool-images.ts";
 import { internalProblems, layoutLeaves, piChat } from "../pi-internals.ts";
+
+/**
+ * What Pi scrolls in place of the conversation on a page without it: Pi's viewport keys
+ * while the editor has the keys, and a mouse wheel that nothing under the pointer takes,
+ * scroll Pi's primary scroll view, which would otherwise be the first panel's that
+ * scrolls. This one is first on every page and empty, so they move nothing; the
+ * transcript, primary too, takes its place where it is shown (Pi's layout keeps the
+ * last primary one it finds).
+ */
+const NO_CONVERSATION = new ScrollView(new Text("", 0, 0), { primary: true, overscroll: "contain", scrollbar: "hidden" });
 
 /** How long the editor border says how to type after typed text was ignored. */
 const IGNORED_MS = 1000;
@@ -97,8 +112,6 @@ export interface Shell {
   visiblePanels(): string[];
   /** The selected panel of the shown page. */
   focusedId(): string | undefined;
-  /** The panel Pi's viewport keys (PageUp / PageDown and the rest) scroll while the editor has the keys. */
-  primaryPanel(): string | undefined;
   handleFor(id: string): PanelHandle;
   /** Select a panel of the shown page. */
   focusPanel(id: string): void;
@@ -137,6 +150,7 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
   const redraw = createRedraw(() => requestRender());
   const { now, every, redrawAt } = redraw;
   const screenHost = createScreenHost(() => tui, theme);
+  const space = pageSpace(screenHost);
   /** The terminal's default foreground, kept at the theme's text colour (shell/foreground.ts). */
   const foreground = themeForeground(() => ctxRef?.ui.theme);
   const requestRender = () => tui?.requestRender();
@@ -198,7 +212,7 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
         });
       });
       try {
-        built = buildArrangement(page.layout, (id) => handleFor(id).component, (text) => noSignal(env, () => text), theme, screenHost, resized);
+        built = buildArrangement(page.layout, (id) => handleFor(id).component, (text) => noSignal(env, () => text), theme, space.body, resized);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         built = { component: noSignal(env, () => `LAYOUT ERROR: ${message}`), panelsAt: () => [] };
@@ -284,13 +298,14 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
         build: (dock) => {
           const body = max ? handleFor(max).component : arrangementFor(key, pages.currentPage()).component;
           return new VStack([
+            { component: NO_CONVERSATION, basis: 0, grow: 0, shrink: 0, minSize: 0 },
             { component: imageGuard, basis: 0, grow: 0, shrink: 0, minSize: 0 },
             { component: tabComponent(new VStack([
               { component: tabBar, basis: 1, grow: 0, shrink: 0, minSize: 1 },
               { component: pageBar, basis: 1, grow: 0, shrink: 0, minSize: 1 },
               { component: body, basis: 0, grow: 1, shrink: 1, minSize: 1 },
             ])), basis: 0, grow: 1, shrink: 1, minSize: 3 },
-            { component: dock, basis: "auto", grow: 0, shrink: 1, minSize: 1 },
+            { component: space.measureDock(dock), basis: "auto", grow: 0, shrink: 1, minSize: 1 },
           ]);
         },
       };
@@ -359,7 +374,6 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
     typingIgnored,
     visiblePanels: pages.visiblePanels,
     focusedId: pages.focusedId,
-    primaryPanel: pages.primaryPanel,
     handleFor,
     focusPanel: pages.selectPanel,
     toggleMaximized: pages.toggleMaximized,

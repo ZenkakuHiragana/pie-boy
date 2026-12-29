@@ -106,7 +106,7 @@ keybindings and panel names:
 ```json
 {
   "$schema": "https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/config.schema.json",
-  "quest": { "enabled": true }
+  "features": { "quest": true }
 }
 ```
 
@@ -121,7 +121,7 @@ completion, put this comment on the first line:
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ZenkakuHiragana/pie-boy/master/config.schema.json
 ```
 
-To disable RADIO, set `radio.enabled` to `false`.
+To disable RADIO, set `features.radio` to `false`.
 
 ### Keybindings
 
@@ -131,8 +131,8 @@ adds Alt+I as a second focus shortcut and unbinds Z:
 ```json
 {
   "keybindings": {
-    "pieBoy.focus.toggle": ["alt+o", "alt+i"],
-    "pieBoy.panel.maximize": []
+    "focus.toggle": ["alt+o", "alt+i"],
+    "panel.maximize": []
   }
 }
 ```
@@ -141,7 +141,7 @@ Change Pi's own shortcuts in `keybindings.json`.
 
 ### Terminal panels
 
-To run a program inside a tab, name it in `terminals` and use `term:<name>`
+To run a program inside a tab, name it in `terminals` and use `terminal:<name>`
 in the tab's layout. This adds **DATA > GIT** if you have lazygit on your PATH:
 
 ```json
@@ -149,9 +149,11 @@ in the tab's layout. This adds **DATA > GIT** if you have lazygit on your PATH:
   "terminals": {
     "git": { "command": "lazygit" }
   },
-  "pages": [
-    { "tab": "DATA", "label": "GIT", "layout": "term:git" }
-  ]
+  "tabs": {
+    "DATA": {
+      "GIT": { "layout": "terminal:git" }
+    }
+  }
 }
 ```
 
@@ -161,37 +163,49 @@ colors instead of using Pi's theme.
 
 ### Inner tabs
 
-Use `pages` to add a tab or change an existing one. Match its `tab` and `label`
-to keep the settings you don't specify.
+Use `tabs` to add an inner tab or change the layout of an existing one, by its
+tab and name.
 
-This example opens **TERM > CHAT** with the panels focused and adds **TERM > SHELL**.
-At 160 columns or more, the shell shares the screen with the conversation.
-On narrower screens, the shell gets the whole tab.
+This example adds **TERM > WORK**. At 160 columns or more, usage and the
+conversation are on the left and lazygit is on the right. On narrower screens,
+usage is above lazygit.
 
 ```json
 {
   "terminals": {
-    "shell": { "theme": "native" }
+    "git": { "command": "lazygit" }
   },
-  "pages": [
-    { "tab": "TERM", "label": "CHAT", "focus": "panels" },
-    {
-      "tab": "TERM",
-      "label": "SHELL",
-      "layout": {
-        "minWidth": 160,
-        "wide": {
-          "row": ["transcript", { "panel": "term:shell", "size": "45%" }]
-        },
-        "narrow": "term:shell"
+  "tabs": {
+    "TERM": {
+      "WORK": {
+        "layout": {
+          "minWidth": 160,
+          "wide": {
+            "leftToRight": [
+              {
+                "topToBottom": [
+                  { "panel": "usage", "size": "20%" },
+                  "transcript"
+                ]
+              },
+              { "panel": "terminal:git", "size": "45%" }
+            ]
+          },
+          "narrow": {
+            "topToBottom": [
+              { "panel": "usage", "size": "20%" },
+              "terminal:git"
+            ]
+          }
+        }
       }
     }
-  ]
+  }
 }
 ```
 
-Set `focus` to `"editor"` to start in the chat input. Set `primary` to the name of
-the panel you want to scroll with PageUp and PageDown while typing.
+`size` is a share of the parent's width in `leftToRight` or height in
+`topToBottom`. Parts without a size share the rest.
 
 ### STAT images
 

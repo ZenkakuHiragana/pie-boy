@@ -9,13 +9,24 @@ export default async function () {
   assert.ok(process.env.PI_SCRATCHPAD);
   const scratch = mkdtempSync(join(process.env.PI_SCRATCHPAD, 'config-startup-'));
   const worker = fileURLToPath(new URL('./config-startup-worker.mjs', import.meta.url));
-  const off = { stat: { art: 'off' }, radio: { enabled: false } };
+  const off = { vitals: { art: 'off' }, features: { radio: false } };
   // What sizes.json keeps after a boundary of INV > PROMPT was moved.
   const builtIn = (await load('layout.ts')).createTabs().find((tab) => tab.label === 'INV').pages.find((page) => page.label === 'PROMPT').builtIn;
   const moved = structuredClone(builtIn);
-  moved.wide.row[0].size = '40%';
+  moved.wide.leftToRight[0].size = '40%';
   try {
-    for (const [name, config] of Object.entries({ off, pixel: { ...off, stat: { art: 'pixel-art' } }, autoNoKitty: { ...off, stat: { art: 'auto', kitty: false } }, default: null, quest: { ...off, quest: { enabled: true } }, terminal: { ...off, terminals: { sh: { command: 'sh' } }, pages: [{ tab: 'DATA', label: 'SH', layout: 'term:sh' }] }, badPage: { pages: [{ tab: 'DATA', label: 'X', layout: 'term:none' }] }, movedKey: { keybindings: { 'pieBoy.models.toggleScope': 'j' }, pages: [{ tab: 'TERM', label: 'M', layout: 'modellist' }] }, invalid: { radio: { enabled: 'no' } }, invalidPrint: { radio: { enabled: 'no' } } })) {
+    const scenarios = {
+      off,
+      pixel: { ...off, vitals: { art: 'pixel-art' } },
+      default: null,
+      quest: { ...off, features: { radio: false, quest: true } },
+      terminal: { ...off, terminals: { sh: { command: 'sh' } }, tabs: { DATA: { SH: { layout: 'terminal:sh' } } } },
+      badPage: { tabs: { DATA: { X: { layout: 'terminal:none' } } } },
+      movedKey: { keybindings: { 'models.toggleScope': 'j' }, tabs: { TERM: { M: { layout: 'modellist' } } } },
+      invalid: { features: { radio: 'no' } },
+      invalidPrint: { features: { radio: 'no' } },
+    };
+    for (const [name, config] of Object.entries(scenarios)) {
       const agent = join(scratch, name); mkdirSync(join(agent, 'pie-boy'), { recursive: true });
       if (config) writeFileSync(join(agent, 'pie-boy', 'config.json'), JSON.stringify(config));
       if (name === 'default') writeFileSync(join(agent, 'pie-boy', 'sizes.json'), JSON.stringify({ INV: { PROMPT: { builtIn, layout: moved } } }));
@@ -26,9 +37,9 @@ export default async function () {
 
   const { createTabs } = await load('layout.ts');
   const { parseConfig } = await load('config.ts');
-  const leaves = node => typeof node === 'string' ? [node] : node.panel ? [node.panel] : [...(node.row ?? node.column ?? [])].flatMap(leaves);
+  const leaves = node => typeof node === 'string' ? [node] : node.panel ? [node.panel] : [...(node.leftToRight ?? node.topToBottom ?? [])].flatMap(leaves);
   {
-    const tabs = createTabs(parseConfig({ radio: { enabled: false }, quest: { enabled: true } }).config);
+    const tabs = createTabs(parseConfig({ features: { radio: false, quest: true } }).config);
     assert.deepEqual(tabs.map(t => t.label), ['TERM', 'STAT', 'INV', 'DATA', 'MAP']);
     const term = tabs.find(t => t.label === 'TERM');
     assert.equal(term.pages.find(p => p.label === 'LOG').layout, 'toollog');

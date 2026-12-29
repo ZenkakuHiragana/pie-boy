@@ -103,6 +103,18 @@ export interface PanelHandle extends Omit<Framed, "scroll"> {
   terminal?: TerminalControl;
   /** A key panel mode has no use for, in a panel without a list (a list has ListControl.key); returns whether the panel used it. */
   key?(data: string): boolean;
+  /**
+   * Whether the keys go to this panel first when the panels get them on a page where
+   * none was selected yet (shell/pages.ts): what the user starts from, such as a list
+   * to choose in or a terminal. Defaults to whether the panel has a list or a terminal;
+   * a panel that only shows or plays what another panel chose says false.
+   */
+  start?: boolean;
+}
+
+/** Whether the keys go to the panel first on a page (PanelHandle.start). */
+export function isStart(handle: Pick<PanelHandle, "list" | "terminal" | "start">): boolean {
+  return handle.start ?? (handle.list !== undefined || handle.terminal !== undefined);
 }
 
 export type PanelFactory = (env: PanelEnv) => PanelHandle;

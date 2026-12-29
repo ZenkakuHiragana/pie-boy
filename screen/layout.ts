@@ -12,9 +12,9 @@ import {
 } from "@earendil-works/pi-tui";
 import { followEntry } from "../pi-internals.ts";
 import { Lines, type ThemeRef } from "./lines.ts";
-import { type Arrangement, cellsOf, type LayoutNode, type LayoutPath, layoutPanels, type PageFocus, type Share, shareFraction, shortestShare } from "./layout-rules.ts";
+import { allocate, type Arrangement, type LayoutNode, type LayoutPath, layoutPanels, moveBoundary, type Share } from "./layout-rules.ts";
 
-/** The terminal's size in cells. */
+/** The page body's size in cells. */
 export interface TerminalSize {
   width: number;
   height: number;
@@ -23,16 +23,7 @@ export interface TerminalSize {
 export interface PageDef {
   label: string;
   layout: Arrangement;
-  /**
-   * Panel that Pi's viewport keys (PageUp / PageDown and the rest) scroll while the
-   * editor has the keys (in panel mode they scroll the selected panel). With a list,
-   * the first one in the current layout is used. Defaults to the transcript, then to
-   * the first panel that scrolls, then to the first panel.
-   */
-  primary?: string | string[];
-  /** Who has the keys when the user switches to the page (PageFocus). */
-  focus?: PageFocus;
-  /** The built-in layout (layout.ts) that `layout` is, with the sizes moved on it; none when the config's `pages` give the layout. */
+  /** The built-in layout (layout.ts) that `layout` is, with the sizes moved on it; none when the config's `tabs` give the layout. */
   builtIn?: Arrangement;
 }
 
@@ -71,7 +62,7 @@ class Divider implements Component {
   invalidate(): void {}
 }
 
-/** Smallest size a drag gives a part, and that the part taking the rest keeps. */
+/** A drag may not shrink either neighbour below this many cells. */
 const MIN_PART = 3;
 
 /**
@@ -133,109 +124,62 @@ export function setTopTitle(component: Component, title: TitleLine): void {
   topTitles.set(component, [title]);
 }
 
-/**
- * The sizes of the parts of one row or column. A part with a share gets that share of
- * the terminal's width (row) or height (column); the parts without one share what the
- * others leave equally, and the last of them takes what rounding leaves. With a share
- * for every part, the last part takes the rest. Pi's stacks hand spare space to several
- * growing entries unevenly, earlier entries first (pi-tui 1.4.0 components/stack.js
- * `distribute`, earendil-works/pi#10138), so only that last part grows, and the
- * others get a basis that follows their size whenever Pi lays the stack out.
- */
-class Split {
-  private readonly shares: Array<number | undefined>;
-  /** When Pi last laid this stack out (performance.now()); the stack on screen has the latest. */
-  laidOutAt = 0;
+/** A split receives the box allocated to it, not the terminal dimensions. */
+type Box = () => TerminalSize;
+type Axis = "leftToRight" | "topToBottom";
 
-  /** `at`: where the row or column is in its arrangement. */
+class Split {
+  laidOutAt = 0;
+  private cached?: { available: number; cells: number[] };
+
   constructor(
-    private readonly axis: "row" | "column",
-    shares: ReadonlyArray<number | undefined>,
+    private readonly axis: Axis,
+    private sizes: (Share | undefined)[],
+    private readonly box: Box,
     private readonly host: ScreenHost,
     private readonly at: LayoutPath,
     private readonly resized?: Resized,
-  ) {
-    this.shares = [...shares];
-    if (!this.shares.includes(undefined)) this.shares[this.shares.length - 1] = undefined;
+  ) {}
+
+  private measure({ width, height } = this.box()) {
+    const available = this.axis === "leftToRight" ? Math.max(0, width - this.sizes.length + 1) : height;
+    if (this.cached?.available !== available) this.cached = { available, cells: allocate(this.sizes, available) };
+    return this.cached;
   }
 
-  /** Whether a part has no share: it shares what the others leave. */
-  rest(part: number): boolean {
-    return this.shares[part] === undefined;
+  child(index: number): TerminalSize {
+    const box = this.box();
+    const size = this.measure(box).cells[index]!;
+    return this.axis === "leftToRight" ? { ...box, width: size } : { ...box, height: size };
   }
 
-  /** Whether a part is the one that grows: the last without a share. */
-  grows(part: number): boolean {
-    return this.shares.lastIndexOf(undefined) === part;
-  }
-
-  /** Cells of a part. */
-  size(part: number): number {
-    const share = this.shares[part];
-    if (share !== undefined) return cellsOf(share, this.dimension());
-    const space = this.dimension() - (this.axis === "row" ? this.shares.length - 1 : 0);
-    if (this.grows(part)) return this.shares.reduce<number>((left, _, other) => (other === part ? left : left - this.size(other)), space);
-    const sized = this.shares.reduce<number>((sum, other, index) => (other === undefined ? sum : sum + this.size(index)), 0);
-    return Math.max(MIN_PART, Math.floor((space - sized) / this.shares.filter((other) => other === undefined).length));
-  }
-
-  /**
-   * Make each part's entry read how it is sized now: the one that grows has no basis
-   * and grows, the others have their size. `entries` are the stack's entries: the parts
-   * in order, with a divider between two parts of a row. Getters, because Pi reads them
-   * on every layout, the terminal may have been resized since the last one, and a drag
-   * may have given the part that grew a share.
-   */
   follow(entries: ReadonlyArray<object>): void {
-    this.shares.forEach((_, part) => {
-      const entry = entries[this.axis === "row" ? part * 2 : part];
+    this.sizes.forEach((_, part) => {
+      const entry = entries[this.axis === "leftToRight" ? part * 2 : part];
       if (!entry) return;
-      const basis = () => {
-        this.laidOutAt = performance.now();
-        return this.grows(part) ? 0 : this.size(part);
-      };
       followEntry(entry, {
-        basis,
-        grow: () => (this.grows(part) ? 1 : 0),
-        minSize: () => (this.rest(part) ? MIN_PART : 1),
+        basis: () => {
+          this.laidOutAt = performance.now();
+          return this.measure().cells[part]!;
+        },
+        grow: () => 0,
+        minSize: () => 0,
       });
     });
   }
 
-  /**
-   * Mouse handling of the boundary after part `boundary` (a row's divider, or the
-   * title of a column's next part). Dragging shows where the boundary would go and
-   * leaves the layout alone; the release moves it, to a share that gives the part the
-   * cells it was dragged to (shortestShare), and tells `resized`. Changing a part's
-   * width makes Pi wrap the transcript's messages again, which takes time in
-   * proportion to the conversation, so the panels are laid out again once, not on
-   * every step.
-   *
-   * The part that moves is a neighbour of the boundary. The parts without a share on the
-   * other side take what it gives or takes, and those on its own side get the share of
-   * the cells they have, so that the boundary lands where it is dropped; a part without a
-   * share gets one so. Of the neighbours with such a part on the other side, the one with
-   * fewer on its own side moves (the one before the boundary when even).
-   */
+  /** Only the guide moves during a drag: rewrapping a long transcript on every step is expensive. */
   dividerMouse(boundary: number): (event: TuiMouseEvent) => TuiMouseEventResult | undefined {
-    let drag: { part: number; keep: number[]; sign: 1 | -1; from: number; start: number; size: number; guide: Guide } | undefined;
+    let drag: { from: number; delta: number; start: ReturnType<Split["measure"]>; guide: Guide } | undefined;
     return (event) => {
-      const at = this.axis === "row" ? event.screenX : event.screenY;
+      const horizontal = this.axis === "leftToRight";
+      const at = horizontal ? event.screenX : event.screenY;
       if (event.type === "press" && event.button === "left") {
-        const rests = this.shares.flatMap((share, index) => (share === undefined ? [index] : []));
-        const choices = [boundary, boundary + 1].flatMap((part) => {
-          const others = rests.filter((index) => index !== part);
-          const keep = others.filter((index) => (index <= boundary) === (part <= boundary));
-          return keep.length < others.length ? [{ part, keep }] : [];
-        });
-        // A Split always has a part without a share, so one of the neighbours has one on its other side.
-        const { part, keep } = choices.reduce((best, choice) => (choice.keep.length < best.keep.length ? choice : best));
-        const start = this.size(part);
-        const guide: Guide =
-          this.axis === "row"
-            ? { axis: "row", x: event.screenX, y: event.screenY - event.y, length: event.height }
-            : { axis: "column", x: event.screenX - event.x, y: event.screenY, length: event.width };
-        drag = { part, keep, sign: part === boundary ? 1 : -1, from: at, start, size: start, guide };
+        if (this.measure().available < this.sizes.length) return undefined;
+        const guide: Guide = horizontal
+          ? { axis: "row", x: event.screenX, y: event.screenY - event.y, length: event.height }
+          : { axis: "column", x: event.screenX - event.x, y: event.screenY, length: event.width };
+        drag = { from: at, start: this.measure(), delta: 0, guide };
         this.host.preview(guide, () => {
           drag = undefined;
           this.host.preview(undefined);
@@ -244,28 +188,21 @@ class Split {
       }
       if (!drag) return undefined;
       if (event.type === "drag") {
-        // Each other part without a share keeps MIN_PART cells besides the parts with one, those that keep theirs, and a row's rules.
-        const { part, keep } = drag;
-        const fixed = (index: number) => index !== part && (this.shares[index] !== undefined || keep.includes(index));
-        const others = this.shares.reduce<number>((sum, _, index) => (fixed(index) ? sum + this.size(index) : sum), 0);
-        const rests = this.shares.filter((_, index) => index !== part && !fixed(index)).length;
-        const largest = this.dimension() - others - (this.axis === "row" ? this.shares.length - 1 : 0) - MIN_PART * rests;
-        if (largest >= MIN_PART) {
-          drag.size = Math.max(MIN_PART, Math.min(largest, drag.start + drag.sign * (at - drag.from)));
-          const moved = drag.sign * (drag.size - drag.start);
-          const { guide } = drag;
-          this.host.preview(this.axis === "row" ? { ...guide, x: guide.x + moved } : { ...guide, y: guide.y + moved });
-        }
+        const { cells } = drag.start;
+        const low = Math.min(0, MIN_PART - cells[boundary]!);
+        const high = Math.max(0, cells[boundary + 1]! - MIN_PART);
+        drag.delta = Math.max(low, Math.min(high, at - drag.from));
+        const { guide, delta } = drag;
+        this.host.preview(horizontal ? { ...guide, x: guide.x + delta } : { ...guide, y: guide.y + delta });
         return { handled: true };
       }
       if (event.type === "release") {
-        const dimension = this.dimension();
-        // A terminal made smaller during the drag may leave no room for the size.
-        if (drag.size !== drag.start && drag.size < dimension) {
-          // Those that keep their size are measured before any share changes.
-          const sizes = [...drag.keep.map((part) => ({ part, size: shortestShare(this.size(part), dimension) })), { part: drag.part, size: shortestShare(drag.size, dimension) }];
-          for (const { part, size } of sizes) this.shares[part] = shareFraction(size);
-          this.resized?.(sizes.map(({ part, size }) => ({ path: [...this.at, this.axis, part], size })));
+        if (drag.delta && drag.start === this.measure()) {
+          const next = moveBoundary(this.sizes, drag.start.available, boundary, drag.delta);
+          const changes = next.flatMap((size, i) => size && size !== this.sizes[i] ? [{ path: [...this.at, this.axis, i], size }] : []);
+          this.sizes = next;
+          this.cached = undefined;
+          if (changes.length) this.resized?.(changes);
         }
         drag = undefined;
         this.host.preview(undefined);
@@ -273,11 +210,6 @@ class Split {
       }
       return undefined;
     };
-  }
-
-  private dimension(): number {
-    const terminal = this.host.size();
-    return this.axis === "row" ? terminal.width : terminal.height;
   }
 }
 
@@ -305,12 +237,6 @@ class SplitColumn extends VStack {
   }
 }
 
-/** The share a `size` asks for, as a fraction; undefined without `size` (config.ts drops one that is not a share). */
-function shareOf(node: LayoutNode): number | undefined {
-  if (typeof node === "string" || node.size === undefined) return undefined;
-  return shareFraction(node.size);
-}
-
 /** What a part that cannot be shown shows instead: its LayoutError's text. */
 export type Placeholder = (text: string) => Component;
 
@@ -330,27 +256,27 @@ function buildLayout(
   placeholder: Placeholder,
 ): { component: Component; ids: string[] } {
   const ids = layoutPanels(node);
-  const build = (n: LayoutNode, path: LayoutPath): Component => {
+  const build = (n: LayoutNode, path: LayoutPath, box: Box): Component => {
     if (typeof n === "string" || "panel" in n) return resolve(typeof n === "string" ? n : n.panel);
     if ("error" in n) return placeholder(n.error);
-    if ("row" in n) return split("row", n.row, path);
-    if ("column" in n) return split("column", n.column, path);
+    if ("leftToRight" in n) return split("leftToRight", n.leftToRight, path, box);
+    if ("topToBottom" in n) return split("topToBottom", n.topToBottom, path, box);
     throw new Error(`unknown layout node ${JSON.stringify(n)}`);
   };
-  const split = (axis: "row" | "column", parts: LayoutNode[], path: LayoutPath): Component => {
-    const sizes = new Split(axis, parts.map(shareOf), host, path, resized);
+  const split = (axis: Axis, parts: LayoutNode[], path: LayoutPath, box: Box): Component => {
+    const sizes = new Split(axis, parts.map(part => typeof part === "string" ? undefined : part.size), box, host, path, resized);
     const entries: StackEntry[] = [];
     parts.forEach((part, index) => {
-      if (axis === "row" && index > 0) {
+      if (axis === "leftToRight" && index > 0) {
         entries.push({ component: new Divider(theme, sizes.dividerMouse(index - 1)), basis: 1, grow: 0, shrink: 0, minSize: 1 });
       }
-      const component = build(part, [...path, axis, index]);
+      const component = build(part, [...path, axis, index], () => sizes.child(index));
       // Basis, grow and minSize follow the Split (Split.follow).
       entries.push({ component, shrink: 1 });
     });
-    return axis === "row" ? new SplitRow(entries, sizes) : new SplitColumn(entries, sizes);
+    return axis === "leftToRight" ? new SplitRow(entries, sizes) : new SplitColumn(entries, sizes);
   };
-  return { component: build(node, at), ids };
+  return { component: build(node, at, () => host.size()), ids };
 }
 
 export interface BuiltArrangement {

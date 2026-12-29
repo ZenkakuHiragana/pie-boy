@@ -488,7 +488,8 @@ registerPanel(NOW_PLAYING_PANEL, (env) => {
     activate: () => {},
     key: (data) => radioKey(env, data),
   };
-  return { ...panel, list };
+  // It plays what another panel chose: the keys start there.
+  return { ...panel, list, start: false };
 }, { own: RADIO_ACTIONS });
 
 /** The station or song the music comes from. */

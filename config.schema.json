@@ -8,39 +8,31 @@
     "$schema": {
       "type": "string"
     },
-    "stat": {
+    "features": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "radio": {
+          "type": "boolean",
+          "description": "The RADIO tab (default: true)."
+        },
+        "quest": {
+          "type": "boolean",
+          "description": "DATA > QUEST (default: false). Turning it on also asks the agent to keep your task list."
+        }
+      }
+    },
+    "vitals": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "art": {
-          "description": "STATUS artwork: 'auto' (default) shows custom images when available and the Pi logo otherwise. 'pixel-art' always shows the Pi logo. 'off' hides both.",
+          "description": "STAT > STATUS artwork: 'auto' (default) shows your images, as images when the terminal can show them, and the Pi logo otherwise. 'pixel-art' draws them, or the Pi logo, with text characters. 'off' shows no artwork.",
           "enum": [
             "auto",
             "pixel-art",
             "off"
           ]
-        },
-        "kitty": {
-          "description": "Use Kitty graphics for custom STATUS images when supported (default: true). Set to false to draw them with text characters instead.",
-          "type": "boolean"
-        }
-      }
-    },
-    "radio": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        }
-      }
-    },
-    "quest": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "type": "boolean"
         }
       }
     },
@@ -49,98 +41,98 @@
       "description": "Pie-Boy's keys. A key or a list of keys replaces an action's default keys, and [] removes them.",
       "propertyNames": {
         "enum": [
-          "pieBoy.tab.term",
-          "pieBoy.tab.stat",
-          "pieBoy.tab.inv",
-          "pieBoy.tab.data",
-          "pieBoy.tab.map",
-          "pieBoy.tab.radio",
-          "pieBoy.tab.next",
-          "pieBoy.tab.previous",
-          "pieBoy.page.next",
-          "pieBoy.page.previous",
-          "pieBoy.focus.toggle",
-          "pieBoy.panel.down",
-          "pieBoy.panel.up",
-          "pieBoy.panel.start",
-          "pieBoy.panel.end",
-          "pieBoy.panel.next",
-          "pieBoy.panel.previous",
-          "pieBoy.panel.activate",
-          "pieBoy.panel.maximize",
-          "pieBoy.radio.next",
-          "pieBoy.radio.volumeUp",
-          "pieBoy.radio.volumeDown",
-          "pieBoy.radio.deleteStation",
-          "pieBoy.radio.addPlaylist",
-          "pieBoy.models.toggleScope",
-          "pieBoy.tree.help",
-          "pieBoy.tree.previousBranch",
-          "pieBoy.tree.nextBranch",
-          "pieBoy.tree.here",
-          "pieBoy.context.previous",
-          "pieBoy.context.next",
-          "pieBoy.field.cancel",
-          "pieBoy.quest.complete"
+          "tab.term",
+          "tab.stat",
+          "tab.inv",
+          "tab.data",
+          "tab.map",
+          "tab.radio",
+          "tab.next",
+          "tab.previous",
+          "page.next",
+          "page.previous",
+          "focus.toggle",
+          "panel.down",
+          "panel.up",
+          "panel.start",
+          "panel.end",
+          "panel.next",
+          "panel.previous",
+          "panel.activate",
+          "panel.maximize",
+          "radio.next",
+          "radio.volumeUp",
+          "radio.volumeDown",
+          "radio.deleteStation",
+          "radio.addPlaylist",
+          "models.toggleScope",
+          "tree.help",
+          "tree.previousBranch",
+          "tree.nextBranch",
+          "tree.here",
+          "context.previous",
+          "context.next",
+          "field.cancel",
+          "quest.complete"
         ]
       },
       "properties": {
-        "pieBoy.tab.term": {
+        "tab.term": {
           "description": "Open TERM.",
           "default": "alt+1",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.tab.stat": {
+        "tab.stat": {
           "description": "Open STAT.",
           "default": "alt+2",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.tab.inv": {
+        "tab.inv": {
           "description": "Open INV.",
           "default": "alt+3",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.tab.data": {
+        "tab.data": {
           "description": "Open DATA.",
           "default": "alt+4",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.tab.map": {
+        "tab.map": {
           "description": "Open MAP.",
           "default": "alt+5",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.tab.radio": {
+        "tab.radio": {
           "description": "Open RADIO.",
           "default": "alt+6",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.tab.next": {
+        "tab.next": {
           "description": "Go to the next tab.",
           "default": "alt+j",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.tab.previous": {
+        "tab.previous": {
           "description": "Go to the previous tab.",
           "default": "alt+k",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.page.next": {
+        "page.next": {
           "description": "Go to the next inner tab.",
           "default": "alt+l",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.page.previous": {
+        "page.previous": {
           "description": "Go to the previous inner tab.",
           "default": "alt+h",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.focus.toggle": {
+        "focus.toggle": {
           "description": "Switch the keys between the chat input and the panels.",
           "default": "alt+o",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.panel.down": {
+        "panel.down": {
           "description": "Move down the selected panel's list, or scroll it down.",
           "default": [
             "down",
@@ -148,7 +140,7 @@
           ],
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.panel.up": {
+        "panel.up": {
           "description": "Move up the selected panel's list, or scroll it up.",
           "default": [
             "up",
@@ -156,42 +148,42 @@
           ],
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.panel.start": {
+        "panel.start": {
           "description": "Go to the first item of the selected panel, or its top.",
           "default": "home",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.panel.end": {
+        "panel.end": {
           "description": "Go to the last item of the selected panel, or its bottom.",
           "default": "end",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.panel.next": {
+        "panel.next": {
           "description": "Select the next panel.",
           "default": "tab",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.panel.previous": {
+        "panel.previous": {
           "description": "Select the previous panel.",
           "default": "shift+tab",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.panel.activate": {
+        "panel.activate": {
           "description": "Open the selected item.",
           "default": "enter",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.panel.maximize": {
+        "panel.maximize": {
           "description": "Maximize the selected panel, or restore it.",
           "default": "z",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.radio.next": {
+        "radio.next": {
           "description": "RADIO: play the next track.",
           "default": "n",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.radio.volumeUp": {
+        "radio.volumeUp": {
           "description": "RADIO: turn the volume up.",
           "default": [
             "+",
@@ -199,47 +191,47 @@
           ],
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.radio.volumeDown": {
+        "radio.volumeDown": {
           "description": "RADIO: turn the volume down.",
           "default": "-",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.radio.deleteStation": {
+        "radio.deleteStation": {
           "description": "RADIO > STATIONS: remove the selected station (press twice).",
           "default": "d",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.radio.addPlaylist": {
+        "radio.addPlaylist": {
           "description": "RADIO > SEARCH: add the selected playlist.",
           "default": "a",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.models.toggleScope": {
+        "models.toggleScope": {
           "description": "DATA > MODELS: show all models, or only the scoped ones.",
           "default": "s",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.tree.help": {
+        "tree.help": {
           "description": "MAP > TREE: list TREE's keys.",
           "default": "?",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.tree.previousBranch": {
+        "tree.previousBranch": {
           "description": "MAP > TREE: go to the previous fork.",
           "default": "[",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.tree.nextBranch": {
+        "tree.nextBranch": {
           "description": "MAP > TREE: go to the next fork.",
           "default": "]",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.tree.here": {
+        "tree.here": {
           "description": "MAP > TREE: go back to HERE.",
           "default": ".",
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.context.previous": {
+        "context.previous": {
           "description": "STAT > DETAIL: show the breakdown to the left (LOADOUT, CONTEXT, LAST INPUT).",
           "default": [
             "left",
@@ -247,7 +239,7 @@
           ],
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.context.next": {
+        "context.next": {
           "description": "STAT > DETAIL: show the breakdown to the right (LOADOUT, CONTEXT, LAST INPUT).",
           "default": [
             "right",
@@ -255,7 +247,7 @@
           ],
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.field.cancel": {
+        "field.cancel": {
           "description": "Stop typing in a text field (RADIO > SEARCH, MAP > TREE).",
           "default": [
             "escape",
@@ -263,7 +255,7 @@
           ],
           "$ref": "#/$defs/keys"
         },
-        "pieBoy.quest.complete": {
+        "quest.complete": {
           "description": "DATA > QUEST: complete the selected task.",
           "default": "x",
           "$ref": "#/$defs/keys"
@@ -278,7 +270,7 @@
       "propertyNames": {
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
       },
-      "description": "Programs to run in terminal panels; each is the panel term:<name>.",
+      "description": "Programs to run in terminal panels; each is the panel terminal:<name>.",
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
@@ -310,58 +302,160 @@
         }
       }
     },
-    "pages": {
-      "type": "array",
-      "description": "Inner tabs to add, or to replace by label.",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "tab",
-          "label"
-        ],
-        "properties": {
-          "tab": {
-            "enum": [
-              "TERM",
-              "STAT",
-              "INV",
-              "DATA",
-              "MAP",
-              "RADIO"
-            ],
-            "description": "The tab the inner tab is on."
+    "tabs": {
+      "type": "object",
+      "description": "Use an existing inner tab name to replace its layout. New inner tabs follow the built-in tabs in the order written.",
+      "propertyNames": {
+        "enum": [
+          "TERM",
+          "STAT",
+          "INV",
+          "DATA",
+          "MAP",
+          "RADIO"
+        ]
+      },
+      "properties": {
+        "TERM": {
+          "type": "object",
+          "description": "Inner tabs of TERM: CHAT, LOG, or a new name to add one.",
+          "propertyNames": {
+            "minLength": 1
           },
-          "label": {
-            "type": "string",
-            "minLength": 1,
-            "description": "The inner tab's name. An entry with the label of an existing inner tab replaces it; otherwise it adds one."
+          "properties": {
+            "CHAT": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of TERM > CHAT."
+            },
+            "LOG": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of TERM > LOG."
+            }
           },
-          "layout": {
-            "$ref": "#/$defs/arrangement",
-            "description": "The panels the inner tab shows: a panel, a row or column of parts, or a wide and a narrow layout chosen by minWidth."
+          "additionalProperties": {
+            "$ref": "#/$defs/page",
+            "description": "A new inner tab of TERM, after the last."
+          }
+        },
+        "STAT": {
+          "type": "object",
+          "description": "Inner tabs of STAT: STATUS, DETAIL, EFFECTS, or a new name to add one.",
+          "propertyNames": {
+            "minLength": 1
           },
-          "focus": {
-            "enum": [
-              "editor",
-              "panels"
-            ],
-            "description": "Who has the keys when you switch to the inner tab."
+          "properties": {
+            "STATUS": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of STAT > STATUS."
+            },
+            "DETAIL": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of STAT > DETAIL."
+            },
+            "EFFECTS": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of STAT > EFFECTS."
+            }
           },
-          "primary": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/panel"
-              },
-              {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                  "$ref": "#/$defs/panel"
-                }
-              }
-            ],
-            "description": "The panel Pi's scrolling keys scroll while you type; with a list, the first one on screen."
+          "additionalProperties": {
+            "$ref": "#/$defs/page",
+            "description": "A new inner tab of STAT, after the last."
+          }
+        },
+        "INV": {
+          "type": "object",
+          "description": "Inner tabs of INV: PROMPT, TOOLS, SKILLS, or a new name to add one.",
+          "propertyNames": {
+            "minLength": 1
+          },
+          "properties": {
+            "PROMPT": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of INV > PROMPT."
+            },
+            "TOOLS": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of INV > TOOLS."
+            },
+            "SKILLS": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of INV > SKILLS."
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/page",
+            "description": "A new inner tab of INV, after the last."
+          }
+        },
+        "DATA": {
+          "type": "object",
+          "description": "Inner tabs of DATA: QUEST, MODELS, EXTENSIONS, or a new name to add one.",
+          "propertyNames": {
+            "minLength": 1
+          },
+          "properties": {
+            "QUEST": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of DATA > QUEST."
+            },
+            "MODELS": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of DATA > MODELS."
+            },
+            "EXTENSIONS": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of DATA > EXTENSIONS."
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/page",
+            "description": "A new inner tab of DATA, after the last."
+          }
+        },
+        "MAP": {
+          "type": "object",
+          "description": "Inner tabs of MAP: TREE, SESSIONS, or a new name to add one.",
+          "propertyNames": {
+            "minLength": 1
+          },
+          "properties": {
+            "TREE": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of MAP > TREE."
+            },
+            "SESSIONS": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of MAP > SESSIONS."
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/page",
+            "description": "A new inner tab of MAP, after the last."
+          }
+        },
+        "RADIO": {
+          "type": "object",
+          "description": "Inner tabs of RADIO: STATIONS, SEARCH, OUTPUT, or a new name to add one.",
+          "propertyNames": {
+            "minLength": 1
+          },
+          "properties": {
+            "STATIONS": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of RADIO > STATIONS."
+            },
+            "SEARCH": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of RADIO > SEARCH."
+            },
+            "OUTPUT": {
+              "$ref": "#/$defs/page",
+              "description": "Replace the layout of RADIO > OUTPUT."
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/page",
+            "description": "A new inner tab of RADIO, after the last."
           }
         }
       }
@@ -409,7 +503,7 @@
         },
         {
           "type": "string",
-          "pattern": "^term:[A-Za-z0-9][A-Za-z0-9_-]*$"
+          "pattern": "^terminal:[A-Za-z0-9][A-Za-z0-9_-]*$"
         }
       ]
     },
@@ -432,7 +526,7 @@
             "size": {
               "type": "string",
               "pattern": "^0*(?:[1-9][0-9]?(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)%$",
-              "description": "A share of the terminal's width (in a row) or height (in a column), between 0% and 100%, such as \"30%\". Moving the boundary with the mouse writes the new share here."
+              "description": "A share of the space its parent has for its parts: the width in leftToRight, the height in topToBottom. More than 0% and less than 100%, such as \"30%\". If every part has a size, they add up to 100%, give or take rounding; otherwise they add up to less, and the parts without one share the rest. Moving the boundary with the mouse writes the new shares here."
             }
           }
         },
@@ -440,21 +534,21 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "row"
+            "leftToRight"
           ],
           "properties": {
-            "row": {
+            "leftToRight": {
               "type": "array",
               "minItems": 1,
               "items": {
                 "$ref": "#/$defs/node"
               },
-              "description": "Parts side by side. Parts without a size share what the others leave equally; if every part has one, the last takes the rest."
+              "description": "Parts side by side, from left to right."
             },
             "size": {
               "type": "string",
               "pattern": "^0*(?:[1-9][0-9]?(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)%$",
-              "description": "A share of the terminal's width (in a row) or height (in a column), between 0% and 100%, such as \"30%\". Moving the boundary with the mouse writes the new share here."
+              "description": "A share of the space its parent has for its parts: the width in leftToRight, the height in topToBottom. More than 0% and less than 100%, such as \"30%\". If every part has a size, they add up to 100%, give or take rounding; otherwise they add up to less, and the parts without one share the rest. Moving the boundary with the mouse writes the new shares here."
             }
           }
         },
@@ -462,21 +556,21 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "column"
+            "topToBottom"
           ],
           "properties": {
-            "column": {
+            "topToBottom": {
               "type": "array",
               "minItems": 1,
               "items": {
                 "$ref": "#/$defs/node"
               },
-              "description": "Parts stacked top to bottom. Parts without a size share what the others leave equally; if every part has one, the last takes the rest."
+              "description": "Parts stacked from top to bottom."
             },
             "size": {
               "type": "string",
               "pattern": "^0*(?:[1-9][0-9]?(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)%$",
-              "description": "A share of the terminal's width (in a row) or height (in a column), between 0% and 100%, such as \"30%\". Moving the boundary with the mouse writes the new share here."
+              "description": "A share of the space its parent has for its parts: the width in leftToRight, the height in topToBottom. More than 0% and less than 100%, such as \"30%\". If every part has a size, they add up to 100%, give or take rounding; otherwise they add up to less, and the parts without one share the rest. Moving the boundary with the mouse writes the new shares here."
             }
           }
         }
@@ -512,6 +606,16 @@
           }
         }
       ]
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "layout": {
+          "$ref": "#/$defs/arrangement",
+          "description": "The panels the inner tab shows: a panel, parts from left to right or from top to bottom, or a wide and a narrow layout chosen by minWidth."
+        }
+      }
     },
     "keys": {
       "anyOf": [

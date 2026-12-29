@@ -1,18 +1,18 @@
 /**
- * What a page layout is (layout.ts, the config's `pages`), apart from the builder
+ * What a page layout is (layout.ts, the config's `tabs`), apart from the builder
  * (screen/layout.ts) so that config.ts reads the config's layouts while pie-boy
  * loads, without loading the builder.
  */
 
-/** A share of the terminal's width (for a node in a row) or height (in a column), such as "30%". */
+/** A share of the parent's usable width (for a node in a row) or height (in a column), such as "30%". */
 export type Share = `${number}%`;
 
 /** Layout description. A string is a panel id. */
 export type LayoutNode =
   | string
   | { panel: string; size?: Share }
-  | { row: LayoutNode[]; size?: Share }
-  | { column: LayoutNode[]; size?: Share }
+  | { leftToRight: LayoutNode[]; size?: Share }
+  | { topToBottom: LayoutNode[]; size?: Share }
   | LayoutError;
 
 /**
@@ -25,37 +25,11 @@ export interface LayoutError {
   size?: Share;
 }
 
-/**
- * Who has the keys when the user switches to a page: the editor, or the panels
- * (panel mode). Without it, the editor on a page that shows the transcript, else the panels.
- */
-export type PageFocus = "editor" | "panels";
-
 /** A layout, or two layouts chosen by the terminal width. */
 export type Arrangement = LayoutNode | { minWidth: number; wide: LayoutNode; narrow: LayoutNode };
 
-/** Where a node is in an arrangement, as keys and indexes from its top: ["wide", "row", 1]. */
+/** Where a node is in an arrangement, as keys and indexes from its top: ["wide", "leftToRight", 1]. */
 export type LayoutPath = Array<string | number>;
-
-/** The cells a part with `share` (a fraction) of `dimension` cells gets: rounded, at least one. */
-export function cellsOf(share: number, dimension: number): number {
-  return Math.max(1, Math.round(share * dimension));
-}
-
-/**
- * The share of `dimension` cells that gives a part `cells` cells (cellsOf), with as
- * few decimals as can: "30%" for 71 of 237 cells,
- * "30.5%" for 61 of 200. One decimal is enough up to 1000 cells. `cells` is more than
- * zero and less than `dimension`.
- */
-export function shortestShare(cells: number, dimension: number): Share {
-  const exact = (cells / dimension) * 100;
-  for (let digits = 0; digits < 10; digits++) {
-    const percent = Number(exact.toFixed(digits));
-    if (percent > 0 && percent < 100 && cellsOf(percent / 100, dimension) === cells) return `${percent}%`;
-  }
-  return `${exact}%`;
-}
 
 /** A `size` as a fraction. Throws when it is not a share between 0% and 100%. */
 export function shareFraction(size: string): number {
@@ -70,8 +44,8 @@ export function shareFraction(size: string): number {
  * or column's parts are visited before it.
  */
 export function mapLayout(node: LayoutNode, visit: (part: LayoutNode) => LayoutNode): LayoutNode {
-  if (typeof node === "object" && "row" in node) return visit({ ...node, row: node.row.map((part) => mapLayout(part, visit)) });
-  if (typeof node === "object" && "column" in node) return visit({ ...node, column: node.column.map((part) => mapLayout(part, visit)) });
+  if (typeof node === "object" && "leftToRight" in node) return visit({ ...node, leftToRight: node.leftToRight.map((part) => mapLayout(part, visit)) });
+  if (typeof node === "object" && "topToBottom" in node) return visit({ ...node, topToBottom: node.topToBottom.map((part) => mapLayout(part, visit)) });
   return visit(node);
 }
 
@@ -98,4 +72,100 @@ export function arrangementPanels(arrangement: Arrangement): string[] {
   return typeof arrangement === "object" && "minWidth" in arrangement
     ? [...layoutPanels(arrangement.wide), ...layoutPanels(arrangement.narrow)]
     : layoutPanels(arrangement);
+}
+
+/** Accept rounded totals only when normalizing them still explains every written digit. */
+export function shareProblem(parts: readonly LayoutNode[]): string | undefined {
+  return totalProblem(parts.map(part => typeof part === "string" ? undefined : part.size));
+}
+
+function totalProblem(parts: readonly (Share | undefined)[]): string | undefined {
+  const sizes = parts.filter(size => size !== undefined);
+  const total = sizes.reduce((sum, size) => sum + shareFraction(size), 0);
+  const epsilon = Number.EPSILON * parts.length;
+  if (sizes.length < parts.length) return total < 1 - epsilon ? undefined : "sizes must leave room for unsized parts";
+  if (Math.abs(total - 1) <= epsilon) return undefined;
+  for (const size of sizes) {
+    const digits = size.slice(0, -1).split(".")[1]?.length ?? 0;
+    const percent = shareFraction(size) * 100;
+    if (Math.abs(percent / total - percent) > 0.5 * 10 ** -digits) return "sizes must add up to 100%";
+  }
+  return undefined;
+}
+
+export function fractions(sizes: readonly (Share | undefined)[]): number[] {
+  const values = sizes.map(size => size && shareFraction(size));
+  const total = values.reduce<number>((sum, value) => sum + (value ?? 0), 0);
+  const free = values.filter(value => value === undefined).length;
+  return values.map(value => free ? (value ?? (1 - total) / free) : value! / total);
+}
+
+/** Round boundaries rather than individual widths so rounding never creates a gap. */
+export function allocate(sizes: readonly (Share | undefined)[], available: number): number[] {
+  let end = 0;
+  let used = 0;
+  return fractions(sizes).map((fraction, index) => {
+    end += fraction;
+    const remaining = sizes.length - index - 1;
+    const limit = available < sizes.length ? Math.min(available, used + 1) : available - remaining;
+    const next = remaining === 0 ? available : Math.min(limit, Math.max(used + 1, Math.round(end * available + 1e-9)));
+    const cells = next - used;
+    used = next;
+    return cells;
+  });
+}
+
+/**
+ * Keep the other shares (including omissions) whenever the two neighbours
+ * can express the new split. A single omitted neighbour can still take the
+ * rest; with several omissions, moving one usually gives it an explicit size.
+ */
+export function moveBoundary(sizes: readonly (Share | undefined)[], available: number, before: number, delta: number): (Share | undefined)[] {
+  const after = before + 1;
+  const wanted = allocate(sizes, available);
+  wanted[before] += delta;
+  wanted[after] -= delta;
+  const matches = (candidate: (Share | undefined)[]) =>
+    !totalProblem(candidate) &&
+    allocate(candidate, available).every((cells, i) => cells === wanted[i]);
+
+  const shares = fractions(sizes);
+  const free = sizes.filter(size => !size).length;
+  const implicit = free === 1 ? sizes.indexOf(undefined) : free === 2 && !sizes[before] && !sizes[after] ? after : -1;
+  // The old boundary may be clamped to leave one cell for each part.
+  // Aim for the dropped cell itself, not an offset from the unclamped boundary.
+  const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+  const edge = sum(wanted.slice(0, after)) / available;
+  const left = edge - sum(shares.slice(0, before));
+  const right = shares[before]! + shares[after]! - left;
+  const percent = (value: number, digits: number): Share => `${Number((100 * value).toFixed(digits))}%`;
+  for (let digits = 0; digits <= 10; digits++) {
+    const next = sizes.slice();
+    if (before !== implicit) next[before] = percent(left, digits);
+    if (after !== implicit) next[after] = percent(right, digits);
+    if (next.some(size => size && !(parseFloat(size) > 0 && parseFloat(size) < 100))) continue;
+    if (matches(next)) return next;
+  }
+
+  // A rounded total may require more digits in all shares. Preserve the
+  // proportions of the other parts instead of freezing their rounded cells.
+  if (left > 0 && right > 0) {
+    shares[before] = left;
+    shares[after] = right;
+    const precise = shares.map(value => percent(value, 10));
+    if (precise.every(size => parseFloat(size) > 0 && parseFloat(size) < 100) && matches(precise)) return precise;
+  }
+
+  // Clamping may leave the original pair too small for the new boundary.
+  // Encode the measured boundaries together in that case, not independently.
+  let end = 0;
+  let previous = 0;
+  const scale = 1e10;
+  return wanted.map<Share>(cells => {
+    end += cells;
+    const edge = Math.round(end / available * scale);
+    const size = (edge - previous) / (scale / 100);
+    previous = edge;
+    return `${size}%`;
+  });
 }

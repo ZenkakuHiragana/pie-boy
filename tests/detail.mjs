@@ -115,7 +115,8 @@ export default async function detail() {
   const use = keyUse(tabs, panelActions);
   assert.deepEqual(Object.entries(use.own).find(([where]) => where.startsWith('in context'))?.[1], ['pieBoy.context.previous', 'pieBoy.context.next']);
   assert.deepEqual(keyProblems(createKeybindings(), use), []);
-  assert.ok(keyProblems(createKeybindings({ 'pieBoy.context.next': 'j' }), use).some((problem) => problem.includes('pieBoy.context.next')));
+  // The problem names the actions as the config does, without pieBoy.
+  assert.deepEqual(keyProblems(createKeybindings({ 'pieBoy.context.next': 'j' }), use), ['keybindings: panel.down and context.next both use j in context (STAT › DETAIL); only one of them works']);
 
   // Entering a page counts; selecting or maximizing a panel, or the page shown again, does not.
   const pages = createPages([{ label: 'TERM', pages: [{ label: 'CHAT', layout: 'a' }] }, { label: 'STAT', pages: [{ label: 'STATUS', layout: 'b' }, { label: 'DETAIL', layout: 'context' }] }],
@@ -134,7 +135,7 @@ export default async function detail() {
   const shell = {
     tabs: [{ label: 'STAT' }], keys: createKeybindings(), tabsShown: () => true, editorFocused: () => true, panelMode: () => true,
     setPanelMode() {}, focusedId: () => 'context', handleFor: () => panel, visiblePanels: () => ['context'], focusPanel() {},
-    primaryPanel: () => 'context', editorMenuOpen: () => false, requestRender() {}, ignoreTyping() {}, toggleMaximized() {},
+    editorMenuOpen: () => false, requestRender() {}, ignoreTyping() {}, toggleMaximized() {},
   };
   setupInput(pi, shell);
   let listener;

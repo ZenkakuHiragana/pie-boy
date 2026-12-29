@@ -1,6 +1,7 @@
 // The selection rules of the tabbed screen, through the Shell's own operations: which
-// page is shown, whether the panels or Pi's editor have the keys, which panel the keys
-// act on and which one Pi's viewport keys scroll, kept per page.
+// page is shown, whether the panels or Pi's editor have the keys and which panel the
+// keys act on, kept per page; and that Pi's own scrolling, which the editor's keys and a
+// stray wheel do, moves only a conversation on screen.
 import assert from 'node:assert/strict';
 import { load, piScreen, plain, theme, themes, tui } from './support.mjs';
 
@@ -23,13 +24,25 @@ export default async function () {
     }, () => []);
     return { ...framed(panelEnv.theme, () => 'LIST', lines, 'top', () => panelEnv.focused('pageslist')), list };
   });
-  registerPanel('pagesscroll', (panelEnv) => framed(panelEnv.theme, () => 'SCROLL', new tui.Text('scroll'), 'top', () => false));
+  const tall = (word) => new tui.Text(Array.from({ length: 80 }, (_, i) => `${word} ${i}`).join('\n'), 0, 0);
+  registerPanel('pagesscroll', (panelEnv) => framed(panelEnv.theme, () => 'SCROLL', tall('scroll'), 'top', () => false));
   registerPanel('pagesplain', (panelEnv) => framed(panelEnv.theme, () => 'PLAIN', new tui.Text('plain'), 'none', () => false));
+  // A list that shows what another panel chose, as NOW PLAYING and QUEST DETAIL do.
+  registerPanel('pagesfollow', (panelEnv) => ({
+    ...framed(panelEnv.theme, () => 'FOLLOW', new tui.Text('follow'), 'none', () => false),
+    list: { move() {}, scroll() {}, toStart() {}, toEnd() {}, activate() {} },
+    start: false,
+  }));
+  registerPanel('pagesterm', (panelEnv) => ({
+    ...framed(panelEnv.theme, () => 'TERM', new tui.Text('$'), 'none', () => false),
+    terminal: { input() {} },
+  }));
   themes.setThemeInstance(theme);
 
   const terminal = { columns: 160, rows: 30, write() {}, hideCursor() {}, showCursor() {}, stop() {} };
   // Shaped as Pi's, and given to the editor factory as Pi does: through its Proxy.
-  const { screen, ui, editorContainer } = await piScreen(terminal);
+  const { screen, ui, editorContainer, chat } = await piScreen(terminal);
+  chat.addChild(tall('said'));
   const handlers = new Map();
   let resolveRenderers;
   const pi = {
@@ -52,11 +65,15 @@ export default async function () {
   const emit = (name, event = {}) => { for (const fn of handlers.get(name) ?? []) fn(event, ctx); };
   const shell = createShell(pi, [
     { label: 'ONE', pages: [
-      { label: 'CHAT', layout: { row: [{ panel: 'transcript', size: '50%' }, 'pageslist'] } },
-      { label: 'WORK', layout: { row: [{ panel: 'pagesplain', size: '30%' }, { panel: 'pagesscroll', size: '30%' }, 'pageslist'] }, primary: ['pagesgone', 'pagesplain'] },
+      { label: 'CHAT', layout: { leftToRight: [{ panel: 'transcript', size: '50%' }, 'pageslist'] } },
+      { label: 'WORK', layout: { leftToRight: [{ panel: 'pagesplain', size: '30%' }, { panel: 'pagesscroll', size: '30%' }, 'pageslist'] } },
     ] },
-    { label: 'TWO', pages: [{ label: 'TWO', layout: { column: [{ panel: 'pagesplain', size: '50%' }, 'pagesscroll'] } }] },
+    { label: 'TWO', pages: [{ label: 'TWO', layout: { topToBottom: [{ panel: 'pagesplain', size: '50%' }, 'pagesscroll'] } }] },
     { label: 'THREE', pages: [{ label: 'THREE', layout: 'pagesplain' }] },
+    { label: 'FOUR', pages: [
+      { label: 'SHELL', layout: { leftToRight: ['transcript', 'pagesterm'] } },
+      { label: 'PLAYER', layout: { leftToRight: ['pagesfollow', 'pagesplain', 'pageslist'] } },
+    ] },
   ]);
   // After /reload the previous instance carried the tabs over, and Pi draws tool calls
   // before session_start: they are hidden from the transcript already.
@@ -70,12 +87,11 @@ export default async function () {
   const drawn = () => { screen.renderNow(); return screen.getScreenLines().map(plain).join('\n'); };
   shell.features.onShownChange(() => told.push(shell.visiblePanels().join()));
   try {
-    // A page with the conversation: Pi's editor has the keys. Pi's viewport keys scroll
-    // the conversation; the panel keys act on the first list.
+    // A page with the conversation: Pi's editor has the keys; the panel keys act on the
+    // list, where the user starts from, though the conversation comes first.
     assert.equal(shell.tabsShown(), true);
     assert.deepEqual(shell.visiblePanels(), ['transcript', 'pageslist']);
     assert.equal(shell.panelMode(), false);
-    assert.equal(shell.primaryPanel(), 'transcript');
     assert.equal(shell.focusedId(), 'pageslist');
     assert.equal(shell.features.shows('pageslist'), true);
     assert.equal(shell.features.shows('pagesscroll'), false);
@@ -90,11 +106,9 @@ export default async function () {
     shell.stepPage(1);
     assert.deepEqual(told.at(-1), 'pagesplain,pagesscroll,pageslist');
 
-    // A page without the conversation: the panels have the keys. The first of the
-    // page's primary panels on screen is scrolled, though another one scrolls; the
-    // keys act on the first list until a panel is selected.
+    // A page without the conversation: the panels have the keys. They act on the list,
+    // though two panels come before it, until a panel is selected.
     assert.equal(shell.panelMode(), true);
-    assert.equal(shell.primaryPanel(), 'pagesplain');
     assert.equal(shell.focusedId(), 'pageslist');
     shell.focusPanel('pagesplain');
     assert.equal(shell.focusedId(), 'pagesplain');
@@ -110,22 +124,41 @@ export default async function () {
     assert.equal(shell.panelMode(), true);
     shell.setPanelMode(false);
 
-    // No primary panel and no list: the first panel that scrolls, for both.
+    // No panel to start from: the first one, though the second one scrolls.
     shell.stepTab(1);
     assert.deepEqual(shell.visiblePanels(), ['pagesplain', 'pagesscroll']);
     assert.equal(shell.panelMode(), true);
-    assert.equal(shell.primaryPanel(), 'pagesscroll');
-    assert.equal(shell.focusedId(), 'pagesscroll');
-    // Nothing scrolls: the first panel.
-    shell.selectTab(2);
-    assert.equal(shell.primaryPanel(), 'pagesplain');
     assert.equal(shell.focusedId(), 'pagesplain');
+    shell.selectTab(2);
+    assert.equal(shell.focusedId(), 'pagesplain');
+
+    // The conversation beside a terminal: Pi's editor has the keys, and the panel keys
+    // go to the terminal.
+    shell.selectTab(3);
+    assert.equal(shell.panelMode(), false);
+    assert.equal(shell.focusedId(), 'pagesterm');
+    // A list that only shows what another panel chose is passed over for one to start
+    // from, after a panel without a list too.
+    shell.stepPage(1);
+    assert.equal(shell.panelMode(), true);
+    assert.equal(shell.focusedId(), 'pageslist');
+    // A page with nothing to start from: the first panel, a list that follows included.
+    shell.toggleMaximized();
+    assert.deepEqual(shell.visiblePanels(), ['pageslist']);
+    shell.toggleMaximized();
+    shell.focusPanel('pagesfollow');
+    assert.equal(shell.focusedId(), 'pagesfollow');
+    shell.stepPage(1);
+    shell.stepPage(1);
+    assert.equal(shell.focusedId(), 'pagesfollow', 'the selection is kept for the page');
+    shell.selectTab(2);
 
     // An index out of range is ignored; steps wrap around. A tab keeps its page, and a
     // page its selected panel.
+    shell.selectTab(3);
     shell.selectTab(9);
     shell.selectTab(-1);
-    assert.deepEqual(shell.visiblePanels(), ['pagesplain']);
+    assert.deepEqual(shell.visiblePanels(), ['pagesfollow', 'pagesplain', 'pageslist']);
     shell.stepTab(1);
     assert.deepEqual(shell.visiblePanels(), ['pagesplain', 'pagesscroll', 'pageslist']);
     assert.equal(shell.focusedId(), 'pagesplain');
@@ -133,7 +166,7 @@ export default async function () {
     assert.deepEqual(shell.visiblePanels(), ['transcript', 'pageslist']);
     assert.equal(shell.panelMode(), false);
     shell.stepTab(-1);
-    assert.deepEqual(shell.visiblePanels(), ['pagesplain']);
+    assert.deepEqual(shell.visiblePanels(), ['pagesfollow', 'pagesplain', 'pageslist']);
     shell.selectTab(0);
 
     // Maximizing shows the selected panel only and keeps who has the keys (here Pi's
@@ -146,7 +179,6 @@ export default async function () {
     assert.doesNotMatch(drawn(), /TRANSCRIPT/);
     assert.match(drawn(), /LIST/);
     assert.equal(shell.panelMode(), false);
-    assert.equal(shell.primaryPanel(), 'pageslist');
     shell.stepPage(1);
     assert.deepEqual(shell.visiblePanels(), ['pagesplain', 'pagesscroll', 'pageslist']);
     shell.stepPage(1);
@@ -155,6 +187,41 @@ export default async function () {
     assert.deepEqual(shell.visiblePanels(), ['transcript', 'pageslist']);
     assert.match(drawn(), /TRANSCRIPT/);
     assert.deepEqual(told, ['pageslist', 'pagesplain,pagesscroll,pageslist', 'pageslist', 'transcript,pageslist']);
+
+    // While the editor has the keys, Pi's viewport keys are Pi's: they scroll the
+    // conversation, as a wheel does that nothing under the pointer takes. On a page
+    // without the conversation they move neither the conversation out of sight nor a
+    // panel in its place.
+    const said = shell.handleFor('transcript').scroll;
+    const scrolling = shell.handleFor('pagesscroll').scroll;
+    const send = (data) => { screen.handleTerminalInput(data); return drawn(); };
+    const wheel = (button, [x, y]) => send(`\x1b[<${button};${x + 1};${y + 1}M`);
+    const PI_SCROLLS = { pageUp: '\x1b[5~', pageDown: '\x1b[6~', top: '\x1b[1;5H', bottom: '\x1b[1;5F', previousPrompt: '\x1b[1;5A' };
+    const bottom = said.scrollTop;
+    assert.ok(bottom > 0, 'the conversation is longer than its view');
+    shell.stepPage(1);
+    shell.setPanelMode(false);
+    const lines = drawn().split('\n');
+    const row = lines.findIndex((line) => line.includes('plain'));
+    const plainAt = [lines[row].indexOf('plain'), row];
+    for (const [name, key] of Object.entries(PI_SCROLLS)) {
+      send(key);
+      assert.equal(said.scrollTop, bottom, name + ' leaves the conversation out of sight where it was');
+      assert.equal(scrolling.scrollTop, 0, name + ' leaves the panel that scrolls where it was');
+    }
+    for (const button of [64, 65, 64]) {
+      wheel(button, plainAt);
+      assert.equal(said.scrollTop, bottom, 'a wheel on a panel that does not scroll leaves the conversation');
+      assert.equal(scrolling.scrollTop, 0, 'and the panel beside it');
+    }
+    // The control: where the conversation is shown, the same key scrolls it.
+    shell.stepPage(1);
+    assert.equal(shell.panelMode(), false);
+    drawn();
+    send(PI_SCROLLS.pageUp);
+    assert.ok(said.scrollTop < bottom, 'Pi pages up the conversation on screen');
+    send(PI_SCROLLS.bottom);
+    assert.equal(said.scrollTop, bottom);
 
     // The agent finishing while the conversation is not shown asks for attention: the
     // tabs and pages that would show it blink, until one of them is shown.
