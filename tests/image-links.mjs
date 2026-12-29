@@ -179,6 +179,27 @@ async function shrinking() {
     assert.match(draw('m0.png', 20)[0], /\[Image: /);
     await until(before + many + 1);
 
+    // Resize before the first worker can finish. Only the running job and the final
+    // size of big.png need workers: at 50 columns m1.png fits without shrinking.
+    let workers = 0;
+    const started = () => { workers++; };
+    process.on('worker', started);
+    try {
+      const previous = invalidations;
+      draw('big.png', 30);
+      draw('m1.png', 20);
+      draw('m1.png', 50);
+      draw('big.png', 40);
+      draw('big.png', 50);
+      draw('big.png', 60);
+      await until(previous + 1);
+      assert.deepEqual(await size(sent(draw('big.png', 60))), [580, 290]);
+      assert.deepEqual(await size(sent(draw('m1.png', 50))), [400, 200]);
+      assert.equal(workers, 2, 'superseded widths must not start workers');
+    } finally {
+      process.off('worker', started);
+    }
+
     // An image whose pixels would take too much memory to decode is sent as it is, at once,
     // for the terminal to scale: a PNG header of 10 000 x 10 000 pixels in a few bytes.
     const header = Buffer.alloc(33);

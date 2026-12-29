@@ -112,6 +112,7 @@ export function setupImages(pi: ExtensionAPI, env: FeatureEnv): void {
     const mimeType = imageType(path);
     if (!mimeType) return undefined;
     let entry: Entry;
+    let job: Job | undefined;
     try {
       const data = readFileSync(path).toString("base64");
       const dimensions = getImageDimensions(data, mimeType);
@@ -121,7 +122,7 @@ export function setupImages(pi: ExtensionAPI, env: FeatureEnv): void {
         const type = protocol !== "kitty" && mimeType === "image/jpeg" ? mimeType : "image/png";
         const shown: Entry = { view, lines: placeholder(dimensions, box, mimeType, path, width, muted) };
         entry = shown;
-        shrinker.add({
+        job = {
           file: path,
           box,
           mimeType: type,
@@ -138,14 +139,15 @@ export function setupImages(pi: ExtensionAPI, env: FeatureEnv): void {
             }
             env.invalidate();
           },
-        });
+        };
       } else {
         entry = { view, lines: draw(data, mimeType, path, width) };
       }
+      if (entry.lines.length === 0) return undefined;
+      shrinker.replace(key, job);
     } catch {
       return undefined;
     }
-    if (entry.lines.length === 0) return undefined;
     cache.set(key, entry);
     return entry.lines;
   };
@@ -196,15 +198,17 @@ function placeholder(dimensions: ImageDimensions, box: ImageDimensions, mimeType
  * works (stopping one inside its decoder can take Pi down): what is no longer wanted is
  * left out of the queue, and a result no longer wanted is dropped by its job.
  */
-function createShrinker(): { add: (job: Job) => void; clear: () => void } {
-  let queue: Job[] = [];
+function createShrinker(): { replace: (key: string, job: Job | undefined) => void; clear: () => void } {
+  const queue = new Map<string, Job>();
   let running = false;
   const next = () => {
-    const job = queue.shift();
-    if (!job) {
+    const first = queue.entries().next();
+    if (first.done) {
       running = false;
       return;
     }
+    const [key, job] = first.value;
+    queue.delete(key);
     running = true;
     void shrink(job.file, job.box, job.mimeType).then((shrunk) => {
       job.done(shrunk);
@@ -212,12 +216,15 @@ function createShrinker(): { add: (job: Job) => void; clear: () => void } {
     });
   };
   return {
-    add: (job) => {
-      queue.push(job);
+    replace: (key, job) => {
+      // Match the cache: only the latest view can use a result. It may now fit as is.
+      queue.delete(key);
+      if (!job) return;
+      queue.set(key, job);
       if (!running) next();
     },
     clear: () => {
-      queue = [];
+      queue.clear();
     },
   };
 }
