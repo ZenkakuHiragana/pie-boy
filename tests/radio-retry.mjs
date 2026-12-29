@@ -2,6 +2,7 @@
 // cannot be decoded is an error. A source that keeps failing is tried again after a wait
 // that doubles with each error in a row, and starts from the shortest again once stopped
 // or once a track is heard.
+import { PassThrough } from 'node:stream';
 import assert from 'node:assert/strict';
 import { load } from './support.mjs';
 
@@ -23,6 +24,23 @@ export default async function () {
   const pcm = decodePacket(fake([new Float32Array([2, 0.5]), new Float32Array([-2, -0.5])]), new Uint8Array());
   assert.deepEqual([0, 2, 4, 6].map((offset) => pcm.readInt16LE(offset)), [32767, -32767, 16384, -16383]);
   assert.throws(() => decodePacket(fake([new Float32Array(0)], [{ message: 'corrupted stream' }]), new Uint8Array()), /Opus: corrupted stream/);
+
+  // Halting cancels the download and ends the current track. Both refer to one decoder.
+  {
+    let releases = 0;
+    const loaded = {
+      OpusDecoder: class { free() { releases++; } },
+      WebmDemuxer: PassThrough,
+    };
+    const client = { download: () => new PassThrough() };
+    const core = { data: idleData(), changed() {}, ytdl: async () => ({ client, loaded }) };
+    const player = createPlayer(core, { ensureOpen() {}, clearQueue() {}, close() {} });
+    player.playSong({ id: 'one', title: 'One', author: 'A' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(releases, 0);
+    player.halt();
+    assert.equal(releases, 1, 'release the active decoder exactly once');
+  }
 
   // Retries, with the timers caught rather than waited for.
   const timers = [];

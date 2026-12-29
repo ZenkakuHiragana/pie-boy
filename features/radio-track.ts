@@ -192,7 +192,11 @@ export async function playTrack(track: Track, signal: AbortSignal, host: TrackHo
   };
   const timer = setInterval(pump, PUMP_MS);
   timer.unref?.();
+  // Stopping the player both aborts the download and ends the current track.
+  let released = false;
   const finish = () => {
+    if (released) return;
+    released = true;
     clearInterval(timer);
     download.destroy();
     demuxer.destroy();
