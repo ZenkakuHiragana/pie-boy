@@ -821,7 +821,10 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
     { label: 'DATA', pages: [{ label: 'GIT', layout: 'terminal:git' }] },
     { label: 'MAP', pages: [{ label: 'SIDE', layout: { leftToRight: ['transcript', { panel: 'terminal:sh', size: '50%' }] } }] },
     { label: 'INV', pages: [{ label: 'TWO', layout: { leftToRight: ['terminal:git', { panel: 'terminal:sh', size: '50%' }] } }] },
-    { label: 'STAT', pages: [{ label: 'BROKEN', layout: { leftToRight: ['transcript', { error: 'NO PANEL: terminal:gone', raw: 'terminal:gone', size: '40%' }] } }] },
+    { label: 'STAT', pages: [
+      { label: 'BROKEN', layout: { leftToRight: ['transcript', { error: 'NO PANEL: terminal:gone', raw: 'terminal:gone', size: '40%' }] } },
+      { label: 'RESPONSIVE', layout: { minWidth: 120, wide: { leftToRight: ['terminal:git', 'terminal:sh'] }, narrow: 'terminal:git' } },
+    ] },
   ], undefined, undefined, sizes);
   const loader = fakeLoader();
   setupTerminals(pi, shell.features, terminals, loader.load);
@@ -1110,6 +1113,30 @@ async function shellIntegration({ load, tui, theme, themes, plain, setupTerminal
   // A part that cannot be shown shows why in its place; the transcript beside it stays.
   shell.selectTab(4);
   assert.ok(has(frame(), 'NO PANEL: terminal:gone') && has(frame(), 'Pi transcript'));
+
+  // Only the wide layout shows the selected shell. Hiding it takes the keys away,
+  // but returning to the wide layout restores the user's choice, not the first panel.
+  shell.stepPage(1);
+  shell.focusPanel('terminal:sh');
+  frame();
+  sh.pty.data('\x1b[?1004h');
+  await until(() => sh.pty.writes.at(-1) === '\x1b[I', 'the selected shell has focus');
+  const beforeResize = sh.pty.writes.length;
+  const resize = async columns => {
+    terminal.columns = columns;
+    process.stdout.emit('resize');
+    await tick();
+    frame();
+    await tick();
+  };
+  await resize(119);
+  assert.deepEqual(shell.visiblePanels(), ['terminal:git']);
+  assert.equal(shell.focusedId(), 'terminal:git');
+  assert.deepEqual(sh.pty.writes.slice(beforeResize), ['\x1b[O'], 'the hidden shell loses focus');
+  await resize(118);
+  await resize(120);
+  assert.equal(shell.focusedId(), 'terminal:sh', 'temporary absence preserves selection');
+  assert.deepEqual(sh.pty.writes.slice(beforeResize), ['\x1b[O', '\x1b[I'], 'one report per focus change');
   emit('session_shutdown', { reason: 'new' });
   assert.equal(sh.pty.killed, 1, 'shutdown kills the running program');
 }

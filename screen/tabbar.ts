@@ -22,6 +22,7 @@ export interface TabBarOptions {
   /** A notice that takes precedence over labels and the usual right-hand text. */
   notice?: () => string | undefined;
   onSelect: (index: number) => void;
+  onWidthChange?: (previous: number, width: number) => void;
   /** Inner tabs: no edge marks, and a rule between the labels instead of a bar after each. */
   inner?: boolean;
   /**
@@ -43,7 +44,9 @@ export class TabBar implements Component {
   constructor(private readonly options: TabBarOptions) {}
 
   render(width: number): string[] {
+    const previous = this.lastWidth;
     this.lastWidth = width;
+    if (previous && previous !== width) this.options.onWidthChange?.(previous, width);
     const t = this.options.theme();
     const { labels, x, hits } = this.arrange();
     const notice = this.options.notice?.();

@@ -274,6 +274,14 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
     right: clock,
     notice: () => editorFocused() ? undefined : theme().fg("warning", "Close Pi dialog"),
     onSelect: (index) => pages.selectTab(index),
+    // A resize event alone still sees the previous frame's width. Notify features
+    // once shows() sees the new layout, including panels that no longer draw.
+    onWidthChange: (previous, width) => {
+      if (pages.maximized()) return;
+      const layout = arrangementFor(pages.currentKey(), pages.currentPage());
+      const before = layout.panelsAt(previous), after = layout.panelsAt(width);
+      if (before.length !== after.length || before.some((id) => !after.includes(id))) notifyShown();
+    },
   });
 
   const pageBar = new TabBar({

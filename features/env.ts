@@ -16,9 +16,9 @@
  * the version right there, with the redraw (`changed` does both); a panel keys its cached lines on the versions of the data it reads and on its own
  * view (selection, focus, a clock while it moves), never on single fields. A theme
  * change needs no key: Pi invalidates the components it shows, and the shell
- * invalidates a page when it comes on screen. A panel using every in its draw
- * function puts the same value in its key. At each redrawAt time, a value in the
- * key must change; do not key on now itself.
+ * invalidates a page when it comes on screen. A panel using `every` in its draw
+ * function puts the same value in its key. At each `redrawAt` time, a value in the
+ * key must change; do not key on `now` itself.
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { PieBoyState, Versioned } from "../state/core.ts";
@@ -39,6 +39,6 @@ export interface FeatureEnv {
   changed(data: Versioned): void;
   /** Whether a panel is on screen now: the tabs are shown, and the page shows it at the current width. */
   shows(panel: string): boolean;
-  /** Call `listener` whenever what `shows` answers may have changed: another page, a maximized panel, the tabs shown or hidden. */
+  /** Call `listener` whenever what `shows` answers may have changed: a page or layout switch, maximization, or the tabs appearing or disappearing. */
   onShownChange(listener: () => void): void;
 }
