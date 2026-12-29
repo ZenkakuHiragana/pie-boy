@@ -1,14 +1,25 @@
 {
   "name": "pie-boy",
   "version": "0.1.0",
-  "description": "A Pip-Boy-style terminal UI for Pi Coding Agent.",
+  "description": "A Pip-Boy-style terminal UI for Pi Coding Agent. Inspect tools, context and token usage alongside your conversation.",
   "keywords": [
-    "pi-package"
+    "pi-package",
+    "pi-coding-agent",
+    "pi-extension",
+    "tui",
+    "terminal",
+    "pip-boy",
+    "coding-agent"
   ],
+  "author": "Zenkaku Hiragana",
   "license": "MIT",
+  "homepage": "https://github.com/ZenkakuHiragana/pie-boy#readme",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ZenkakuHiragana/pie-boy.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ZenkakuHiragana/pie-boy/issues"
   },
   "type": "module",
   "engines": {
