@@ -23,7 +23,12 @@ export default async function quests() {
     h.ctx.mode=hasUI ? "tui" : "json"; h.ctx.hasUI=hasUI; let answer=false, confirmations=0;
     h.ctx.ui={confirm:async()=>{confirmations++; return typeof answer === 'function' ? answer() : answer;}};
     feature.setupQuests(pi,env,store);
-    const emit=async(name,event={})=>handlers.get(name)?.(event,h.ctx);
+    // These store scenarios append to a prompt already replaced by another extension.
+    // quest-context.mjs also runs the structured case through Pi's dispatcher.
+    const emit = async (name, event = {}) => {
+      if (name === 'before_agent_start') event.systemPromptOptions = { forceSystemPrompt: event.systemPrompt };
+      return handlers.get(name)?.(event, h.ctx);
+    };
     await emit('session_start');
     return {...h, emit, shown:()=>shown(), setAnswer:v=>answer=v, get confirmations(){return confirmations;}};
   }

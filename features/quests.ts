@@ -72,7 +72,14 @@ export function setupQuests(pi: ExtensionAPI, env: FeatureEnv, store: QuestStore
   pi.on("before_agent_start", async event => {
     // Non-interactive sessions have no file watcher to recover a failed read.
     if (i.active && i.initialized && !i.readable) await refresh(i);
-    return i.active ? { systemPrompt: `${event.systemPrompt}\n\n${store.instructions()}` } : undefined;
+    if (!i.active) return;
+    const guide = store.instructions();
+    const options = event.systemPromptOptions;
+    // An earlier extension may have replaced the entire prompt. Pi ignores
+    // sections in that case, but QUEST must not force a structured prompt.
+    if (options.forceSystemPrompt !== undefined) return { systemPrompt: `${event.systemPrompt}\n\n${guide}` };
+    const previous = options.sections.pie_boy_quest;
+    options.sections.pie_boy_quest = previous ? `${previous}\n\n${guide}` : guide;
   });
   pi.on("session_shutdown", () => { i.active = false; i.initialized = false; i.readable = false; i.context = undefined; ++i.generation; i.unsubscribe?.(); i.unsubscribe = undefined; });
 }

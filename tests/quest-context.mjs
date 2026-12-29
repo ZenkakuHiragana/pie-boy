@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { load } from './support.mjs';
+import { load, loadPi } from './support.mjs';
 
 // The provider's instructions are opaque: prose edits are not behavior changes.
 export default async function questContext() {
@@ -26,9 +26,30 @@ export default async function questContext() {
       set guide(value){guide=value;},
     };
   }
+  // Let Pi compose the prompt: a later extension must still be able to add a section.
+  const { ExtensionRunner } = await loadPi('pi-coding-agent/dist/core/extensions/runner.js');
+  const { buildSystemPrompt } = await loadPi('pi-coding-agent/dist/core/system-prompt.js');
+  const active = fixture();
+  await active.emit('session_start');
+  const extension = handler => ({ handlers: new Map([['before_agent_start', [handler]]]) });
+  const quest = extension(event => active.emit('before_agent_start', event));
+  const other = extension(event => { event.systemPromptOptions.sections.other = 'OTHER GUIDE'; });
+  try {
+    for (const extensions of [[quest, other], [other, quest]]) {
+      const runner = { extensions, createContext: () => ({}), emitError: error => assert.fail(error.message) };
+      const { systemPromptOptions } = await ExtensionRunner.prototype.emitBeforeAgentStart.call(
+        runner, {}, { cwd: 'demo', customPrompt: 'BASE', appendSystemPrompt: 'PRIOR GUIDE' });
+      const text = buildSystemPrompt(systemPromptOptions);
+      assert.match(text, /OTHER GUIDE/, 'keep the other extension in either load order');
+      assert.match(text, /PRIOR GUIDE/);
+      assert.equal(text.split('opaque provider value').length, 2, 'include QUEST exactly once');
+      assert.equal(systemPromptOptions.forceSystemPrompt, undefined);
+    }
+  } finally { await active.emit('session_shutdown'); }
+
   for (const failure of [undefined,'init','read']) {
     const f = fixture(failure);
-    const event = {systemPrompt:'BASE + prior extension'};
+    const event = {systemPrompt:'BASE + prior extension', systemPromptOptions:{forceSystemPrompt:'BASE + prior extension'}};
     assert.equal(await f.emit('before_agent_start',event),undefined);
     await f.emit('session_start');
     try {

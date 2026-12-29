@@ -150,12 +150,13 @@ if (scenario === 'invalid' || scenario === 'invalidPrint') {
     assert.ok(start, 'QUEST initialization callback registered');
     await start({}, { mode: 'rpc', hasUI: false });
     assert.ok(existsSync(todo));
-    const results = await Promise.all((handlers.get('before_agent_start') ?? []).map(fn => fn({ systemPrompt: 'BASE' }, {})));
-    const prompt = results.find(result => result?.systemPrompt)?.systemPrompt;
-    assert.ok(prompt?.startsWith('BASE\n\n'));
-    assert.ok(prompt.includes('TODO.md'));
+    const systemPromptOptions = { sections: {} };
+    for (const fn of handlers.get('before_agent_start') ?? []) {
+      const result = await fn({ systemPrompt: 'BASE', systemPromptOptions }, {});
+      assert.equal(result?.systemPrompt, undefined, 'QUEST leaves prompt assembly to Pi');
+    }
     const { createMarkdownQuestStore } = await load('state/quests.ts');
-    assert.equal(prompt, `BASE\n\n${createMarkdownQuestStore(todo).instructions()}`);
+    assert.equal(systemPromptOptions.sections.pie_boy_quest, createMarkdownQuestStore(todo).instructions());
     assert.equal(tools.length, 0);
     // Stop quest only; no watcher was created in RPC mode.
     const stop = handlers.get('session_shutdown').find(fn => fn.toString().includes('generation'));
