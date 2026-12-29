@@ -92,7 +92,10 @@ export function localImageTarget(target: string, cwd: string): string | undefine
   }
   if (path === "") return undefined;
   if (imageType(path) === undefined) return undefined;
-  return isAbsolute(path) ? path : resolve(cwd, path);
+  const file = isAbsolute(path) ? path : resolve(cwd, path);
+  // Check after decoding and resolving: a relative link can inherit a UNC working directory.
+  if (process.platform === "win32" && /^[\\/]{2}/.test(file) && !/^\\\\\?\\[a-z]:\\/i.test(file)) return undefined;
+  return file;
 }
 
 /** A file:// URL as a local path. A file on another host is not read: the URL parser makes `localhost` no host. */

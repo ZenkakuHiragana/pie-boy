@@ -16,6 +16,17 @@ export default async function () {
   const block = (...lines) => [...lines, '![b](out.png)'].join('\n');
 
   assert.deepEqual(shown('![a](a.png)'), ['a.png']);
+  // Never even ask the renderer to stat a network share.
+  if (process.platform === 'win32') {
+    for (const target of ['//server/share/a.png', String.raw`\\server\share\a.png`, '%5C%5Cserver%5Cshare%5Ca.png', 'file://server/share/a.png']) {
+      assert.deepEqual(shown(`![share](${target})`), [], target);
+    }
+    assert.deepEqual(shown('![local](C:/work/a.png)'), ['a.png']);
+    assert.deepEqual(shown('![local](file:///C:/work/a.png)'), ['a.png']);
+    assert.deepEqual(shown('![local](a%20b.png)'), ['a b.png']);
+    const text = '![relative](a.png)';
+    assert.equal(replaceImageLinks(text, { cwd: '//server/share/work', width: 20, renderImage: () => assert.fail('relative link on a share') }), text);
+  }
   // Closed by the same character, at least as long, without an info string.
   for (const [open, close] of [['```', '```'], ['~~~', '~~~'], ['```', '````'], ['```python', '```'], ['  ```', '```']]) {
     assert.deepEqual(shown(block(open, '![a](in.png)', close)), ['out.png'], `${open} … ${close}`);
