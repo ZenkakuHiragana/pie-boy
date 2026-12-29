@@ -14,7 +14,7 @@
  *   basis, grow and minSize on every layout (followEntry): the sizes of the parts of
  *   a page and the dragged boundaries (screen/layout.ts).
  * - The private `child` field of a ScrollView, and the transcript's document, whose
- *   last child holds the chat blocks (piChat): hiding the images of tool results
+ *   third child holds the chat blocks (piChat): hiding the images of tool results
  *   (shell/tool-images.ts).
  * - The private `rendererState` of a ToolExecutionComponent (setStartedAt): the
  *   running time of a call in EXEC LOG (panels/tools.ts).
@@ -64,15 +64,16 @@ export function piRoot(tui: ViewportTUI): Component | undefined {
 }
 
 /**
- * The chat blocks of the transcript: the last child of the document in the
- * transcript ScrollView (interactive-mode.js puts the header, the loaded resources
- * and the chat there, in that order). Undefined when the shape does not match.
+ * InteractiveMode puts the header, loaded resources and chat in that order.
+ * Other containers may follow the chat. In shorter documents the chat comes last.
+ * Undefined when the shape does not match.
  */
 export function piChat(transcript: Component): readonly Component[] | undefined {
   const document = (transcript as unknown as { child?: { children?: unknown } }).child;
   const parts = document?.children;
   if (!Array.isArray(parts)) return undefined;
-  const chat = (parts.at(-1) as { children?: unknown } | undefined)?.children;
+  const container = parts.length >= 3 ? parts[2] : parts.at(-1);
+  const chat = (container as { children?: unknown } | undefined)?.children;
   return Array.isArray(chat) ? (chat as Component[]) : undefined;
 }
 
