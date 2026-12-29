@@ -1,5 +1,7 @@
 # Pie-Boy
 
+[![CI: Pi compatibility](https://img.shields.io/github/actions/workflow/status/ZenkakuHiragana/pie-boy/pi-compatibility.yml?branch=master&event=schedule&label=CI&style=flat-square)](https://github.com/ZenkakuHiragana/pie-boy/actions/workflows/pi-compatibility.yml?query=event%3Aschedule)
+
 A Pip-Boy-style terminal UI for [Pi Coding Agent](https://pi.dev/) that lets you
 inspect the agent's tools, context and token usage alongside your conversation.
 
