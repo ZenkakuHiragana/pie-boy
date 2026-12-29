@@ -35,13 +35,31 @@ export default async function skills() {
     const h = await harness({messages:[], skills:skillSet});
     h.fallback = prompt;
     const deadline = Date.now() + 5000;
-    while (h.inventory.skills(h.state).items.some(item => item.body === undefined && item.bodyError === undefined)) {
+    while (h.inventory.skillFiles(h.state).some(item => item.raw === undefined && item.bodyError === undefined)) {
       assert.ok(Date.now() < deadline, 'timed out waiting for skill file reads');
       await delay(10);
     }
+    await load('panels/inv.ts');
+    const { PANELS } = await load('panels/registry.ts');
+    const make = () => PANELS.get('skilllist')(h.panelEnv);
+    const preview = PANELS.get('skilltext')(h.panelEnv);
+    const list = make();
+    const previewText = () => frame(preview, 100, false).join('\n');
+    assert.match(previewText(), /A real skill/);
+    assert.match(previewText(), /Read this UTF-8 text: café/);
+    const first = frame(list, 100, false);
+    assert.match(first[1 + list.list.offsets[0]], /example-1234567890.*… +…/);
+    assert.match(first[1 + list.list.offsets[2]], /user-only.*user +…/);
+    await h.skillCounts();
+    right(frame(list, 100, false)[1 + list.list.offsets[0]], 100, `≈${listCount}  ${(`≈${loadCount}`).padStart(4)}`);
     let items = h.inventory.skills(h.state).items;
-    assert.ok(items.filter(item => item.name !== 'user-only').every(item => item.body === 'Read this UTF-8 text: café.' && item.bodyTokens === loadCount && !item.bodyError));
-    assert.equal(items[2].body, 'Only by command.');
+    for (const [index, item] of items.entries()) {
+      if (item.name === 'user-only') continue;
+      assert.equal(h.inventory.skillPreview(h.inventory.skillFiles(h.state)[index]), 'Read this UTF-8 text: café.', item.name);
+      assert.equal(item.bodyTokens, loadCount, item.name);
+      assert.equal(item.bodyError, undefined, item.name);
+    }
+    assert.equal(h.inventory.skillPreview(h.inventory.skillFiles(h.state)[2]), 'Only by command.');
     assert.equal(items[2].bodyTokens, userCount);
     assert.equal(items[0].listed, true);
     assert.equal(items[0].tokens, listCount);
@@ -54,9 +72,6 @@ export default async function skills() {
     assert.ok(measured.parts.every(part => part.tokens > 0));
     assert.equal(measured.parts.reduce((sum, part) => sum + part.tokens, measured.rest), measured.tokens);
 
-    await load('panels/inv.ts');
-    const { PANELS } = await load('panels/registry.ts');
-    const make = () => PANELS.get('skilllist')(h.panelEnv);
     function frame(panel, width, split) {
       const component = split ? new tui.HStack([
         {component:panel.component, basis:width, grow:0, shrink:0, minSize:0},
@@ -83,11 +98,13 @@ export default async function skills() {
     const cached = make();
     right(frame(cached,30,false)[1 + cached.list.offsets[0]], 30, `≈${listCount}  ${(`≈${loadCount}`).padStart(4)}`);
     h.fallback = 'Instructions without skill list.';
+    await h.skillCounts();
     items = h.inventory.skills(h.state).items;
     assert.equal(items[0].listed, false);
     assert.equal(items[0].tokens, 0);
     right(frame(cached,30,false)[1 + cached.list.offsets[0]], 30, `0  ${(`≈${loadCount}`).padStart(4)}`);
     h.fallback = prompt;
+    await h.skillCounts();
     assert.equal(h.inventory.skills(h.state).items[0].tokens, listCount);
     right(frame(cached,30,false)[1 + cached.list.offsets[0]], 30, `≈${listCount}  ${(`≈${loadCount}`).padStart(4)}`);
     console.log('skills list/load and layout assertions passed');

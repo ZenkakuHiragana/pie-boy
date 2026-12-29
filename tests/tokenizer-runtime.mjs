@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {jiti,load,harness,system,user} from './support.mjs';
+import {jiti,load,harness,system,user,renderLayoutFrame,plain} from './support.mjs';
 
 async function worker() {
   const lib=await jiti.import('gpt-tokenizer/encoding/o200k_base'),shared=lib.default??lib;
@@ -24,6 +24,36 @@ async function worker() {
   const counter=counters.counterForModel({provider:'p',api:'a',id:'gpt-test'}),first='CACHEBOUND_FIRST_uniquevalue';
   counter.count(first);for(let i=0;i<8193;i++)counter.count('CACHEBOUND_uniquevalue_'+i);
   const beforeEvicted=nativeCalls;counter.count(first);assert.equal(nativeCalls,beforeEvicted+1,'bounded memo evicts old entries');
+  // Use this file itself as a readable skill with no prompt block. Only LOAD needs GPT.
+  await load('panels/inv.ts');
+  const { PANELS } = await load('panels/registry.ts');
+  const skill = { name: 'probe', description: 'Timing probe', filePath: fileURLToPath(import.meta.url) };
+  const beforeReading = nativeCalls;
+  const probe = await harness({skills: [skill]});
+  probe.ctx.model.id = 'gpt-test';
+  const preview = PANELS.get('skilltext')(probe.panelEnv);
+  const list = PANELS.get('skilllist')(probe.panelEnv);
+  const draw = panel => renderLayoutFrame(panel.component, 80, 15, () => {}).lines.map(plain).join('\n');
+  const deadline = Date.now() + 5000;
+  while (!draw(preview).includes('import assert')) {
+    assert.ok(Date.now() < deadline, 'the preview never showed the file');
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(nativeCalls, beforeReading, 'reading or showing text alone needs no GPT count');
+  assert.match(draw(list), /probe .*…/);
+  assert.equal(nativeCalls, beforeReading, 'the first list frame does not count synchronously');
+  probe.ctx.model.id = 'other';
+  await probe.emit('model_select');
+  await probe.skillCounts();
+  assert.equal(nativeCalls, beforeReading, 'a stale GPT request must not run for another model');
+  probe.ctx.model.id = 'gpt-test';
+  await probe.emit('model_select');
+  assert.match(draw(list), /probe .*…/, 'do not show the previous model’s count');
+  await probe.skillCounts();
+  assert.equal(nativeCalls, beforeReading + 1, 'only the requested GPT body was counted');
+  assert.match(draw(list), /probe .*≈/);
+  await probe.emit('session_shutdown');
   const body="const result = JSON.stringify({name: 'value', count: 123});\n".repeat(710);
   const h=await harness({messages:[system(),...Array.from({length:80},(_,i)=>user(body+i))]});
   h.ctx.model={provider:'p',api:'a',id:'claude-test',contextWindow:1000000};

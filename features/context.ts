@@ -47,6 +47,16 @@ const NONE: Readonly<ContextData> = Object.freeze({
 });
 const meter = new ContextMeter();
 
+/** Resolve the live counter without measuring the prompt and tools just to name it. */
+export function loadoutModel(state: PieBoyState): Pick<LoadoutData, "counter" | "window"> {
+  const ctx = features.get(state)?.env.context();
+  if (!ctx) return NONE;
+  const routed = ctx.model?.api === "pi-virtual" ? contextData(state) : undefined;
+  const counter = routed?.counter ?? counterForModel(ctx.model);
+  const window = routed?.window ?? ctx.model?.contextWindow ?? 0;
+  return { counter, window };
+}
+
 /** Pi can change a definition or enable/disable a tool without appending a session entry. */
 export function loadoutData(state: PieBoyState): Readonly<LoadoutData> {
   const feature = features.get(state);
@@ -57,9 +67,7 @@ export function loadoutData(state: PieBoyState): Readonly<LoadoutData> {
   const active = new Set(feature.pi.getActiveTools());
   const tools = feature.pi.getAllTools().filter((tool) => active.has(tool.name));
   const declarations = JSON.stringify(tools.map(({ name, description, parameters }) => [name, description, parameters]));
-  const routed = ctx.model?.api === "pi-virtual" ? contextData(state) : undefined;
-  const counter = routed?.counter ?? counterForModel(ctx.model);
-  const window = routed?.window ?? ctx.model?.contextWindow ?? 0;
+  const { counter, window } = loadoutModel(state);
   if (feature.declarations !== declarations || live.prompt !== prompt || live.counter !== counter || live.window !== window) {
     const contextParts = [
       { label: "SYSTEM", tokens: counter.count(prompt) },

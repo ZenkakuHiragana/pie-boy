@@ -80,8 +80,8 @@ export default async function () {
         assert.equal(p.SYSTEM,f.prompt[k]);assert.equal(prompt.tokens,p.SYSTEM);assert.equal(prompt.counterId,k);
         assert.equal(prompt.parts.reduce((n,p)=>n+p.tokens,0)+prompt.rest,prompt.tokens);assert.ok(prompt.parts.every(p=>p.tokens>=0));
         assert.equal(p.TOOLS,f.tool[k]);assert.equal(h.inventory.tools(h.state).filter(t=>t.active).reduce((n,t)=>n+t.tokens,0),p.TOOLS);
-        const current=h.inventory.skills(h.state).items[0];assert.equal(current.tokens,f.skillBlock[k]);assert.equal(current.bodyTokens,f.skillRaw[k]);assert.equal(current.bodyError,undefined);
-        if(k==='chars4') assert.equal(chars4.count(current.body),8); // Header-free preview recount would still be wrong (raw=17).
+        const [current]=await h.skillCounts();assert.equal(current.tokens,f.skillBlock[k]);assert.equal(current.bodyTokens,f.skillRaw[k]);assert.equal(current.bodyError,undefined);
+        if(k==='chars4') assert.equal(chars4.count(h.inventory.skillPreview(h.inventory.skillFiles(h.state)[0])),8); // Header-free preview recount would still be wrong (raw=17).
         const version=data.version;for(let i=0;i<5;i++){assert.equal(h.context.contextData(h.state).version,version);assert.equal(h.inventory.prompt(h.state),prompt);}
       }
       // A matching thought subsequently recorded is recalculated with the live counter.

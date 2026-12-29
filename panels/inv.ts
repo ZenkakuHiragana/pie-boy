@@ -5,9 +5,11 @@
  * it also lists the namespace's tools under it, or stops listing them.
  */
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { sanitize } from "../state/core.ts";
 import { loadoutData } from "../features/context.ts";
 import {
-  bodiesVersion,
+  skillFiles,
+  skillPreview,
   folds,
   pickPart,
   pickSkill,
@@ -364,7 +366,7 @@ registerPanel("tooldetail", (env) =>
 
 /** The skill the list selects and the text shows: the pick, else the first. */
 function shownSkill(env: PanelEnv): string | undefined {
-  const { items } = skills(env.state);
+  const items = skillFiles(env.state);
   const name = picks(env.state).skill;
   return items.some((item) => item.name === name) ? name : items[0]?.name;
 }
@@ -376,16 +378,16 @@ function shownSkill(env: PanelEnv): string | undefined {
  * the list), and the tokens of its file when loaded.
  */
 function skillCells(item: SkillItem): { req: string; load: string } {
-  const req =
-    item.listed === undefined ? "?" : item.listed ? `≈${compactNumber(item.tokens)}` : item.invocable === false ? "user" : "0";
-  const load = item.bodyTokens !== undefined ? `≈${compactNumber(item.bodyTokens)}` : item.bodyError ? "?" : "…";
+  const count = (value: number | null | undefined) => value === undefined ? "…" : value === null ? "?" : `≈${compactNumber(value)}`;
+  const req = item.listed === undefined ? "?" : item.listed ? count(item.tokens) : item.invocable === false ? "user" : "0";
+  const load = item.bodyError ? "?" : count(item.bodyTokens);
   return { req, load };
 }
 
 registerPanel("skilllist", (env) => {
   const selection = new Selection(
-    () => skills(env.state).items.map((skill) => skill.name),
-    (index) => pickSkill(env.state, skills(env.state).items[index]?.name),
+    () => skillFiles(env.state).map((skill) => skill.name),
+    (index) => pickSkill(env.state, skillFiles(env.state)[index]?.name),
     () => shownSkill(env),
   );
   return listPanel(
@@ -394,15 +396,19 @@ registerPanel("skilllist", (env) => {
     () => {
       const { known, items } = skills(env.state);
       if (!known) return "SKILLS";
-      if (items.some((item) => item.listed === undefined)) return `SKILLS  ${items.length}  ≈? tok`;
-      const sum = items.reduce((total, item) => total + item.tokens, 0);
+      if (items.some((item) => item.listed === undefined || item.tokens === null)) return `SKILLS  ${items.length}  ≈? tok`;
+      let sum = 0;
+      for (const item of items) {
+        if (item.tokens == null) return `SKILLS  ${items.length}  … tok`;
+        sum += item.tokens;
+      }
       return `SKILLS  ${items.length}  ≈${compactNumber(sum)} tok`;
     },
     selection,
     (width) => {
       const t = env.theme();
-      const { known, items } = skills(env.state);
-      const info = textCounterRows(loadoutData(env.state).counter.id, width, t);
+      const { known, items, counter } = skills(env.state);
+      const info = textCounterRows(counter.id, width, t);
       if (!known) return [...info, t.fg("dim", " -- skills are read when the session starts --")];
       if (!items.length) return [...info, t.fg("dim", " -- no skills --")];
       const skill = shownSkill(env);
@@ -415,12 +421,15 @@ registerPanel("skilllist", (env) => {
         selection.place(index, lines.length, 1);
         const name = item.invocable === false ? t.fg("dim", item.name) : t.fg("toolTitle", item.name);
         const { req, load } = cells[index]!;
-        const right = `${t.fg(item.listed ? "muted" : "dim", req.padStart(reqWidth))}  ${t.fg(item.bodyTokens !== undefined ? "muted" : "dim", load.padStart(loadWidth))}`;
+        const right = `${t.fg(item.listed ? "muted" : "dim", req.padStart(reqWidth))}  ${t.fg(item.bodyTokens != null ? "muted" : "dim", load.padStart(loadWidth))}`;
         lines.push(alignedRow(`${picked(t, skill === item.name)}${name}`, right, width));
       });
       return lines;
     },
-    () => [version(env.state), bodiesVersion(env.state)],
+    () => {
+      const view = skills(env.state);
+      return [view, view.version, shownSkill(env)];
+    },
   );
 });
 
@@ -432,19 +441,20 @@ registerPanel("skilltext", (env) =>
     (width) => {
       const t = env.theme();
       const name = shownSkill(env);
-      const item = skills(env.state).items.find((skill) => skill.name === name);
+      const item = skillFiles(env.state).find((skill) => skill.name === name);
       if (!item) return [];
-      const lines = [` ${t.fg("dim", item.filePath)}`, ...wrap(item.description, width, (line) => t.fg("muted", line)), ""];
+      const path = sanitize(item.filePath.replace(/[\r\n\t]/g, " "));
+      const lines = [` ${t.fg("dim", path)}`, ...wrap(item.description, width, (line) => t.fg("muted", line)), ""];
+      const body = skillPreview(item);
       if (item.bodyError) lines.push(` ${t.fg("error", item.bodyError)}`);
-      else if (item.body === undefined) lines.push(t.fg("dim", " -- reading --"));
-      else {
-        lines.push(...wrap(item.body, width, (line) => t.fg("text", line)));
-      }
+      else if (body === undefined) lines.push(t.fg("dim", " -- reading --"));
+      else return lines.concat(wrap(body, width, (line) => t.fg("text", line)));
       return lines;
     },
     () => {
       const name = shownSkill(env);
-      return [version(env.state), skills(env.state).items.find((skill) => skill.name === name)?.version];
+      const item = skillFiles(env.state).find((skill) => skill.name === name);
+      return [item, item?.version];
     },
   ),
 );

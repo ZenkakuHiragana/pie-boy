@@ -54,6 +54,15 @@ export async function harness({messages=[system(),user('hello')], allTools=[], s
   await emit('session_start');
   const panelEnv={state,theme:()=>theme,focused:()=>false,now:()=>0,cwd:()=>'',every:()=>0,redrawAt:()=>{}};
   return {state,pi,ctx,context,inventory,panelEnv,emit,get invalidations(){return invalidations;},get entries(){return entries;},set entries(v){entries=v;},set fallback(v){fallback=v;},set reported(v){reported=v;},get sessionId(){return id;},set sessionId(v){id=v;},append(message){entries.push({id:'e'+entries.length,message});},async capture(request=entries.map(e=>e.message)){await emit('context_with_system',{messages:request});return this.settled();},
+    async skillCounts() {
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const {items} = inventory.skills(state);
+        if (items.every(item => item.tokens !== undefined && (item.bodyTokens !== undefined || item.bodyError))) return items;
+        assert.ok(Date.now() < deadline, 'timed out waiting for LIST and LOAD counts');
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+    },
     /** The data once the branch's measure, which can go on over several turns of the event loop, has finished. */
     async settled(){const until=Date.now()+30_000;while(context.contextData(state).counting || context.contextData(state).observing){if(Date.now()>until)throw new Error('the context count did not finish in 30 s');await new Promise(r=>setImmediate(r));}return context.contextData(state);}};
 }

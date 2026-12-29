@@ -66,16 +66,16 @@ export default async function inventory() {
 
     // SKILLS: a registered skill keeps its file when the current prompt stops listing it.
     const deadline = Date.now() + 5000;
-    while (h.inventory.skills(h.state).items.some(item => item.body === undefined && item.bodyError === undefined)) {
+    while (h.inventory.skillFiles(h.state).some(item => item.raw === undefined && item.bodyError === undefined)) {
       assert.ok(Date.now() < deadline, 'timed out reading the skill file'); await delay(10);
     }
-    const [extra] = h.inventory.skills(h.state).items;
+    const [extra] = await h.skillCounts();
     assert.equal(extra.name, 'extra & co');
     assert.equal(extra.filePath, extraPath);
     assert.equal(extra.listed, true);
     assert.equal(extra.invocable, true);
     assert.ok(extra.tokens > 0);
-    assert.equal(extra.body, 'Extra body.');
+    assert.equal(h.inventory.skillPreview(h.inventory.skillFiles(h.state)[0]), 'Extra body.');
     h.inventory.pickSkill(h.state, 'extra & co');
     assert.match(render('skilltext'), /Extra body\./);
 

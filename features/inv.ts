@@ -10,8 +10,9 @@ import { parseFrontmatter, stripFrontmatter, type ExtensionAPI, type ToolNamespa
 import { textTokens, toolTokens } from "../state/context.ts";
 import { type PieBoyState, sanitize, type Versioned } from "../state/core.ts";
 import type { FeatureEnv } from "./env.ts";
-import { countText, counted, type TokenCounts, type TextCounter } from "../state/tokenizers.ts";
-import { loadoutData, type LoadoutData } from "./context.ts";
+import type { TextCounter } from "../state/tokenizers.ts";
+import { startTurns } from "../state/turns.ts";
+import { loadoutData, loadoutModel, type LoadoutData } from "./context.ts";
 
 /** A part of the system prompt: its instruction text, or one of its named sections. */
 export interface PromptPart {
@@ -73,15 +74,21 @@ export interface SkillItem extends Versioned {
   listed?: boolean;
   /** Whether the model may load the skill, as its file says; undefined until the file is read. */
   invocable?: boolean;
-  /** Tokens of the skill's block in that list; 0 when the prompt lists no such block. */
-  tokens: number;
-  /** The skill file, read in the background, whole: Pi gives the model all of it when the skill loads. */
-  body?: string;
-  bodyTokens?: number;
+  /** The prompt block and the whole file. Undefined while pending, null if counting failed. */
+  tokens?: number | null;
+  bodyTokens?: number | null;
   bodyError?: string;
 }
 
-type LoadedSkill = Omit<SkillItem, "listed" | "tokens" | "bodyTokens"> & { bodyCounts?: TokenCounts };
+/** Keep one original snapshot: LOAD includes frontmatter and original line endings. */
+type LoadedSkill = Omit<SkillItem, "listed" | "tokens" | "bodyTokens"> & { raw?: string };
+
+interface SkillView extends Versioned {
+  prompt: string;
+  counter: TextCounter;
+  items: SkillItem[];
+  known: boolean;
+}
 
 /** One pie-boy instance's inventory. */
 interface Inventory {
@@ -89,15 +96,13 @@ interface Inventory {
   env: FeatureEnv;
   /** Derived prompt and skill views, not additional sources of loadout state. */
   prompt?: PromptInventory;
-  skillView?: { prompt: PromptInventory; loaded: LoadedSkill[]; version: number; bodiesVersion: number; items: SkillItem[] };
+  skillView?: SkillView;
   skills: LoadedSkill[];
   /** Whether the skills have been given yet. */
   skillsKnown: boolean;
   toolList: ToolList;
   /** Changes whenever the skills or the picked part or skill change. */
   version: number;
-  /** Changes whenever a skill file has been read (the skill's own version changes too). */
-  bodies: Versioned;
   /** The key of the picked part; none: the whole prompt. */
   part?: string;
   folds: Folds;
@@ -149,20 +154,41 @@ export function prompt(state: PieBoyState): PromptInventory | undefined {
   return view.text ? view : undefined;
 }
 
-export function skills(state: PieBoyState): { known: boolean; items: readonly SkillItem[] } {
+/** Text-only panels never request token counts. */
+export function skillFiles(state: PieBoyState): readonly LoadedSkill[] {
+  return inventories.get(state)?.skills ?? [];
+}
+
+export function skillPreview(item: LoadedSkill): string | undefined {
+  return item.raw === undefined ? undefined : sanitize(skillBodyPreview(item.raw)).replace(/\t/g, "    ");
+}
+
+export function skills(state: PieBoyState): SkillView {
   const inv = inventories.get(state);
-  if (!inv) return { known: false, items: [] };
-  const current = loadoutData(state);
-  const view = promptView(inv, current);
+  const { counter } = loadoutModel(state);
+  const prompt = inv?.env.context()?.getSystemPrompt() ?? "";
+  if (!inv) return { prompt, counter, known: false, items: [], version: 0 };
   const cached = inv.skillView;
-  if (!cached || cached.prompt !== view || cached.loaded !== inv.skills ||
-    cached.version !== inv.version || cached.bodiesVersion !== inv.bodies.version) {
-    inv.skillView = {
-      prompt: view, loaded: inv.skills, version: inv.version, bodiesVersion: inv.bodies.version,
-      items: listedSkills(view, inv.skills, current.counter),
-    };
-  }
-  return { known: inv.skillsKnown, items: inv.skillView!.items };
+  if (cached && cached.prompt === prompt && cached.counter === counter) return cached;
+
+  const files = inv.skills;
+  const blocks = skillBlocks(prompt);
+  const items = files.map(({ raw, ...metadata }) => ({
+    ...metadata, listed: prompt ? blocks.has(metadata.name) : undefined,
+    tokens: blocks.has(metadata.name) ? undefined : 0,
+  }));
+  const view: SkillView = { prompt, counter, items, known: inv.skillsKnown, version: 0 };
+  inv.skillView = view;
+  // startTurns runs its first slice synchronously. Leave the first frame free for text.
+  if (items.length) setImmediate(() => {
+    if (inv.skillView !== view) return;
+    startTurns(countSkills(inv, view, files, blocks), (counted) => {
+      if (inv.skillView !== view) return;
+      view.items = counted;
+      inv.env.changed(view);
+    });
+  });
+  return view;
 }
 
 /**
@@ -312,11 +338,6 @@ export function version(state: PieBoyState): number {
   return inv.version + current.version;
 }
 
-/** Changes whenever a skill file has been read. */
-export function bodiesVersion(state: PieBoyState): number {
-  return inventories.get(state)?.bodies.version ?? 0;
-}
-
 /** Changes whenever the tools or the picked tool or namespace change; read it after tools(). */
 export function toolsVersion(state: PieBoyState): number {
   tools(state);
@@ -386,9 +407,13 @@ export function setupInventory(pi: ExtensionAPI, env: FeatureEnv): void {
   const inv: Inventory = {
     pi, env, skills: [], skillsKnown: false,
     toolList: { items: [], key: "", fields: [], version: 0 },
-    version: 0, bodies: { version: 0 }, folds: { expanded: new Set(), version: 0 },
+    version: 0, folds: { expanded: new Set(), version: 0 },
   };
   inventories.set(env.state, inv);
+  pi.on("session_shutdown", () => {
+    inv.skillView = undefined;
+    inv.skills = [];
+  });
   // Pi loads its skills when a session starts, and again on /reload, which starts it again.
   pi.on("session_start", () => {
     // Use the registered paths, never a <location> copied from arbitrary prompt text.
@@ -398,6 +423,7 @@ export function setupInventory(pi: ExtensionAPI, env: FeatureEnv): void {
       filePath: command.sourceInfo.path,
       version: 0,
     }));
+    inv.skillView = undefined;
     inv.skillsKnown = true;
     if (inv.skill !== undefined && !inv.skills.some((item) => item.name === inv.skill)) inv.skill = undefined;
     void readBodies(inv, inv.skills);
@@ -495,22 +521,42 @@ function measurePrompt(text: string, counter: TextCounter): PromptInventory {
 const SKILL_BLOCK = / {2}<skill>\n[\s\S]*?\n {2}<\/skill>/g;
 const SKILL_BLOCK_NAME = /<name>([^<]*)<\/name>/;
 
-/**
- * Derive listed status and block tokens from the current prompt. Pi escapes the
- * names in its skill list; loaded metadata and body state remain independent.
- */
-function listedSkills(prompt: PromptInventory, skills: readonly LoadedSkill[], counter: TextCounter): SkillItem[] {
-  const list = prompt.text ? (prompt.parts.find((part) => part.label === SECTION_LABELS.skills)?.text ?? "") : undefined;
-  const blocks = new Map<string, number>();
-  for (const [block] of list?.matchAll(SKILL_BLOCK) ?? []) {
+/** Use the same section boundaries as PROMPT, without counting the entire prompt. */
+function skillBlocks(prompt: string): Map<string, string> {
+  const section = renderedSections(prompt).find(part => part.name === "skills");
+  const blocks = new Map<string, string>();
+  if (!section) return blocks;
+  for (const [block] of prompt.slice(section.start, section.end).matchAll(SKILL_BLOCK)) {
     const name = SKILL_BLOCK_NAME.exec(block)?.[1];
-    if (name !== undefined) blocks.set(unescapeXml(name), textTokens(block, counter));
+    if (name !== undefined) blocks.set(unescapeXml(name), block);
   }
-  return skills.map((item) => {
-    const tokens = list === undefined ? undefined : (blocks.get(item.name) ?? 0);
-    const { bodyCounts, ...metadata } = item;
-    return { ...metadata, bodyTokens: bodyCounts && counted(bodyCounts, counter), listed: tokens === undefined ? undefined : tokens > 0, tokens: tokens ?? 0 };
-  });
+  return blocks;
+}
+
+/** Publish the numbers together with the redraw, never a half-counted list. */
+function* countSkills(inv: Inventory, view: SkillView, files: LoadedSkill[], blocks: Map<string, string>): Generator<void, SkillItem[]> {
+  const counted: SkillItem[] = [];
+  for (const [index, item] of view.items.entries()) {
+    if (inv.skillView !== view) break;
+    const block = blocks.get(item.name);
+    const raw = files[index]!.raw;
+    counted.push({
+      ...item,
+      tokens: block === undefined ? 0 : skillTokens(view.counter, block),
+      bodyTokens: raw === undefined ? undefined : skillTokens(view.counter, raw),
+    });
+    yield;
+  }
+  return counted;
+}
+
+/** A failed count must not hide readable text or stop the remaining rows. */
+function skillTokens(counter: TextCounter, text: string): number | null {
+  try {
+    return counter.count(text);
+  } catch {
+    return null;
+  }
 }
 
 /** The five characters Pi writes as entities into its skill list (core/skills.js). */
@@ -526,14 +572,14 @@ async function readBodies(inv: Inventory, items: LoadedSkill[]): Promise<void> {
     if (inv.skills !== items) return;
     try {
       const text = await readFile(item.filePath, "utf8");
-      item.body = sanitize(skillBodyPreview(text)).replace(/\t/g, "    ");
-      item.bodyCounts = countText(text);
+      item.raw = text;
       item.invocable = skillInvocable(text);
     } catch (error) {
       item.bodyError = sanitize(String((error as Error)?.message ?? error));
     }
-    item.version++;
-    inv.env.changed(inv.bodies);
+    if (inv.skills !== items) return;
+    inv.skillView = undefined;
+    inv.env.changed(item);
   }
 }
 
