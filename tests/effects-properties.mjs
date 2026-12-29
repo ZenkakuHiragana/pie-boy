@@ -1,7 +1,7 @@
 // ADR 0003/0004: EFFECTS may omit unchanged text, but not edits or their positions.
 import assert from 'node:assert/strict';
 import * as fc from 'fast-check';
-import { load, user } from './support.mjs';
+import { assistant, load, user } from './support.mjs';
 
 // Repeated words make ambiguous matches common. Include empty lines and a final newline.
 const word = fc.constantFrom('A', 'B', '改', '🌱', 'é', 'e\u0301');
@@ -35,6 +35,17 @@ export async function countUnchanged() {
   const { ContextMeter } = await load('state/context.ts');
   const { prepareRequestCapture } = await load('state/request-context.ts');
   const { atOnce } = await load('state/turns.ts');
+
+  // The edited thought belongs to another model. Omitting it must not erase
+  // either unchanged user message on its sides, or count the thought as unchanged.
+  const messages = suffix => [
+    user('first' + suffix), user('left'),
+    assistant('', { content: [{ type: 'thinking', thinking: 'thought' + suffix }] }),
+    user('right'), user('last' + suffix),
+  ];
+  const capture = atOnce(prepareRequestCapture(new ContextMeter(), { messages: messages(''), entries: [] },
+    messages(' edited'), { leafId: null, hidden: new Set(), model: { provider: 'p', api: 'a', id: 'another' } }));
+  assert.deepEqual(capture.conversation.map(gap => gap.common), [0, 2], 'left and right both separate the visible edits');
 
   // old A A -> A A new: the two edits surround two messages, not one distinct word.
   const middle = fc.array(word, { minLength: 1, maxLength: 12 });

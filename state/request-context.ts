@@ -129,7 +129,7 @@ function conversationAtHook(original: readonly RequestMessage[], observed: reado
 
 function* messageEffects(left: RequestMessage[], right: RequestMessage[], model: ModelIdentity | undefined): Generator<void, MessageGap[]> {
   const changes: MessageGap[] = [];
-  let from = 0;
+  let from = 0, common = 0;
   const ranges = yield* comparingRanges(left.map(messageKey), right.map(messageKey));
   for (const r of ranges) {
     const before = left.slice(r.a, r.endA).flatMap((m) => displayParts(m, model));
@@ -143,7 +143,9 @@ function* messageEffects(left: RequestMessage[], right: RequestMessage[], model:
     }
     const oldParts = before.filter((p) => !unchanged.has(p.label));
     const newParts = after.filter((p) => !unchanged.has(p.label));
-    const common = r.a - from;
+    // A changed range may have no visible parts. Keep the unchanged
+    // messages on either side of it, but don't count the change itself.
+    common += r.a - from;
     if (oldParts.length === 1 && newParts.length === 1) {
       const { text: oldText, ...old } = oldParts[0]!;
       const { text: newText, ...current } = newParts[0]!;
@@ -153,6 +155,7 @@ function* messageEffects(left: RequestMessage[], right: RequestMessage[], model:
     } else if (oldParts.length || newParts.length) {
       changes.push({ common, before: oldParts, after: newParts });
     }
+    if (oldParts.length || newParts.length) common = 0;
     from = r.endA;
     if (r !== ranges.at(-1)) yield;
   }
