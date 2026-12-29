@@ -71,6 +71,8 @@ export default async function () {
 
   // The editor offers each tab, and in it each inner tab pie-boy has, QUEST too; any other name adds one.
   const { createTabs } = await load('layout.ts');
+  // createTabs resolves user layouts against the registry in this process, not the listing child.
+  await (await load('panels/index.ts')).loadPanels(withQuest);
   const tabs = createTabs(withQuest);
   assert.deepEqual(schema.properties.tabs.propertyNames.enum, tabs.map((tab) => tab.label));
   for (const tab of tabs) {
