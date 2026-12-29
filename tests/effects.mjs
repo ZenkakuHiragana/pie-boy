@@ -1,3 +1,4 @@
+// EFFECTS shows what changed before a model call, including the number of unchanged messages between edits.
 import assert from 'node:assert/strict';
 import { api, assistant, harness, load, plain, renderLayoutFrame, system, theme, tui, user } from './support.mjs';
 

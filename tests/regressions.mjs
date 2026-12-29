@@ -1,3 +1,4 @@
+// A deferred capture must not replace newer input or carry private metadata across sessions.
 import assert from 'node:assert/strict';
 import {harness,system,user,assistant,tool,load} from './support.mjs';
 const input=h=>h.context.contextData(h.state).last;
@@ -41,7 +42,7 @@ await after.capture([...after.entries.map(e=>e.message),image,signed]);
 const snap=input(after);assert.ok(snap);
 const raw=JSON.stringify(snap);
 for(const forbidden of ['RAW IMAGE','RAW TEXT SIGNATURE','RAW THINKING SIGNATURE','RAW TOOL SIGNATURE'])assert.ok(!raw.includes(forbidden),forbidden);
-console.log('round1 regression assertions passed');
+console.log('capture redaction and signature assertions passed');
 
 // The scheduled path publishes without a consumer read, and deferred failures are contained.
 const scheduled=await harness();scheduled.fallback='SCHEDULED';
