@@ -51,7 +51,7 @@ export default async function () {
     }
   }
 
-  const temp=join(tmpdir(),'pi');await mkdir(temp,{recursive:true});const dir=await mkdtemp(join(temp,'pie-boy-tokenizers-'));
+  const temp=join(process.env.PI_SCRATCHPAD ?? tmpdir(),'pi');await mkdir(temp,{recursive:true});const dir=await mkdtemp(join(temp,'pie-boy-tokenizers-'));
   try {
     const path=join(dir,'SKILL.md');await writeFile(path,f.skillRaw.text,'utf8');
     const skill={name:'alpha',description:'日本語の説明',filePath:path};

@@ -13,7 +13,7 @@ npm test
 ```
 
 On a headless Linux host, run `COLORTERM=truecolor npm test` so Pi renders the
-RGB colours checked by the terminal tests. To keep the runner's scratch
+RGB colors checked by the terminal tests. To keep the runner's scratch
 directory, set `PI_SCRATCHPAD` to an existing folder before running the tests.
 
 To investigate a failure, use the prefix printed before the colon in the
@@ -59,7 +59,10 @@ Put files a test writes in a new folder under `PI_SCRATCHPAD`.
 
 `tests/live/` holds checks that need the native node-pty, real programs and a real
 Pi. Run them on Windows and on Linux (WSL works) after changing the terminal panels,
-node-pty or its version:
+node-pty or its version. Both checks need Bash, and the Pi check also needs
+`less`. On Linux, put them on `PATH`. On Windows the tests expect Git for
+Windows at `C:\Program Files\Git` and use its `usr/bin/bash.exe` and
+`usr/bin/less.exe`:
 
 ```sh
 scratch=$(mktemp -d)

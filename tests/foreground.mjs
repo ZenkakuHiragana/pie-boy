@@ -14,8 +14,8 @@ async function textOwnership(themeText) {
   const dark = JSON.parse(await readFile(join(themeDir, 'dark.json'), 'utf8'));
   dark.name = 'default-text';
   dark.colors.text = '';
-  await mkdir(join(tmpdir(), 'pi'), { recursive: true });
-  const dir = await mkdtemp(join(tmpdir(), 'pi', 'pie-boy-theme-'));
+  await mkdir(join(process.env.PI_SCRATCHPAD ?? tmpdir(), 'pi'), { recursive: true });
+  const dir = await mkdtemp(join(process.env.PI_SCRATCHPAD ?? tmpdir(), 'pi', 'pie-boy-theme-'));
   try {
     const path = join(dir, 'default-text.json');
     await writeFile(path, JSON.stringify(dark), 'utf8');

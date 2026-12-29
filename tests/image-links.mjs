@@ -72,8 +72,8 @@ function sent(lines) {
 async function shrinking() {
   const { setupImages } = await load('features/image.ts');
   const { Image } = await import('imagescript');
-  await mkdir(join(tmpdir(), 'pi'), { recursive: true });
-  const dir = await mkdtemp(join(tmpdir(), 'pi', 'pie-boy-image-'));
+  await mkdir(join(process.env.PI_SCRATCHPAD ?? tmpdir(), 'pi'), { recursive: true });
+  const dir = await mkdtemp(join(process.env.PI_SCRATCHPAD ?? tmpdir(), 'pi', 'pie-boy-image-'));
   const capabilities = tui.getCapabilities();
   const cell = tui.getCellDimensions();
   try {

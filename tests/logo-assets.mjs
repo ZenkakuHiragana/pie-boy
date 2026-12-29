@@ -55,8 +55,8 @@ export default async function logoAssets() {
   const { assetsFolder, setupLogo, logoData } = await load('features/logo.ts');
   const { Image } = await import('imagescript');
   const png = (color) => new Image(2, 2).fill(color).encodePNG();
-  await mkdir(join(tmpdir(), 'pi'), { recursive: true });
-  const dir = await mkdtemp(join(tmpdir(), 'pi', 'pie-boy-logo-'));
+  await mkdir(join(process.env.PI_SCRATCHPAD ?? tmpdir(), 'pi'), { recursive: true });
+  const dir = await mkdtemp(join(process.env.PI_SCRATCHPAD ?? tmpdir(), 'pi', 'pie-boy-logo-'));
   try {
     const agent = join(dir, 'agent');
     const assets = assetsFolder(agent);

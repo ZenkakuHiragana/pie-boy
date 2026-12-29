@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { harness, load, renderLayoutFrame, plain } from './support.mjs';
 
 export default async function skillPreview() {
-  const temp = join(tmpdir(), 'pi');
+  const temp = join(process.env.PI_SCRATCHPAD ?? tmpdir(), 'pi');
   await mkdir(temp, {recursive:true});
   const dir = await mkdtemp(join(temp, 'pie-boy-preview-'));
   try {
