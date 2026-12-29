@@ -66,6 +66,7 @@ interface ModelsRead {
 const NOTHING_READ: ModelsRead = Object.freeze({ available: [], scoped: [], current: "", thinkingLevel: "" });
 
 interface ModelFeature {
+  latestSwitch?: symbol;
   pi: ExtensionAPI;
   env: FeatureEnv;
   data: ModelData;
@@ -172,15 +173,17 @@ export function switchModel(state: PieBoyState, item: ModelItem): void {
   if (!feature) return;
   const { pi, env, data } = feature;
   if (item.key === data.current) return;
+  const attempt = feature.latestSwitch = Symbol();
   if (data.failure) {
     data.failure = undefined;
     env.changed(data);
   }
   pi.setModel(item.model)
     .then((switched) => {
-      if (!switched) data.failure = { key: item.key, text: `No authentication is configured for ${item.provider}.` };
+      if (feature.latestSwitch === attempt && !switched) data.failure = { key: item.key, text: `No authentication is configured for ${item.provider}.` };
     })
     .catch((error: unknown) => {
+      if (feature.latestSwitch !== attempt) return;
       data.failure = { key: item.key, text: sanitize(error instanceof Error ? error.message : String(error)) };
     })
     .finally(() => env.changed(data));

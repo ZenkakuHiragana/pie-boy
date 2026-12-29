@@ -91,6 +91,19 @@ export default async function () {
   text = frame(detail);
   assert.match(text, /b\/beta {2}· {2}enter or click to switch/);
   assert.doesNotMatch(text, /cannot read the key|No authentication/, 'a successful switch leaves no failure');
+  // An earlier attempt reports a failure only after a retry has succeeded.
+  for (const outcome of ['missing credentials', 'rejected']) {
+    const first = Promise.withResolvers();
+    setModel = () => first.promise;
+    list.list.activate();
+    setModel = async () => true;
+    list.list.activate();
+    await new Promise(resolve => setImmediate(resolve));
+    if (outcome === 'rejected') first.reject(new Error('old failure'));
+    else first.resolve(false);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.doesNotMatch(frame(detail), /old failure|No authentication/, outcome);
+  }
   let asked = 0;
   setModel = async () => { asked++; return true; };
   list.list.move(-1);
