@@ -263,6 +263,40 @@ export default async function () {
     shell.selectTab(1);
     [tabRow] = await bars(1000);
     has(tabRow, off('ONE'), 'the blinking stops once the conversation was shown');
+
+    // Returning to CHAT should not reformat the entire history. Count actual
+    // Markdown transforms, not render calls (Pi can serve those from cache).
+    shell.selectTab(0);
+    let transforms = 0, prefix = 'Original';
+    const message = new tui.Markdown('reply', 0, 0, themes.getMarkdownTheme(), undefined, {
+      transform(text) { transforms++; return prefix + ' ' + text; },
+    });
+    chat.addChild(message);
+    said.scrollToEnd();
+    assert.match(drawn(), /Original reply/);
+    const warm = transforms;
+    shell.stepPage(1);
+    assert.doesNotMatch(drawn(), /Original reply/);
+    chat.addChild(new tui.Text('New while hidden', 0, 0));
+    shell.stepPage(1);
+    const back = drawn();
+    assert.match(back, /Original reply/);
+    assert.match(back, /New while hidden/);
+    assert.equal(transforms, warm, 'an unchanged message is not transformed again on return');
+
+    // Pi invalidates only the mounted root when rendering settings change.
+    shell.stepPage(1);
+    drawn();
+    prefix = 'Updated';
+    screen.invalidate();
+    shell.stepPage(1);
+    assert.match(drawn(), /Updated reply/, 'a hidden transcript still receives Pi invalidations');
+    const updated = transforms;
+    shell.stepPage(1);
+    drawn();
+    shell.stepPage(1);
+    assert.match(drawn(), /Updated reply/);
+    assert.equal(transforms, updated, 'catching up one page does not invalidate the others');
   } finally {
     emit('session_shutdown', { reason: 'quit' });
     screen.stop({ preserveScreen: true });

@@ -98,7 +98,11 @@ export function createMount(options: {
   /** Pi's root and its two children, found together by attach. */
   let pi: { base: Component; transcript: Component; dock: Component } | undefined;
   /** The roots of the pages built on Pi's root, by shownPage's key. */
-  const roots = new Map<string, Component>();
+  const roots = new Map<string, { root: Component; refresh: () => void }>();
+  // Pi invalidates only the mounted root (e.g. on a theme change). Hidden
+  // pages catch up on return. An ordinary switch must not evict Pi's cached
+  // Markdown for every message in the transcript.
+  let generation = 0;
   let tabsShown = false;
   let carryTaken = false;
   let warnedShape = false;
@@ -121,7 +125,7 @@ export function createMount(options: {
     return !!ui && (ui.terminal.columns < MIN_COLUMNS || ui.terminal.rows < MIN_ROWS);
   };
   /** Whether a root is Pi's own or one of the tabs': another extension's is left alone. */
-  const ours = (root: Component | undefined) => !!root && (root === pi?.base || [...roots.values()].includes(root));
+  const ours = (root: Component | undefined) => !!root && (root === pi?.base || [...roots.values()].some((page) => page.root === root));
 
   const attach = () => {
     const ui = tui();
@@ -161,6 +165,7 @@ export function createMount(options: {
         notify("pie-boy: the terminal is " + ui.terminal.columns + " x " + ui.terminal.rows + ", smaller than " + MIN_COLUMNS + " x " + MIN_ROWS + "; the tabs come back when it is larger", "info");
       }
       if (piRoot(ui) !== pi.base) {
+        pi.base.invalidate();
         ui.setLayoutRoot(pi.base);
         ui.requestRender();
       }
@@ -168,17 +173,31 @@ export function createMount(options: {
     }
     small = false;
     setTabsShown(true);
+    // While Pi owned the screen we could not observe its invalidations.
+    if (piRoot(ui) === pi.base) generation++;
     const page = shownPage();
-    let root = roots.get(page.key);
-    if (!root) {
-      root = page.build(pi.dock);
+    let mounted = roots.get(page.key);
+    if (!mounted) {
+      const root = page.build(pi.dock);
       (root as RootWithBase)[BASE] = pi.base;
-      roots.set(page.key, root);
+      // Only wrap the page we built, never Pi's transcript or dock. Catching
+      // up a hidden page must not invalidate the page we just left.
+      const invalidate = root.invalidate.bind(root);
+      let seen = -1;
+      const refresh = () => {
+        if (seen === generation) return;
+        invalidate();
+        seen = generation;
+      };
+      root.invalidate = () => {
+        generation++;
+        refresh();
+      };
+      mounted = { root, refresh };
+      roots.set(page.key, mounted);
     }
-    // Pi invalidates only the components it shows (on a theme change, for one), so
-    // a page coming on screen draws from scratch.
-    root.invalidate();
-    ui.setLayoutRoot(root);
+    mounted.refresh();
+    ui.setLayoutRoot(mounted.root);
     // Not a forced render: that clears the screen (ESC[2J), and terminals built on
     // libghostty-vt (herdr, Ghostty) then free every Kitty image without a placement,
     // while pi-tui still counts it as sent and only places it again; the image of a
