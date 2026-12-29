@@ -1,83 +1,137 @@
-# pie-boy で作業するエージェントへ
+# Instructions for agents working on pie-boy
 
-## README に書くこと
+## Language and commits
 
-README は、初めて来た人が pie-boy を使うかどうかを決めて、使い始めるために読む。
-書くのは、何ができるかと、使い始めるのに要る操作と設定だけである。
+Use English for documentation (including the README, ADRs and this file),
+code comments, tests, commit messages, and issues and pull requests you
+write. Speak Japanese with the user.
 
-文を足す前に、それを読んだ人のすることが変わるかを確かめる。変わらない文は書かない。
+Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)
+for new commits. Do not rewrite existing history to match.
 
-- 何ができるかは短い一文で言う。どこをどう操作するとどこがどう変わるかを書き下さない。それは触れば分かる。
-  - 例: 区切りの大きさを変える操作の説明は `You can drag the rule with the mouse to resize the panels.` で足りる。
-    つかめる場所の種類、大きさが保存されること、保存先は書かない。
-- 仕組み、保存先、内部のファイル、実装の都合は書かない。
-- 間違いや失敗の説明は書かない。それは警告や画面の表示が自分で伝える。
-  README で補いたくなったら、説明なしで済むように作りの方を直す。
-- エディターの補完で出るもの（アクション名の一覧など）は config.schema.json に任せて、README に並べない。
-- 書いた文が正しいことは、載せる理由にならない。載せる理由は、読んだ人に要ることだけである。
+- Write a short subject in the imperative: `type: what changes`. Use a
+  scope when it helps identify the area, as in `fix(layout): resize only
+  the panels next to the divider`. Do not add emoji.
+- Choose the type by the purpose of the change: `feat` for a feature,
+  `fix` for a bug fix, `refactor` for restructuring without changing
+  behavior, `perf` for performance, `test` for tests, `docs` for
+  documentation, `ci` for automation, `build` for builds or dependencies,
+  and `chore` for other maintenance.
+- After a blank line, explain why the change was needed. Refer to relevant
+  ADRs rather than repeating them. Omit the body if the reason is obvious,
+  as in `docs: show Pi compatibility status in the README`.
+- For breaking changes, put `!` before the colon and include a
+  `BREAKING CHANGE:` footer explaining what is no longer compatible.
 
-## テストの読みやすさと書き方
+## What belongs in the README
 
-読みやすいテストとは、実装や入力生成の仕組みを先に解読しなくても、
-何を守るのか、どんな場面で、何が起きれば正しいと分かるのかを読者が説明できるテストである。
-失敗したときは、どの場面で期待と実際がどう違ったかを出力からたどれるようにする。
+The README helps newcomers decide whether to use pie-boy and get started.
+Include only what it can do and the steps and settings needed to start.
 
-- テスト名には、手法や関数名だけでなく、守る振る舞いを書く。
-- 期待の根拠は機能の目的や合意した仕様に置く。実装と同じ計算をなぞって正解を作らない。
-  探索で見つけた反例は、破れた仮説が本当に仕様から導けるか確かめてから回帰テストにする。
-- 場面を決める入力・操作と、結果を確かめる箇所を一緒に読めるようにする。
-  共通の準備を切り出しても、結果を左右する条件は呼び出し側に残す。
-- 観測する場所を、守る振る舞いに合わせる。Pi との互換性を確かめるなら、
-  変わると困る部分をテスト側で再現せず、Pi 自身に実行させる。
-- 生成テストでは、何を変えても何が成り立つのかを、小さな一例から読めるようにする。
-  失敗時には再現用のシードだけでなく、具体的な入力や操作列と、違いが出た値を示す。
+Before adding a sentence, ask whether it changes what the reader will do.
+If not, leave it out.
 
-たとえば [EFFECTS](tests/effects-properties.mjs) で `old A A` が `A A new` になったとき、
-削除と追加の間には同じ文が **2 件**残る。文の種類ではなく発言を数えるからだ。
-[チャットの画像](tests/pi-chat.mjs) なら、画像がないだけでは成功としない。
-Pi が最初に画像を描くこと、タブを表示すると画像が消えてツール呼び出しは残ることを確かめる。
+- Describe each capability in one short sentence. Do not walk through
+  every gesture and its visible effects. Readers can see those for themselves.
+  - For example, `You can drag the rule with the mouse to resize the panels.`
+    is enough. Omit the kinds of drag handles, the fact that sizes are
+    saved, and where they are saved.
+- Leave out how things work, storage locations, internal files, and
+  implementation constraints.
+- Do not explain mistakes or failures. Warnings and the UI should speak
+  for themselves. If you feel the need to explain one in the README,
+  fix the product so the explanation is unnecessary.
+- Leave lists available through editor completion, such as action names,
+  to `config.schema.json`.
+- Being true is not a reason to include a sentence. The reader needing
+  it is.
 
-## 設計の判断
+## Writing readable tests
 
-- 次の場面では、決めずに止まって聞く。
-  - 承認された決定（ADR、合意した原則や方針）を変える、例外を足す、やめる。文書を実装に合わせるため
-    の書き換えも含む。
-  - 頼まれた修正の手段として、利用者に見える振る舞いや、新しいトレードオフ（通信、メモリ、上限など）
-    を持ち込む。
-  - 案が二つ以上あって、目的からは一つに決まらない。
-- 「全部直して」のように広く任されても、設計の判断までは任されていない。
+Readers should be able to explain what a test protects, the scenario it
+covers, and what outcome counts as correct without first deciphering the
+implementation or the input generator. On failure, the output should show
+which scenario failed and how the actual result differed from the expected one.
 
-### 試行：依頼を超える改善
+- Name the behavior the test protects, not just the technique or function.
+- Derive expectations from the feature's purpose or the agreed specification.
+  Do not repeat the implementation's calculation to get the expected value.
+  Before turning a counterexample found during exploration into a regression
+  test, check that the disproved hypothesis actually follows from the spec.
+- Keep the inputs and actions that define the scenario close to the
+  assertions. Even when extracting shared setup, leave the conditions
+  that affect the outcome visible at the call site.
+- Observe the behavior where it matters. For Pi compatibility, have Pi
+  itself run the part whose behavior must not change. Do not recreate it
+  in the test.
+- In generated tests, use a small example to show what varies and what
+  must hold across those variations. On failure, report the concrete
+  inputs or action sequence and the values that differed, not just the seed.
 
-- 依頼と既存の合意を満たすのに不要な追加改善は、実装せず、その採否だけを尋ねることもしない。
-- 必要な検証や、上記の条件に当たる相談は省かない。現状を承認済みとみなす根拠にはしない。
+For example, when `old A A` becomes `A A new` in
+[EFFECTS](tests/effects-properties.mjs), **two** identical messages remain
+between the deletion and the addition. We count messages, not distinct texts.
+For [chat images](tests/pi-chat.mjs), the absence of an image alone is not
+a pass. Check that Pi draws the image first, then that showing the tabs
+hides the image but leaves the tool call visible.
 
-## 設計判断の記録（ADR）
+## Design decisions
 
-### 実装の前後に確かめること
+Stop and ask the user rather than deciding on your own when:
 
-- 実装前に `docs/adr/` から変更に関係する ADR を読み、守るべき決定と、その根拠になった機能の目的を確かめる。
-- 実装と承認済みの決定が両立しないと分かったら、そこで止まる。実装に合わせて ADR を直さず、
-  どこがなぜ両立しないかを示して相談する。
-- 実装後は、変更した機能が決定に従い、元の目的も果たせることを検証する。
+- You would change, make an exception to, or abandon an approved decision
+  (an ADR or an agreed principle or policy). This includes rewriting
+  documentation to match the implementation.
+- Your way of making a requested fix would introduce new user-visible
+  behavior or a new trade-off, such as network access, memory use, or a limit.
+- Two or more options remain and the goal does not determine which to choose.
 
-### 書き方
+Even a broad request such as “fix everything” does not delegate design decisions.
 
-`docs/adr/` に、一つの設計判断につき一つの ADR を置く。後から読む人が、なぜそう決めたかをたどれるように書く。
+### Trial: improvements beyond the request
 
-- 表題：番号と、何を決めたか。
-- `Status` と `Date`：承認状態と日付。
-- `Context`：機能の目的、重視する価値観、判断が必要になった事情。
-- `Decision`：採用した判断とその理由。
-- `Consequences`：得られるものと、受け入れた制約や代償。
+Do not implement improvements that are unnecessary to meet the request
+and existing agreements. Do not ask the user just to decide whether to
+include such improvements, either.
 
-実装ファイルの一覧、作業の進捗、現在の実装状況は書かない。
+This does not excuse skipping necessary verification or the consultations
+required above. It does not imply approval of the status quo.
 
-### 承認と変更
+## Architecture decision records (ADRs)
 
-- 実装後に ADR を書く場合も、`accepted` として記録するのは利用者が承認した設計判断だけ。
-  現行の実装、テストの成功、エージェントの解釈は承認の根拠にならない。
-- 承認済みの決定を変える、撤回する、例外を加えるときは、実装前に利用者の承認を得る。
-  何をどう変えるかは新しい ADR に記録する。
-- 承認済みの ADR は書き換えない。別の ADR による置き換えが承認されたときだけ、
-  旧 ADR の `Status` を `superseded` に変え、そこに後継 ADR へのリンクを添える。
+### Before and after implementation
+
+- Before implementing a change, read the relevant ADRs in `docs/adr/`.
+  Identify the decisions to uphold and the purpose of the feature that
+  motivated them.
+- If the implementation conflicts with an approved decision, stop there.
+  Show the user where and why they conflict and ask how to proceed.
+  Do not change the ADR to fit the implementation.
+- After implementation, verify that the changed feature both follows
+  the decisions and still serves its original purpose.
+
+### Writing an ADR
+
+Keep one ADR per design decision in `docs/adr/`. Write it so future
+readers can follow why the decision was made.
+
+- Title: the number and what was decided.
+- `Status` and `Date`: approval status and date.
+- `Context`: the feature's purpose, the values that mattered, and the
+  circumstances that called for a decision.
+- `Decision`: what was chosen and why.
+- `Consequences`: what we gain and the constraints and costs we accept.
+
+Omit lists of implementation files, progress reports, and descriptions
+of the current implementation state.
+
+### Approval and changes
+
+- Mark a decision `accepted` only if the user approved it, even when
+  writing the ADR after implementation. Existing code, passing tests,
+  and an agent's interpretation are not evidence of approval.
+- Get the user's approval before implementing a change, reversal, or
+  exception to an approved decision. Record what changes and how in a new ADR.
+- Do not rewrite accepted ADRs. Only when the user approves a replacement
+  ADR, change the old ADR's `Status` to `superseded` and link to its successor
+  there.
