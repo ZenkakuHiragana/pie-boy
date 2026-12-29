@@ -3,7 +3,7 @@
 // other, and when the feature asks: only while STAT is shown, and not for a provider the
 // session has left. quota-axi is a script standing in for it; nothing reaches the network.
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { jiti, load } from './support.mjs';
@@ -45,8 +45,9 @@ export default async function () {
 
   // quota-axi runs with Pi's agent folder, its own home, the key Pi resolved, and none of the caller's sign-ins.
   const root = mkdtempSync(join(process.env.PI_SCRATCHPAD || tmpdir(), 'usage-'));
-  const saved = { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, OPENAI_API_KEY: process.env.OPENAI_API_KEY };
+  const saved = { TMPDIR: process.env.TMPDIR, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, OPENAI_API_KEY: process.env.OPENAI_API_KEY };
   try {
+    if (process.platform !== 'win32') process.env.TMPDIR = root;
     const own = join(root, 'node_modules', 'pie-boy', 'state');
     const quota = join(root, 'node_modules', 'quota-axi');
     mkdirSync(own, { recursive: true });
@@ -68,11 +69,30 @@ export default async function () {
     const claude = await seen({ id: 'claude', keyEnv: 'CLAUDE_CODE_OAUTH_TOKEN' }, 'pi token');
     assert.deepEqual(claude.args, ['--provider', 'claude', '--json', '--full', '--no-credential-refresh']);
     assert.equal(claude.agent, join(root, 'agent'));
-    assert.equal(claude.home, join(tmpdir(), 'pie-boy-quota-axi'));
+    if (process.platform === 'win32') {
+      assert.equal(claude.home, join(tmpdir(), 'pie-boy-quota-axi'));
+    } else {
+      assert.equal(claude.home, join(root, `pie-boy-quota-axi-${process.geteuid()}`));
+      const info = lstatSync(claude.home);
+      assert.equal(info.uid, process.geteuid());
+      assert.equal(info.mode & 0o777, 0o700);
+      assert.equal((await seen({ id: 'claude' })).home, claude.home, 'reuse the private cache');
+    }
     assert.equal(claude.token, 'pi token');
     assert.deepEqual(claude.leaked, []);
     assert.equal((await seen({ id: 'codex' }, 'pi token')).token, null, 'a provider without keyEnv gets no key');
     assert.deepEqual(await readQuota({ id: 'broken' }, undefined, root, signal), { error: 'quota-axi: could not read' });
+    if (process.platform !== 'win32') {
+      const refused = async (scenario) => {
+        const result = await readQuota({ id: 'claude' }, undefined, root, signal);
+        assert.match(result.error, /not a private directory/, scenario);
+      };
+      chmodSync(claude.home, 0o755);
+      await refused('do not reuse a public directory');
+      rmSync(claude.home, { recursive: true });
+      symlinkSync(root, claude.home);
+      await refused('do not follow a link even to a private directory');
+    }
   } finally {
     for (const [name, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[name];

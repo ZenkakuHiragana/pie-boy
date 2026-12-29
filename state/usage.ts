@@ -1,6 +1,6 @@
 /**
- * The allowance windows STAT shows, read with quota-axi (a pinned dependency; it
- * needs Node 22.19 or later, as Pi does). quota-axi asks the vendor for the account's
+ * The allowance windows STAT shows, read with quota-axi.
+ * quota-axi asks the vendor for the account's
  * usage and reports each window's length and kind; the gauges take a window by what
  * quota-axi reports for it, never by its name.
  *
@@ -12,7 +12,7 @@
  * and no other. quota-axi would otherwise also read other tools' sign-ins (Claude
  * Code's, Codex's, OpenCode's, the Grok and MiniMax CLIs', API keys in environment
  * variables) and may prefer them, so it runs with only the environment a process
- * needs (QUOTA_ENV) and its home, data, config and cache folders in QUOTA_HOME, where
+ * needs (QUOTA_ENV) and its home, data, config and cache folders in a private home, where
  * no sign-in is. Pi's agent folder is named for it, so it reads Pi's auth.json; a
  * provider whose key Pi resolves from elsewhere gets the key in the variable
  * quota-axi reads first (QuotaProvider.keyEnv). When the Codex reading fails,
@@ -25,7 +25,7 @@
  * --no-credential-refresh keeps quota-axi from renewing a sign-in through a vendor CLI.
  */
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -107,12 +107,23 @@ function quotaBin(): string {
 function isQuotaAxi(file: string): boolean {
   return existsSync(file) && (JSON.parse(readFileSync(file, "utf8")) as { name?: unknown }).name === "quota-axi";
 }
-/**
- * quota-axi's home: no sign-in is kept there, only quota-axi's own cache. The
- * temporary folder is the user's own on Windows and macOS; on Linux it is the shared
- * /tmp, where another user could make this folder first.
- */
-const QUOTA_HOME = join(tmpdir(), "pie-boy-quota-axi");
+/** Share quota-axi's cache between sessions, never between users of a shared temp directory. */
+function quotaHome(): string {
+  if (process.platform === "win32") return join(tmpdir(), "pie-boy-quota-axi");
+  const uid = process.geteuid!();
+  const home = join(tmpdir(), `pie-boy-quota-axi-${uid}`);
+  try {
+    mkdirSync(home, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  // Do not follow a pre-existing link or change permissions on somebody else's directory.
+  const info = lstatSync(home);
+  if (!info.isDirectory() || info.uid !== uid || (info.mode & 0o077) !== 0) {
+    throw new Error("quota-axi home is not a private directory: " + home);
+  }
+  return home;
+}
 /** A reading that takes longer is given up. */
 const QUOTA_TIMEOUT_MS = 60_000;
 /**
@@ -135,26 +146,28 @@ export function readQuota(
   agentDir: string,
   signal: AbortSignal,
 ): Promise<{ reading?: QuotaReading; error?: string }> {
+  let bin: string;
+  let home: string;
+  try {
+    bin = quotaBin();
+    home = quotaHome();
+  } catch (error) {
+    return Promise.resolve({ error: `quota-axi: ${firstLine(error instanceof Error ? error.message : String(error))}` });
+  }
   const env: NodeJS.ProcessEnv = {
     ...Object.fromEntries(Object.entries(process.env).filter(([name]) => QUOTA_ENV.has(name.toUpperCase()))),
-    HOME: QUOTA_HOME,
-    USERPROFILE: QUOTA_HOME,
-    APPDATA: join(QUOTA_HOME, "AppData", "Roaming"),
-    LOCALAPPDATA: join(QUOTA_HOME, "AppData", "Local"),
-    XDG_CONFIG_HOME: join(QUOTA_HOME, ".config"),
-    XDG_DATA_HOME: join(QUOTA_HOME, ".local", "share"),
-    XDG_CACHE_HOME: join(QUOTA_HOME, ".cache"),
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(home, "AppData", "Roaming"),
+    LOCALAPPDATA: join(home, "AppData", "Local"),
+    XDG_CONFIG_HOME: join(home, ".config"),
+    XDG_DATA_HOME: join(home, ".local", "share"),
+    XDG_CACHE_HOME: join(home, ".cache"),
     PI_CODING_AGENT_DIR: agentDir,
     // OpenCode Go is read from Pi's auth.json only when asked to.
     QUOTA_AXI_OPENCODE_GO_PI_AUTH: "1",
     ...(provider.keyEnv && key ? { [provider.keyEnv]: key } : {}),
   };
-  let bin: string;
-  try {
-    bin = quotaBin();
-  } catch (error) {
-    return Promise.resolve({ error: `quota-axi: ${firstLine(error instanceof Error ? error.message : String(error))}` });
-  }
   return new Promise((resolve) => {
     execFile(
       process.execPath,
