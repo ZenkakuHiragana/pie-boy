@@ -47,7 +47,7 @@ import { sanitize } from "../state/core.ts";
 import { Lines } from "../screen/lines.ts";
 import { noSignalLines } from "../screen/nosignal.ts";
 import { bar, ListLines, Selection, spinner, withCursor } from "./common.ts";
-import { type ListControl, type PanelEnv, registerPanel } from "./registry.ts";
+import { type ListControl, type PanelEnv, registerFeaturePanel } from "./registry.ts";
 
 /** The actions every RADIO panel reads (radioKey). */
 const RADIO_ACTIONS: readonly PieBoyAction[] = ["pieBoy.radio.next", "pieBoy.radio.volumeUp", "pieBoy.radio.volumeDown"];
@@ -96,7 +96,7 @@ function stationLabel(station: Station): string {
   return sanitize(station.name.replace(/\r\n|[\r\n\t]/g, " "));
 }
 
-registerPanel("stations", (env) => {
+registerFeaturePanel("radio", "stations", (env) => {
   // A rename can carry the cursor, but not a confirmation made under the old name.
   let armed: string | undefined;
   const selectedId = (index: number) => {
@@ -228,7 +228,7 @@ function saveErrorLines(env: PanelEnv, width: number, lines: string[]): void {
 
 /* ------------------------------------------------------------ SEARCH */
 
-registerPanel("radiosearch", (env) => {
+registerFeaturePanel("radio", "radiosearch", (env) => {
   const input = new Input({ prompt: "› " });
   let typing = false;
   /** Bumped on every key typed, so that the cached lines follow the cursor. */
@@ -392,7 +392,7 @@ function searchItems(search: SearchData): SearchItem[] {
 
 /* ------------------------------------------------------------ OUTPUT */
 
-registerPanel(RADIO_OUTPUT_PANEL, (env) => {
+registerFeaturePanel("radio", RADIO_OUTPUT_PANEL, (env) => {
   const selection = new RadioSelection(
     () => radioData(env.state).outputs.devices.map((device) => device.name),
     (index) => {
@@ -456,7 +456,7 @@ function outputLines(env: PanelEnv, selection: Selection, width: number): string
 
 /* ------------------------------------------------------------ NOW PLAYING */
 
-registerPanel(NOW_PLAYING_PANEL, (env) => {
+registerFeaturePanel("radio", NOW_PLAYING_PANEL, (env) => {
   let view: SizedView | undefined;
   const panel = framed(
     env.theme,

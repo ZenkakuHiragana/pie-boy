@@ -1,3 +1,4 @@
+// Validate settings and key conflicts against the panels each configuration enables.
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -89,6 +90,17 @@ export default async function () {
     const { panelActions } = await load('panels/registry.ts');
     const { createTabs } = await load('layout.ts');
     const useOf = (value) => keyUse(createTabs(parseConfig(value).config), panelActions);
+    // Loading a feature for another session must not enable it in this one.
+    for (const panel of ['questlist', 'questdetail', 'stations', 'radiosearch', 'radiooutput', 'nowplaying']) {
+      const tabs = { TERM: { EXTRA: { layout: panel } } };
+      const problems = [];
+      const disabled = createTabs(settings({ features: { radio: false, quest: false }, tabs }), problems);
+      const extra = (pages) => pages.find(tab => tab.label === 'TERM').pages.find(page => page.label === 'EXTRA');
+      assert.equal(extra(disabled).layout.error, 'NO PANEL: ' + panel, panel);
+      assert.deepEqual(problems, ['tabs.TERM.EXTRA.layout: no panel "' + panel + '"; shown as NO PANEL']);
+      const enabled = createTabs(settings({ features: { radio: true, quest: true }, tabs }));
+      assert.equal(extra(enabled).layout, panel, 'the other session can still show ' + panel);
+    }
     const all = useOf({ features: { quest: true } });
     assert.deepEqual(keyProblems(defaults, all), [], 'the default keys have no problems');
     assert.equal(defaults.matches('\x1b1', 'pieBoy.tab.term'), true);

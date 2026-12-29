@@ -37,8 +37,8 @@
  * terminal, Pi does not draw an image whose top row has scrolled out of view,
  * and Mermaid diagrams wider than the transcript fall back to source code.
  */
-import { DEFAULT_CONFIG, type PageConfig, type PieBoyConfig, terminalName } from "./config.ts";
-import { PANELS } from "./panels/registry.ts";
+import { DEFAULT_CONFIG, type PieBoyConfig, terminalName } from "./config.ts";
+import { panelEnabled } from "./panels/registry.ts";
 import { type Arrangement, mapArrangement } from "./screen/layout-rules.ts";
 import type { PageDef, TabDef } from "./screen/layout.ts";
 
@@ -179,18 +179,18 @@ const tabs: TabDef[] = [
  * else after the last one, in the order the config has them. An entry without a layout
  * keeps the layout of the inner tab it replaces. A panel that is not there (a
  * terminal:<name> whose name is not among the config's terminals, or another panel
- * that is not registered; the built-in panels are registered by then, as index.ts
+ * that is disabled or not registered; the built-in panels are registered by then, as index.ts
  * loads them first) is shown as NO PANEL in its place. A new inner tab without a
  * layout shows LAYOUT ERROR. The entries for a tab that is not there are not used.
- * Each is told to `problems`, but entries for the tabs `off` (features turned off)
+ * Each is told to `problems`, but entries for disabled tabs
  * wait untold. An inner tab whose layout an entry gives has no `builtIn`.
  */
-function applyPages(tabs: TabDef[], pages: readonly PageConfig[], terminals: Readonly<Record<string, unknown>>, off: readonly string[], problems: string[]): TabDef[] {
+function applyPages(tabs: TabDef[], config: PieBoyConfig, problems: string[]): TabDef[] {
   /** The tabs that are not there, told once each. */
   const absent = new Set<string>();
-  return pages.reduce((current, page) => {
+  return config.pages.reduce((current, page) => {
     const path = `tabs.${page.tab}.${page.label}`;
-    if (off.includes(page.tab)) return current;
+    if (page.tab === "RADIO" && !config.features.radio) return current;
     const at = current.findIndex((tab) => tab.label === page.tab);
     if (at < 0) {
       if (!absent.has(page.tab)) problems.push(`tabs.${page.tab}: no such tab (tabs: ${current.map((tab) => tab.label).join(", ")}); its inner tabs are not used`);
@@ -200,7 +200,7 @@ function applyPages(tabs: TabDef[], pages: readonly PageConfig[], terminals: Rea
     // A terminal: panel registered by an earlier instance in this process may be one the config no longer has.
     const known = (id: string) => {
       const terminal = terminalName(id);
-      return terminal !== undefined ? Object.hasOwn(terminals, terminal) : id === "transcript" || PANELS.has(id);
+      return terminal !== undefined ? Object.hasOwn(config.terminals, terminal) : id === "transcript" || panelEnabled(id, config.features);
     };
     // Told once for each panel, also when both layouts of the arrangement have it.
     const missing = new Set<string>();
@@ -248,7 +248,7 @@ export function createTabs(config: PieBoyConfig = DEFAULT_CONFIG, problems: stri
   }).map((tab) => ({
     ...tab,
     pages: tab.pages.map((page) => ({ ...page, layout: kept?.(tab.label, page.label, page.layout) ?? page.layout, builtIn: page.layout })),
-  })), config.pages, config.terminals, config.features.radio ? [] : ["RADIO"], problems);
+  })), config, problems);
 }
 
 export default tabs;

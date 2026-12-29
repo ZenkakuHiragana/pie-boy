@@ -3,9 +3,9 @@ import { bindingText, panelKeys } from "../keybindings.ts";
 import { completeQuest, questData, selectedQuest, selectQuest } from "../features/quests.ts";
 import { framed } from "../screen/frame.ts";
 import { ListLines, Selection, withCursor } from "./common.ts";
-import { registerPanel } from "./registry.ts";
+import { registerFeaturePanel } from "./registry.ts";
 
-registerPanel("questlist", (env) => {
+registerFeaturePanel("quest", "questlist", (env) => {
   const keys = panelKeys(env);
   const selection = new class extends Selection {
     key(data: string): boolean {
@@ -55,7 +55,7 @@ registerPanel("questlist", (env) => {
   return { ...panel, list: selection };
 }, { own: ["pieBoy.quest.complete"] });
 
-registerPanel("questdetail", (env) => {
+registerFeaturePanel("quest", "questdetail", (env) => {
   const keys = panelKeys(env);
   const selection = new class extends Selection {
     private lastIndex = 0;

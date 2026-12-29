@@ -3,6 +3,7 @@
  * registerPanel; panels/index.ts loads the configured groups. A panel id in layout.ts names
  * one of them.
  */
+import type { PieBoyConfig } from "../config.ts";
 import type { PanelActions, PieBoyKeys } from "../keybindings.ts";
 import type { StatusArt } from "./status-art.ts";
 import type { Keybinding, TUI } from "@earendil-works/pi-tui";
@@ -121,6 +122,20 @@ export type PanelFactory = (env: PanelEnv) => PanelHandle;
 
 const factories = new Map<string, PanelFactory>();
 const actionsOf = new Map<string, PanelActions>();
+
+type Features = PieBoyConfig["features"];
+const requiredFeature = new Map<string, keyof Features>();
+
+/** A loaded module may also serve sessions with the feature turned off. */
+export function registerFeaturePanel(feature: keyof Features, id: string, factory: PanelFactory, actions?: Partial<PanelActions>): void {
+  registerPanel(id, factory, actions);
+  requiredFeature.set(id, feature);
+}
+
+export function panelEnabled(id: string, features: Features): boolean {
+  const feature = requiredFeature.get(id);
+  return factories.has(id) && (feature === undefined || features[feature]);
+}
 
 /** Panel factories by id. */
 export const PANELS: ReadonlyMap<string, PanelFactory> = factories;
