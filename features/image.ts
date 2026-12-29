@@ -1,7 +1,7 @@
 /**
  * Images in the transcript.
  *
- * pie-boy hides tool results from the transcript (they belong to TOOL LOG), which takes
+ * pie-boy hides tool results from the transcript (they belong to EXEC LOG), which takes
  * the images a tool returns with them. Instead the assistant writes an image link in its
  * own reply, and this feature draws it: every markdown body pi is about to render has its
  * standalone image links replaced by terminal image lines.
@@ -45,9 +45,9 @@ const MAX_HEIGHT_CELLS = 24;
  */
 const DECODE_PIXELS = 40_000_000;
 
-/** An image's lines for one width, cell size and image protocol. */
+/** An image's lines for one revision of its file, width, cell size and image protocol. */
 interface Entry {
-  /** The width, the cell size and the image protocol the lines are for. */
+  /** The file's revision, the width, the cell size and the image protocol the lines are for. */
   view: string;
   lines: readonly string[];
 }
@@ -69,7 +69,8 @@ interface Job {
 
 export function setupImages(pi: ExtensionAPI, env: FeatureEnv): void {
   /**
-   * The lines of each file, for the last width, cell size and protocol it was drawn at only.
+   * The lines of each file, for the last revision, width, cell size and protocol it was
+   * drawn at only. An earlier revision of a file is never drawn again.
    * Lines kept for an earlier width would place an image pi-tui counts as sent, and
    * terminals on libghostty-vt (herdr, Ghostty) free unplaced images when pi-tui clears
    * the screen for a new size: back at that width the image would stay blank. A new
@@ -91,26 +92,33 @@ export function setupImages(pi: ExtensionAPI, env: FeatureEnv): void {
     return image.render(width);
   };
 
+  /** Nothing kept or waiting for a file that is not drawn as it was. */
+  const drop = (path: string): undefined => {
+    cache.delete(path);
+    shrinker.replace(path, undefined);
+    return undefined;
+  };
+
   const renderImage = (path: string, width: number): readonly string[] | undefined => {
     if (width <= 0) return undefined;
     let modified: number;
     let size: number;
     try {
       const stats = statSync(path);
-      if (!stats.isFile()) return undefined;
+      if (!stats.isFile()) return drop(path);
       modified = stats.mtimeMs;
       size = stats.size;
     } catch {
-      return undefined;
+      return drop(path);
     }
-    const key = `${path}\u0000${modified}\u0000${size}`;
+    const key = path;
     const cell = getCellDimensions();
     const protocol = getCapabilities().images;
-    const view = `${width} ${cell.widthPx}x${cell.heightPx} ${protocol}`;
+    const view = `${modified} ${size} ${width} ${cell.widthPx}x${cell.heightPx} ${protocol}`;
     const cached = cache.get(key);
     if (cached?.view === view) return cached.lines;
     const mimeType = imageType(path);
-    if (!mimeType) return undefined;
+    if (!mimeType) return drop(path);
     let entry: Entry;
     let job: Job | undefined;
     try {
@@ -127,7 +135,7 @@ export function setupImages(pi: ExtensionAPI, env: FeatureEnv): void {
           box,
           mimeType: type,
           done: (shrunk) => {
-            // Drawn at another width meanwhile, or the session changed: the result is not wanted.
+            // Changed, drawn at another width meanwhile, or the session changed: the result is not wanted.
             if (cache.get(key) !== shown) return;
             try {
               // An image that cannot be shrunk is sent as it is.
@@ -143,10 +151,10 @@ export function setupImages(pi: ExtensionAPI, env: FeatureEnv): void {
       } else {
         entry = { view, lines: draw(data, mimeType, path, width) };
       }
-      if (entry.lines.length === 0) return undefined;
+      if (entry.lines.length === 0) return drop(path);
       shrinker.replace(key, job);
     } catch {
-      return undefined;
+      return drop(path);
     }
     cache.set(key, entry);
     return entry.lines;

@@ -4,6 +4,7 @@
 // sequence on the row pi-tui put it. Counting the rows to keep for an image adds no Kitty
 // image to those pi-tui keeps.
 import assert from 'node:assert/strict';
+import { utimesSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -198,6 +199,37 @@ async function shrinking() {
       assert.equal(workers, 2, 'superseded widths must not start workers');
     } finally {
       process.off('worker', started);
+    }
+
+    // A file rewritten at the same path: only its new revision is shrunk and kept. Its old
+    // revision, still waiting behind big.png, starts no worker, and once the old file is
+    // back it is shrunk again rather than shown from what was kept for it.
+    {
+      const file = join(dir, 'rev.png');
+      const wide = await new Image(2000, 1000).fill(0x123456ff).encodePNG();
+      const square = await new Image(1000, 1000).fill(0x654321ff).encodePNG();
+      // Stay in one turn until both revisions have been queued behind big.png.
+      const revise = (data, seconds) => { writeFileSync(file, data); utimesSync(file, seconds, seconds); };
+      workers = 0;
+      process.on('worker', started);
+      try {
+        const previous = invalidations;
+        draw('big.png', 70);
+        revise(wide, 1_000_000);
+        assert.match(draw('rev.png', 40)[0], /\[Image: /);
+        revise(square, 2_000_000);
+        assert.match(draw('rev.png', 40)[0], /\[Image: /);
+        await until(previous + 2);
+        assert.equal(invalidations, previous + 2, 'the old revision is not drawn');
+        assert.equal(workers, 2, 'the old revision starts no worker');
+        assert.deepEqual(await size(sent(draw('rev.png', 40))), [380, 380], 'the new revision');
+        revise(wide, 1_000_000);
+        assert.match(draw('rev.png', 40)[0], /\[Image: /, 'the old revision was not kept');
+        await until(previous + 3);
+        assert.deepEqual(await size(sent(draw('rev.png', 40))), [380, 190], 'the old revision again');
+      } finally {
+        process.off('worker', started);
+      }
     }
 
     // An image whose pixels would take too much memory to decode is sent as it is, at once,
