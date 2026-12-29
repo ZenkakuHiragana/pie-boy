@@ -23,7 +23,7 @@ import { framed, type Heading } from "../screen/frame.ts";
 import { Lines } from "../screen/lines.ts";
 import type { ContextPart } from "../state/context.ts";
 import type { TextCounter } from "../state/tokenizers.ts";
-import { alignedRow, bar, compactNumber } from "./common.ts";
+import { alignedRow, bar, compactNumber, counterLabel } from "./common.ts";
 import { type PanelEnv, registerPanel } from "./registry.ts";
 
 type View = "loadout" | "context" | "last";
@@ -277,8 +277,7 @@ class Detail implements Heading {
     const hints = [key(PREVIOUS, this.neighbour(-1) !== undefined), key(NEXT, this.neighbour(1) !== undefined)].filter((hint) => hint !== undefined);
     const hintText = hints.map((hint) => hint.shown).join(" ");
     const hintCells = hints.reduce((sum, hint) => sum + hint.text.length, Math.max(0, hints.length - 1));
-    const id = this.reading().counter.id;
-    const method = id === "chars4" ? "chars/4" : id;
+    const method = counterLabel(this.reading().counter.id);
     const tokenizer = `TOKENIZER: ${method}`;
     const rule = (cells: number) => t.fg("borderMuted", "─".repeat(cells));
     const words = hints.length ? ` ${t.fg("muted", "switch view")}` : "";

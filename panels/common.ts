@@ -60,9 +60,13 @@ export function alignedRow(left: string, right: string, width: number): string {
   return shown + " ".repeat(width - visibleWidth(shown) - rightWidth) + right;
 }
 
+export function counterLabel(id: string): string {
+  return id === "chars4" ? "chars/4" : id;
+}
+
 /** Local text-counting method, not a claim about the full payload. */
 export function textCounterRows(id: string, width: number, theme: ReturnType<ThemeRef>, heading = ""): string[] {
-  const method = id === "chars4" ? "chars/4" : id;
+  const method = counterLabel(id);
   const value = theme.fg("dim", width >= 24 ? `TOKENIZER: ${method}` : method);
   const label = heading ? theme.fg("muted", ` ${heading}`) : "";
   if (heading && visibleWidth(label) + visibleWidth(value) + 1 > width) {
