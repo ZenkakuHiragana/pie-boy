@@ -51,7 +51,7 @@
     "@earendil-works/pi-ai": "^1.10.0",
     "@earendil-works/pi-coding-agent": "^1.10.0",
     "@earendil-works/pi-tui": "^1.10.0",
-    "@types/node": "22.19.19",
+    "@types/node": "26.6.12",
     "fast-check": "5.0.1",
     "typescript": "^7.1.2"
   },
