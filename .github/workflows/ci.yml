@@ -53,3 +53,24 @@ jobs:
           status=0
           npm audit --legacy-peer-deps --json --audit-level=low > audit.json || status=$?
           node "$checker" "$status" < audit.json
+
+  load-extension:
+    name: Load extension (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.22.2', '24.15.0']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Load pie-boy in Pi
+        run: node --test tests/load-extension.test.mjs
