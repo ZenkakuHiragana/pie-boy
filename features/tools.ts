@@ -1,5 +1,5 @@
 /**
- * TOOL, TOOL LOG and THINKING: the tool calls of the conversation and the latest
+ * TOOL LOG, EXEC LOG and THINKING: the tool calls of the conversation and the latest
  * thinking text, fed by Pi's message and tool events. On session_start and after a
  * move in the tree they are rebuilt from the active branch, so the panels match the
  * conversation after a resume, a new session or a tree jump.

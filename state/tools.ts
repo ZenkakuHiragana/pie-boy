@@ -1,5 +1,5 @@
 /**
- * The tool calls and the thinking text, as TOOL, TOOL LOG and THINKING show them.
+ * The tool calls and the thinking text, as TOOL LOG, EXEC LOG and THINKING show them.
  * features/tools.ts keeps one ToolData per pie-boy instance and feeds it Pi's events.
  *
  * The lists hold every call on the branch. A logged call points to the arguments and

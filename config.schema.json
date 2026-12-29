@@ -108,12 +108,12 @@
           "$ref": "#/$defs/keys"
         },
         "tab.next": {
-          "description": "Go to the next tab.",
+          "description": "Go to the next outer tab.",
           "default": "alt+j",
           "$ref": "#/$defs/keys"
         },
         "tab.previous": {
-          "description": "Go to the previous tab.",
+          "description": "Go to the previous outer tab.",
           "default": "alt+k",
           "$ref": "#/$defs/keys"
         },

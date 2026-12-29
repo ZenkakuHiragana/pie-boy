@@ -145,7 +145,7 @@ Change Pi's own shortcuts in `keybindings.json` in Pi's agent directory, not in 
 ### Terminal panels
 
 To run a program inside a tab, name it in `terminals` and use `terminal:<name>`
-in the tab's layout. This adds **DATA > GIT** if you have lazygit on your PATH:
+in the inner tab's layout. This adds **DATA > GIT** if you have lazygit on your PATH:
 
 ```json
 {
