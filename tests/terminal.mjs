@@ -637,7 +637,7 @@ export default async function () {
     pty.data('y'.repeat(1_200_000));
     assert.equal(pty.paused, 2);
     pty.exit({ exitCode: 3 });
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await write(session.term, ''); // Wait for the queued output and its flow-control callback.
     assert.equal(pty.resumed, 1, 'not resumed after its exit');
     assert.deepEqual(session.status, { kind: 'exited', code: 3 });
     assert.equal(released, 1, 'what node-pty keeps of the exited program is freed');

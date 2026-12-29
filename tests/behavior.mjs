@@ -1,3 +1,6 @@
+// CONTEXT counts the input last sent to the model apart from the recorded branch: a message
+// the request replaced, removed or added is counted in the input only, the recorded branch
+// keeps counting what the session holds, and the input stays with the branch it was sent on.
 import assert from 'node:assert/strict';
 import { harness, system, user, assistant, tool, api } from './support.mjs';
 
@@ -61,19 +64,24 @@ export default async function () {
   for (const size of [1,4,5,8,13]) {
     const x='x'.repeat(size), y='y'.repeat(size+4);
     const variants=[
-      [user(x),user(y)], [assistant(x),assistant(y)], [result(x),result(y)], [custom(x),custom(y)],
-      [call('lookup',{q:x}),call('lookup',{q:y})],
+      ['user',user(x),user(y)], ['assistant',assistant(x),assistant(y)], ['tool result',result(x),result(y)],
+      ['custom',custom(x),custom(y)], ['tool call',call('lookup',{q:x}),call('lookup',{q:y})],
     ];
-    for (const [oldMessage,newMessage] of variants) {
+    for (const [kind,oldMessage,newMessage] of variants) {
       for (const operation of ['replace','delete','add']) {
         const before=[system(),user('anchor-A'),oldMessage,assistant('anchor-B')];
         const after=operation==='replace'?[before[0],before[1],newMessage,before[3]]:
           operation==='delete'?[before[0],before[1],before[3]]:[...before,newMessage];
+        const scenario=`${operation} a ${kind} message (old ${size} characters, new ${size+4})`;
+        const step=(name,run)=>{
+          try { run(); }
+          catch (error) { throw new Error(`${scenario}, ${name}: ${error.message}`,{cause:error}); }
+        };
         const fixture=await harness({messages:before}); await fixture.capture(after);
-        check(fixture,after);
+        step('the input as sent',()=>check(fixture,after));
         const tail=user('tail'); fixture.append(tail); await fixture.emit('turn_end');
-        check(fixture,after);
-        check(fixture,[...before,tail],{recorded:true});
+        step('the input after a new turn',()=>check(fixture,after));
+        step('the recorded branch after a new turn',()=>check(fixture,[...before,tail],{recorded:true}));
       }
     }
   }

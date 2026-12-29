@@ -1,6 +1,5 @@
-// SEARCH reads a page of songs and of playlists; asked for more of a kind, it reads a page
-// more of it, through a client of its own whose requests go through the pages it kept. A new search drops what an older one is still reading, even
-// when the older read ends after it.
+// A newer search replaces both initial and paginated requests still in flight.
+// Pagination reuses the pages already read for the same query.
 import assert from 'node:assert/strict';
 import { load } from './support.mjs';
 
@@ -26,7 +25,7 @@ export default async function () {
     search(...args) { return client.search(...args); }
   }
   const search = createSearch({ data, changed() {}, ytdl: async () => ({ client: {}, loaded: { Ytdl, SearchType: { Song: 'song', Playlist: 'playlist' } } }) });
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
 
   search.search('jazz');
   assert.equal(data.search.loading, true);
@@ -81,5 +80,25 @@ export default async function () {
   } finally {
     globalThis.fetch = realFetch;
   }
+
+  // The first rock results arrive after the replacement blues search has finished.
+  let releaseRock;
+  gates.set('rock', new Promise((resolve) => { releaseRock = resolve; }));
+  search.search('rock');
+  await settle();
+  assert.equal(data.search.loading, true);
+  assert.equal(asked.filter(([query]) => query === 'rock').length, 2, 'both requests are in flight');
+  search.search('blues');
+  await settle();
+  assert.equal(data.search.query, 'blues');
+  assert.equal(data.search.loading, false);
+  releaseRock();
+  await settle();
+  assert.equal(data.search.query, 'blues');
+  assert.equal(data.search.loading, false);
+  assert.equal(data.search.results.length, SONG_PAGE);
+  assert.ok(data.search.results.every((track) => track.title.startsWith('blues')), 'the songs are those of the newer search');
+  assert.equal(data.search.playlists.length, 3);
+  assert.ok(data.search.playlists.every((list) => list.title.startsWith('blues')), 'the playlists are those of the newer search');
   console.log('radio search assertions passed');
 }

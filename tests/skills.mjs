@@ -1,14 +1,15 @@
+// INV › SKILLS lists each skill with what its line in the prompt costs (0 when Pi leaves it
+// out of the list, `user` when only a command can load it) and what loading its file costs,
+// shows the file's text, and follows the prompt as it changes.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { harness, load, tui, renderLayoutFrame, plain } from './support.mjs';
 
 export default async function skills() {
-  const temp = join(tmpdir(), 'pi');
-  await mkdir(temp, {recursive:true});
-  const dir = await mkdtemp(join(temp, 'pie-boy-skills-'));
+  assert.ok(process.env.PI_SCRATCHPAD, 'PI_SCRATCHPAD is required for the skills test');
+  const dir = await mkdtemp(join(process.env.PI_SCRATCHPAD, 'pie-boy-skills-'));
   try {
     const filePath = join(dir, 'SKILL.md');
     const body = '---\nname: example\ndescription: A real skill\n---\n\nRead this UTF-8 text: café.\n';

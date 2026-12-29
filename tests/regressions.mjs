@@ -32,9 +32,26 @@ assert.equal(observedText(pending),'NEW');
 await new Promise(r=>setImmediate(r));assert.equal(observedText(pending),'NEW');
 const cancelled=await harness();cancelled.fallback='CANCELLED';await cancelled.emit('context_with_system',{messages:[...cancelled.entries.map(e=>e.message),requestOnly]});cancelled.fallback='BASE';await cancelled.emit('session_compact');await new Promise(r=>setImmediate(r));
 assert.equal(cancelled.inventory.prompt(cancelled.state).text,'BASE');assert.equal(input(cancelled),undefined);
-const dying=await harness();dying.fallback='DO NOT SAVE';await dying.emit('context_with_system',{messages:dying.entries.map(e=>e.message)});await dying.emit('session_shutdown');await new Promise(r=>setImmediate(r));
-const after=await harness();after.sessionId=dying.sessionId;await after.emit('session_start');assert.equal(after.inventory.prompt(after.state).text,'BASE');
+// Shutdown before the deferred capture gets a turn must discard the pending input.
+const dying = await harness();
+// Reading contextData after the event would start measuring immediately.
+const pendingInput = dying.context.contextData(dying.state);
+await dying.emit('context_with_system', {messages: [...dying.entries.map(e => e.message), requestOnly]});
+assert.equal(pendingInput.observing, true, 'capture is pending at shutdown');
+let dropped = 0;
+dying.context.onInputDiscard(dying.state, () => { dropped++; });
+await dying.emit('session_shutdown');
+const shutdownInvalidations = dying.invalidations;
+await new Promise(resolve => setImmediate(resolve));
+assert.equal(dropped, 1, 'drop renderings of the pending input');
+assert.equal(pendingInput.observing, false);
+assert.equal(pendingInput.last, undefined, 'no capture was published');
+assert.equal(dying.invalidations, shutdownInvalidations, 'no deferred redraw after shutdown');
 
+const after = await harness();
+after.sessionId = dying.sessionId;
+await after.emit('session_start');
+assert.equal(input(after), undefined, 'reopening the session does not restore the dropped input');
 
 const image={role:'user',content:[{type:'image',data:'RAW IMAGE',mimeType:'image/png'}],timestamp:9};
 const signed=assistant('signed',{content:[{type:'text',text:'txt',textSignature:'RAW TEXT SIGNATURE'},{type:'thinking',thinking:'think',thinkingSignature:'RAW THINKING SIGNATURE'},{type:'toolCall',name:'call',id:'id',arguments:{},thoughtSignature:'RAW TOOL SIGNATURE'}]});

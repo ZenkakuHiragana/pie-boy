@@ -81,6 +81,16 @@ export default async function () {
   assert.doesNotMatch(frame(detail), /cannot read the key/, 'the failure is told beside b/beta only');
   list.list.move(1);
   assert.match(frame(detail), /cannot read the key/);
+  // A new switch to the same model clears the failure as it starts; when it succeeds, none is told.
+  let succeed;
+  setModel = () => new Promise((resolve) => { succeed = resolve; });
+  list.list.activate();
+  assert.doesNotMatch(frame(detail), /cannot read the key/, 'the failure clears as the new switch starts');
+  succeed(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  text = frame(detail);
+  assert.match(text, /b\/beta {2}· {2}enter or click to switch/);
+  assert.doesNotMatch(text, /cannot read the key|No authentication/, 'a successful switch leaves no failure');
   let asked = 0;
   setModel = async () => { asked++; return true; };
   list.list.move(-1);
