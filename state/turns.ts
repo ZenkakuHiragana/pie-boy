@@ -54,11 +54,6 @@ export function startTurns<T>(steps: Generator<unknown, T>, done: (value: T) => 
   };
 }
 
-/** Run a generator's steps in turns (startTurns), for when it is done. */
-export function inTurns<T>(steps: Generator<unknown, T>): Promise<T> {
-  return new Promise((resolve) => startTurns(steps, resolve));
-}
-
 /** Run a generator's steps without a pause, for work known to be short. */
 export function atOnce<T>(steps: Generator<unknown, T>): T {
   for (;;) {
