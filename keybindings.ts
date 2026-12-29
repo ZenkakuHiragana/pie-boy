@@ -41,6 +41,9 @@ export const PIE_BOY_BINDINGS = {
 } satisfies Record<string, { defaultKeys: KeyId | KeyId[] }>;
 
 export type PieBoyAction = keyof typeof PIE_BOY_BINDINGS;
+export type PanelAction = Extract<PieBoyAction, `pieBoy.panel.${string}`>;
+/** Definition order also determines which binding wins a conflict. */
+export const PANEL_ACTIONS = Object.keys(PIE_BOY_BINDINGS).filter((id): id is PanelAction => id.startsWith("pieBoy.panel."));
 export type KeybindingsConfig = Partial<Record<PieBoyAction, KeyId | KeyId[]>>;
 export type PieBoyKeys = KeybindingsManager;
 
@@ -166,8 +169,7 @@ export function keyUse(tabs: readonly TabDef[], panelActions: (id: string) => Pa
   }
   return {
     global: globalActions(tabs),
-    panel: ["pieBoy.panel.down", "pieBoy.panel.up", "pieBoy.panel.start", "pieBoy.panel.end", "pieBoy.panel.next",
-      "pieBoy.panel.previous", "pieBoy.panel.activate", "pieBoy.panel.maximize"],
+    panel: [...PANEL_ACTIONS],
     own,
     field: [...field],
   };

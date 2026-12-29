@@ -1,7 +1,7 @@
 /** The tab shortcuts and the keys routed to the selected panel. */
 import { getKeybindings, isKeyRelease, type Keybinding, type KeyId, matchesKey } from "@earendil-works/pi-tui";
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { bindingHint, canonicalKey, configAction, createKeybindings, globalActions, type KeyUse, type PieBoyAction, type PieBoyKeys } from "../keybindings.ts";
+import { bindingHint, canonicalKey, configAction, createKeybindings, globalActions, PANEL_ACTIONS, type PanelAction, type KeyUse, type PieBoyAction, type PieBoyKeys } from "../keybindings.ts";
 import { typedText } from "../state/typed-text.ts";
 import { type ListControl, type TerminalControl, VIEWPORT_KEYS } from "../panels/registry.ts";
 import type { ThemeRef } from "../screen/lines.ts";
@@ -65,22 +65,29 @@ export function setupInput(pi: ExtensionAPI, shell: Shell): void {
     return id ? shell.handleFor(id) : undefined;
   };
 
+  const cyclePanel = (step: number) => {
+    const ids = shell.visiblePanels();
+    if (!ids.length) return;
+    const at = Math.max(0, ids.indexOf(shell.focusedId() ?? ""));
+    shell.focusPanel(ids[(at + step + ids.length) % ids.length]!);
+  };
+
+  const handlers: Record<PanelAction, (handle: ReturnType<typeof focusedHandle>) => void> = {
+    "pieBoy.panel.down": (h) => h?.list ? h.list.move(1) : h?.scroll?.scrollBy(1),
+    "pieBoy.panel.up": (h) => h?.list ? h.list.move(-1) : h?.scroll?.scrollBy(-1),
+    "pieBoy.panel.start": (h) => h?.list ? h.list.toStart() : h?.scroll?.scrollToStart(),
+    "pieBoy.panel.end": (h) => h?.list ? h.list.toEnd() : h?.scroll?.scrollToEnd(),
+    "pieBoy.panel.next": () => cyclePanel(1),
+    "pieBoy.panel.previous": () => cyclePanel(-1),
+    "pieBoy.panel.activate": (h) => h?.list?.activate(),
+    "pieBoy.panel.maximize": () => shell.toggleMaximized(),
+  };
+
   const panelAction = (data: string): boolean => {
     const handle = focusedHandle();
-    if (keys.matches(data, "pieBoy.panel.down")) handle?.list ? handle.list.move(1) : handle?.scroll?.scrollBy(1);
-    else if (keys.matches(data, "pieBoy.panel.up")) handle?.list ? handle.list.move(-1) : handle?.scroll?.scrollBy(-1);
-    else if (keys.matches(data, "pieBoy.panel.start")) handle?.list ? handle.list.toStart() : handle?.scroll?.scrollToStart();
-    else if (keys.matches(data, "pieBoy.panel.end")) handle?.list ? handle.list.toEnd() : handle?.scroll?.scrollToEnd();
-    else if (keys.matches(data, "pieBoy.panel.next") || keys.matches(data, "pieBoy.panel.previous")) {
-      const ids = shell.visiblePanels();
-      if (ids.length) {
-        const step = keys.matches(data, "pieBoy.panel.next") ? 1 : -1;
-        const at = Math.max(0, ids.indexOf(shell.focusedId() ?? ""));
-        shell.focusPanel(ids[(at + step + ids.length) % ids.length]!);
-      }
-    } else if (keys.matches(data, "pieBoy.panel.activate")) handle?.list?.activate();
-    else if (keys.matches(data, "pieBoy.panel.maximize")) shell.toggleMaximized();
-    else if (!(handle?.list ? handle.list.key?.(data) : handle?.key?.(data))) return false;
+    const action = PANEL_ACTIONS.find((id) => keys.matches(data, id));
+    if (!action) return !!(handle?.list ? handle.list.key?.(data) : handle?.key?.(data));
+    handlers[action](handle);
     return true;
   };
 
