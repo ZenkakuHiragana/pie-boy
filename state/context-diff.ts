@@ -1,5 +1,6 @@
 // Derived from pi-context-view 0.8.4, MIT; see THIRD_PARTY_NOTICES.md.
 import { declarationsEqual, type Tool } from "@earendil-works/pi-ai";
+import { atOnce, STEP } from "./turns.ts";
 import type { RequestMessage } from "./request-context.ts";
 
 const MAX_COMPARE_DEPTH = 64;
@@ -197,10 +198,16 @@ function isPlainObject(value: object): boolean {
 export type TextHunk = { removed: string[]; added: string[] } | number;
 
 export function textHunks(before: string, after: string): TextHunk[] {
+  return atOnce(comparingText(before, after));
+}
+
+export function* comparingText(before: string, after: string): Generator<void, TextHunk[]> {
   const a = before ? before.split("\n") : [], b = after ? after.split("\n") : [];
   const hunks: TextHunk[] = [];
   let end = 0;
-  for (const r of changeRanges(a, b)) {
+  const ranges = yield* comparingRanges(a, b);
+  for (const [i, r] of ranges.entries()) {
+    if (i && i % STEP === 0) yield;
     if (r.a > end) hunks.push(r.a - end);
     hunks.push({ removed: a.slice(r.a, r.endA), added: b.slice(r.b, r.endB) });
     end = r.endA;
@@ -214,15 +221,26 @@ export function textHunks(before: string, after: string): TextHunk[] {
 export interface ChangeRange { a: number; endA: number; b: number; endB: number }
 
 export function changeRanges(before: readonly string[], after: readonly string[]): ChangeRange[] {
+  return atOnce(comparingRanges(before, after));
+}
+
+export function* comparingRanges(before: readonly string[], after: readonly string[]): Generator<void, ChangeRange[]> {
+  let remaining = STEP;
   const changes: ChangeRange[] = [];
-  function visit(a: number, endA: number, b: number, endB: number): void {
-    while (a < endA && b < endB && before[a] === after[b]) { a++; b++; }
-    while (a < endA && b < endB && before[endA - 1] === after[endB - 1]) { endA--; endB--; }
+  function* visit(a: number, endA: number, b: number, endB: number): Generator<void> {
+    while (a < endA && b < endB && before[a] === after[b]) {
+      a++; b++;
+      if (--remaining === 0) { remaining = STEP; yield; }
+    }
+    while (a < endA && b < endB && before[endA - 1] === after[endB - 1]) {
+      endA--; endB--;
+      if (--remaining === 0) { remaining = STEP; yield; }
+    }
     if (a === endA && b === endB) return;
-    const split = midpoint(before, after, a, endA, b, endB);
+    const split = yield* midpoint(before, after, a, endA, b, endB);
     if (split) {
-      visit(a, split.a, b, split.b);
-      visit(split.a, endA, split.b, endB);
+      yield* visit(a, split.a, b, split.b);
+      yield* visit(split.a, endA, split.b, endB);
     } else {
       const last = changes.at(-1);
       if (last && last.endA === a && last.endB === b) {
@@ -231,33 +249,43 @@ export function changeRanges(before: readonly string[], after: readonly string[]
       } else changes.push({ a, endA, b, endB });
     }
   }
-  visit(0, before.length, 0, after.length);
+  yield* visit(0, before.length, 0, after.length);
   return changes;
 }
 
 /** Myers' furthest-reaching paths, retaining the crossing of the middle diagonal
  * (x + y = half the span) rather than all previous frontiers. This keeps working
  * space linear even for a whole document replacement. Equal ends are already off. */
-function midpoint(left: readonly string[], right: readonly string[], a: number, endA: number, b: number, endB: number) {
+function* midpoint(left: readonly string[], right: readonly string[], a: number, endA: number, b: number, endB: number) {
   const n = endA - a, m = endB - b;
   if (!n || !m) return;
-  const keys = new Set(left.slice(a, endA));
+  let remaining = STEP;
+  const keys = new Set<string>();
+  for (let i = a; i < endA; i++) {
+    keys.add(left[i]!);
+    if (--remaining === 0) { remaining = STEP; yield; }
+  }
   let first = b;
-  while (first < endB && !keys.has(right[first]!)) first++;
+  while (first < endB && !keys.has(right[first]!)) {
+    first++;
+    if (--remaining === 0) { remaining = STEP; yield; }
+  }
   if (first === endB) return;
 
   const half = Math.floor((n + m) / 2);
   const size = n + m + 3;
   const furthest = new Int32Array(size), midX = new Int32Array(size), midY = new Int32Array(size);
-  for (let depth = 0; depth <= n + m; depth++) {
-    const low = -depth + 2 * Math.max(0, depth - m);
-    const high = depth - 2 * Math.max(0, depth - n);
+  // Keep the hot loop out of the generator. One frontier at a time, with
+  // checkpoints between batches of diagonals on a wide frontier.
+  function advance(depth: number, low: number, high: number) {
     for (let k = low; k <= high; k += 2) {
       const i = m + 1 + k;
       const insert = k === -depth || (k !== depth && furthest[i - 1] < furthest[i + 1]);
       const prev = insert ? i + 1 : i - 1;
       let x = furthest[prev] + (insert ? 0 : 1), y = x - k;
-      while (x < n && y < m && left[a + x] === right[b + y]) { x++; y++; }
+      while (x < n && y < m && left[a + x] === right[b + y]) {
+        x++; y++;
+      }
       furthest[i] = x;
       if (midX[prev] + midY[prev] > 0) {
         midX[i] = midX[prev];
@@ -267,6 +295,17 @@ function midpoint(left: readonly string[], right: readonly string[], a: number, 
         midY[i] = y;
       }
       if (x >= n && y >= m) return { a: a + midX[i], b: b + midY[i] };
+    }
+  }
+  for (let depth = 0; depth <= n + m; depth++) {
+    const low = -depth + 2 * Math.max(0, depth - m);
+    const high = depth - 2 * Math.max(0, depth - n);
+    for (let start = low; start <= high; start += 2 * STEP) {
+      const last = Math.min(high, start + 2 * (STEP - 1));
+      const split = advance(depth, start, last);
+      if (split) return split;
+      remaining -= (last - start) / 2 + 1;
+      if (remaining <= 0) { remaining = STEP; yield; }
     }
   }
 }

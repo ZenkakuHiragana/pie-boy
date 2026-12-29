@@ -1,7 +1,7 @@
 /** Both sides of one observation, never a replay of its edits over a later branch. */
 import { getCurrentSystemMessage, getSystemMessageText, toToolDeclaration, type Tool } from "@earendil-works/pi-ai";
 import type { ContextWithSystemEvent, SessionProjection } from "@earendil-works/pi-coding-agent";
-import { changeRanges, messageKey, sameDeclaration, sameMessage, textHunks, type TextHunk } from "./context-diff.ts";
+import { comparingRanges, comparingText, messageKey, sameDeclaration, sameMessage, type TextHunk } from "./context-diff.ts";
 import { ContextMeter, displayParts, nextRequestModel, toolTokens, type ContextPart, type DisplayPart, type ModelIdentity } from "./context.ts";
 import { counterForModel, type TextCounter } from "./tokenizers.ts";
 
@@ -50,8 +50,9 @@ export function systemOf(messages: readonly RequestMessage[], options?: { forced
 
 /** An added or removed run can contain several whole sections. Split at
  * explicit headings after a blank line, never pair or interpret replacements. */
-function sectionRanges(a: string[], b: string[]) {
-  return changeRanges(a, b).flatMap((range) => {
+function* sectionRanges(a: string[], b: string[]) {
+  const ranges = yield* comparingRanges(a, b);
+  return ranges.flatMap((range) => {
     const { a: i, b: j, endA, endB } = range;
     if (i !== endA && j !== endB) return [range];
     const added = i === endA;
@@ -74,14 +75,15 @@ function sectionRanges(a: string[], b: string[]) {
   });
 }
 
-function systemEffects(before: string, after: string, counter: TextCounter): SystemEffect[] {
+function* systemEffects(before: string, after: string, counter: TextCounter): Generator<void, SystemEffect[]> {
   if (before === after) return [];
   const a = before ? before.split("\n") : [], b = after ? after.split("\n") : [];
-  const ranges = sectionRanges(a, b);
+  const ranges = yield* sectionRanges(a, b);
   // Tokenizing excerpts independently loses separators and boundary merges. Attribute
   // the change in cumulative weight at each following unchanged boundary.
   let previous = 0;
-  return ranges.map(({ a: i, endA, b: j, endB }, index) => {
+  const effects: SystemEffect[] = [];
+  for (const [index, { a: i, endA, b: j, endB }] of ranges.entries()) {
     const left = a.slice(i, endA), right = b.slice(j, endB);
     const heading = left.length && right.length ? a[i - 1]?.match(/^#{1,6}\s+(.+)/)?.[1] : undefined;
     const sample = (right.length ? right : left).find((line) => line.trim())?.trim();
@@ -91,8 +93,10 @@ function systemEffects(before: string, after: string, counter: TextCounter): Sys
       : counter.count(after) - counter.count(before);
     const delta = cumulative - previous;
     previous = cumulative;
-    return { name: heading || sample?.replace(/^#{1,6}\s+/, "") || "↵", before: left, after: right, delta };
-  });
+    effects.push({ name: heading || sample?.replace(/^#{1,6}\s+/, "") || "↵", before: left, after: right, delta });
+    if (next) yield;
+  }
+  return effects;
 }
 
 function toolEffects(before: Tool[], after: Tool[], hidden: ReadonlySet<string>, counter: TextCounter): ToolEffect[] {
@@ -123,10 +127,11 @@ function conversationAtHook(original: readonly RequestMessage[], observed: reado
   return { a, b: a.slice(0, start).concat(right, a.slice(endA)), left, right };
 }
 
-function messageEffects(left: RequestMessage[], right: RequestMessage[], model: ModelIdentity | undefined): MessageGap[] {
+function* messageEffects(left: RequestMessage[], right: RequestMessage[], model: ModelIdentity | undefined): Generator<void, MessageGap[]> {
   const changes: MessageGap[] = [];
   let from = 0;
-  for (const r of changeRanges(left.map(messageKey), right.map(messageKey))) {
+  const ranges = yield* comparingRanges(left.map(messageKey), right.map(messageKey));
+  for (const r of ranges) {
     const before = left.slice(r.a, r.endA).flatMap((m) => displayParts(m, model));
     const after = right.slice(r.b, r.endB).flatMap((m) => displayParts(m, model));
     // One assistant message may contribute to three rows. A change to a call
@@ -143,12 +148,13 @@ function messageEffects(left: RequestMessage[], right: RequestMessage[], model: 
       const { text: oldText, ...old } = oldParts[0]!;
       const { text: newText, ...current } = newParts[0]!;
       // A slice can otherwise keep a whole, mostly unchanged summary alive.
-      const hunks = structuredClone(textHunks(oldText, newText));
+      const hunks = structuredClone(yield* comparingText(oldText, newText));
       changes.push({ common, before: [old], after: [current], hunks });
     } else if (oldParts.length || newParts.length) {
       changes.push({ common, before: oldParts, after: newParts });
     }
     from = r.endA;
+    if (r !== ranges.at(-1)) yield;
   }
   return changes;
 }
@@ -170,9 +176,9 @@ export function prepareRequestCapture(meter: ContextMeter, projection: SessionPr
   return (function* (): Generator<void, RequestSnapshot> {
     const beforeParts = yield* meter.measuring(a, original.prompt, original.tools, model);
     const contextParts = yield* meter.measuring(b, observed.prompt, observed.tools, model);
-    const system = systemEffects(original.prompt, observed.prompt, counter);
+    const system = yield* systemEffects(original.prompt, observed.prompt, counter);
     const tools = toolEffects(original.tools, observed.tools, options.hidden, counter);
-    const conversation = messageEffects(left, right, model);
+    const conversation = yield* messageEffects(left, right, model);
     const deltas = new Map<string, number>();
     function include(label: string) {
       const tokens = (parts: ContextPart[]) => parts.find((p) => p.label === label)?.tokens ?? 0;

@@ -31,6 +31,7 @@ test('panels: Panel rows fit the available width', suite('./panels.mjs'));
 test('tool-definition: INV and EFFECTS show tool arguments and changes under the right fields', suite('./tool-definition.mjs'));
 test('inventory: Show the current loadout even after the last call', suite('./inventory.mjs'));
 test('effects: Show what changed in one call, even when the token delta is zero', suite('./effects.mjs'));
+test('effects: Pause during a large edit within one message and resume without losing changes', suite('./effects-turns.mjs'));
 test('effects: Replaying the changed lines reconstructs the new text', async () => {
   const { replayChanges } = await import('./effects-properties.mjs');
   await replayChanges();
