@@ -14,6 +14,7 @@ import {
   pushLog,
   pushTool,
   rebuildFromBranch,
+  stopClocks,
   summarizeArgs,
   toolResult,
   thinkingLines,
@@ -38,6 +39,8 @@ export function setupTools(pi: ExtensionAPI, env: FeatureEnv): void {
   collected.set(env.state, data);
   /** The content block of the thinking being streamed, to separate blocks with a blank line. */
   let thinkingBlock = -1;
+
+  pi.on("session_shutdown", () => stopClocks(data));
 
   pi.on("session_start", (_event, ctx) => {
     rebuildFromBranch(data, ctx.sessionManager);

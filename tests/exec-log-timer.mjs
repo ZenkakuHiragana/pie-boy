@@ -13,7 +13,8 @@ export default async function () {
   // Pi's renderers draw with its global theme.
   api.initTheme('dark');
   const h = await harness();
-  setupTools({ on() {} }, { state: h.state, requestRender() {} });
+  const handlers = new Map();
+  setupTools({ on(name, handler) { handlers.set(name, handler); } }, { state: h.state, requestRender() {} });
   const bash = api.createBashToolDefinition(process.cwd());
   let renders = 0;
   const ui = { requestRender() { renders++; } };
@@ -110,6 +111,18 @@ export default async function () {
 ${screen}`);
     assert.doesNotMatch(screen, /Elapsed/, scenario);
     assert.equal(data.clocks.size, 0, scenario);
+  }
+  // Shutdown can precede the final result. Do not leave Pi's redraw interval running.
+  pushLog(data, 'shutdown', 'bash', { command: 'sleep 10' }, Date.now() - 5000);
+  updateLog(data, 'shutdown', toolResult({ content: [{ type: 'text', text: 'working' }] }, false), true);
+  try {
+    assert.match(text(), /Elapsed/);
+    assert.ok(data.clocks.size > 0);
+    await handlers.get('session_shutdown')?.();
+    assert.equal(await ticks(), 0, 'no renderer ticks after session shutdown');
+    assert.equal(data.clocks.size, 0);
+  } finally {
+    rebuildFromBranch(data, { getLeafEntry: () => undefined });
   }
   console.log('exec log timer assertions passed');
 }
