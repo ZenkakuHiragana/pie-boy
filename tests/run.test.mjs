@@ -50,6 +50,7 @@ test('foreground: Leave the foreground alone when the theme uses the terminal de
 test('radio-stations: Edit stations without overwriting a file created in the meantime', suite('./radio-stations.mjs'));
 test('radio-panels: Removing a station takes two presses without selecting another station', suite('./radio-panels.mjs'));
 test('radio-retry: Decode stereo audio and reset retry delays after recovery', suite('./radio-retry.mjs'));
+test('radio-queue: Avoid consecutive repeats across playlist passes and skip played songs on radio', suite('./radio-queue.mjs'));
 test('radio-search: An older search cannot overwrite a newer one', suite('./radio-search.mjs'));
 test('radio-pages: Reuse pages already fetched for a search', suite('./radio-pages.mjs'));
 

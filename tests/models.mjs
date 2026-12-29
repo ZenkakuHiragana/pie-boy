@@ -77,6 +77,10 @@ export default async function () {
   text = frame(detail);
   assert.match(text, /cannot read the key/);
   assert.doesNotMatch(text, /No authentication/);
+  list.list.move(-1);
+  assert.doesNotMatch(frame(detail), /cannot read the key/, 'the failure is told beside b/beta only');
+  list.list.move(1);
+  assert.match(frame(detail), /cannot read the key/);
   let asked = 0;
   setModel = async () => { asked++; return true; };
   list.list.move(-1);

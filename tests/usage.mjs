@@ -129,6 +129,22 @@ export default async function () {
     await settled();
     assert.equal(usageData(state).error, 'Pi sign-in: token expired');
 
+    // Switching twice while the first lookup is pending must read the final provider.
+    const lookups = [];
+    let rejectFirst;
+    auth = (provider) => {
+      lookups.push(provider);
+      if (provider === 'anthropic') return new Promise((_, reject) => { rejectFirst = reject; });
+      return { auth: {} };
+    };
+    select('anthropic', 'claude-a');
+    select('local', 'llama');
+    select('zai', 'glm');
+    rejectFirst(new Error('left provider'));
+    await settled();
+    assert.deepEqual(lookups, ['anthropic', 'zai']);
+    assert.equal(usageData(state).error, 'zai: not signed in to Pi');
+
     // The session moves to another provider while Pi looks up the sign-in: what comes is dropped.
     let give;
     auth = () => new Promise((resolve) => { give = resolve; });

@@ -93,6 +93,15 @@ export default async function () {
   assert.equal(lines.at(-2).match(/─+/)[0].length, 20);
   assert.equal(panel.title(), 'HISTORY  26 responses');
 
+  // Two cut columns side by side: the larger size is written first, and the smaller, which would touch it, keeps only its ▲.
+  entries = branch = [ordinary[0], response({ input: 2_000_000 }), response({ input: 3_000_000 }), ...ordinary.slice(1)];
+  leaf = 'adjacent';
+  await read();
+  lines = frame(40, 10).map(plain);
+  assert.equal(lines[0], `${' '.repeat(7 + 2)}3.0M`, 'only the larger size, over its column');
+  assert.match(column(lines, 1), /^▲/);
+  assert.match(column(lines, 2), /^▲/);
+
   // A move in the tree reads the session again even when it comes back to a leaf read before.
   branch = ordinary.slice(0, 3);
   handlers.get('session_tree')();

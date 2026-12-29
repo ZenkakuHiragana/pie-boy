@@ -133,6 +133,16 @@ export default async function () {
     assert.ok(titles.includes('Renamed elsewhere'));
     assert.ok(!titles.includes('newest'));
 
+    // A name written across the boundary of the megabyte read at a time still names the session.
+    const start = [header(), message('big first')].map((line) => JSON.stringify(line) + '\n').join('');
+    const filler = (text) => JSON.stringify(message(text, 'assistant')) + '\n';
+    const boundary = 1024 * 1024;
+    // The name line starts 12 bytes before the boundary, which falls inside "session_info".
+    write('big.jsonl', [header(), message('big first'), message('x'.repeat(boundary - 12 - Buffer.byteLength(start + filler(''))), 'assistant'), name('Across the boundary')]);
+    handlers.get('agent_end')();
+    await settle();
+    assert.equal(sessions(state).sessions.find((session) => session.path.endsWith('big.jsonl')).title, 'Across the boundary');
+
     // A session folder that cannot be read says why.
     const broken = {};
     const brokenCtx = { sessionManager: { ...ctx.sessionManager, getSessionDir: () => current } };

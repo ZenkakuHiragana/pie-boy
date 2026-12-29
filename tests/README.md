@@ -2,21 +2,26 @@
 
 ## Running the tests
 
-From the repository root:
+Run these commands from the repository root. If you already installed the
+development dependencies for the current lockfile, skip `npm ci`. The tests
+load the local Pi; they need neither a global Pi nor a model sign-in.
 
 ```sh
-npm install
+npm ci
+npm run typecheck
 npm test
 ```
 
-The tests use the Pi in this repository's devDependencies and make no network
-or model requests. Set `PI_SCRATCHPAD` to an existing folder to keep the runner
-from removing its scratch directory.
+On a headless Linux host, run `COLORTERM=truecolor npm test` so Pi renders the
+RGB colours checked by the terminal tests. To keep the runner's scratch
+directory, set `PI_SCRATCHPAD` to an existing folder before running the tests.
+
+To investigate a failure, use the prefix printed before the colon in the
+test name. For example, rerun the EFFECTS tests or collect coverage:
 
 ```sh
 npm test -- --test-name-pattern=effects
 npm run coverage
-npm run typecheck
 ```
 
 The pattern is a regular expression on test names, not filenames. Use
@@ -57,6 +62,7 @@ Pi. Run them on Windows and on Linux (WSL works) after changing the terminal pan
 node-pty or its version:
 
 ```sh
-PI_SCRATCHPAD=<dir> node tests/live/terminal-live.mjs
-PI_SCRATCHPAD=<dir> node tests/live/pi-e2e.mjs
+scratch=$(mktemp -d)
+PI_SCRATCHPAD="$scratch" node tests/live/terminal-live.mjs
+PI_SCRATCHPAD="$scratch" node tests/live/pi-e2e.mjs
 ```

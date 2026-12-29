@@ -21,7 +21,7 @@ export default async function () {
     return dir;
   };
   /** setupGit on `cwd`, with `shown` the panels on screen. */
-  const feature = (cwd) => {
+  const feature = (cwd, afterFirstDiff) => {
     const runs = [];
     const handlers = new Map();
     const pi = {
@@ -29,7 +29,11 @@ export default async function () {
       // As Pi's exec: an empty stdin, and an aborted run is killed.
       exec: (command, args, { signal }) => {
         runs.push(args.join(' '));
-        return new Promise((resolve) => execFile(command, args, { cwd, env: gitEnv, signal }, (error, stdout, stderr) => resolve({ stdout, stderr, code: error ? 1 : 0, killed: Boolean(signal?.aborted) })).stdin.end());
+        const result = new Promise((resolve) => execFile(command, args, { cwd, env: gitEnv, signal }, (error, stdout, stderr) => resolve({ stdout, stderr, code: error ? 1 : 0, killed: Boolean(signal?.aborted) })).stdin.end());
+        if (!afterFirstDiff || !args.includes('--numstat')) return result;
+        const edit = afterFirstDiff;
+        afterFirstDiff = undefined;
+        return result.then((diff) => { edit(); return diff; });
       },
     };
     const state = {};
@@ -91,6 +95,15 @@ export default async function () {
     status.handlers.get('agent_end')();
     await idle();
     assert.deepEqual(gitData(status.state).lines, { added: 0, removed: 1 }, 'nothing kept after shutdown');
+
+    // An edit during a read needs a second diff, not a stale first result.
+    const busy = feature(repo, () => {
+      writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nthree\nfour\n');
+      busy.handlers.get('tool_execution_end')({ toolName: 'write' });
+    });
+    await busy.show('vitals');
+    assert.deepEqual(gitData(busy.state).lines, { added: 2, removed: 0 }, 'include the edit made during the first read');
+    busy.handlers.get('session_shutdown')();
 
     // A rename adds no lines and an untracked file is not counted.
     git(repo, 'checkout', '--', '.');
