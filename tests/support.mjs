@@ -20,7 +20,11 @@ export const loadPi = (path) => { const [name, ...rest] = path.split('/'); retur
 const tokenizer = packageDir('gpt-tokenizer', root);
 assert.equal(JSON.parse(readFileSync(join(tokenizer, 'package.json'), 'utf8')).version, JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).dependencies['gpt-tokenizer'], 'Use the pinned gpt-tokenizer version: run npm install');
 const { createJiti } = await import(pathToFileURL(join(packageDir('jiti', codingAgent), 'lib/jiti.mjs')).href);
-const alias = Object.fromEntries(Object.entries(piDirs).map(([name, dir]) => ['@earendil-works/' + name, join(dir, 'dist/index.js')]));
+// As in Pi's extension loader, match provider subpaths before the pi-ai root.
+const alias = {
+  '@earendil-works/pi-ai/providers/all': join(piDirs['pi-ai'], 'dist/providers/all.js'),
+  ...Object.fromEntries(Object.entries(piDirs).map(([name, dir]) => ['@earendil-works/' + name, join(dir, 'dist/index.js')])),
+};
 for(const subpath of ['encoding/o200k_base','GptEncoding','bpeRanks/o200k_base']) alias['gpt-tokenizer/'+subpath] = join(tokenizer,'esm/'+subpath+'.js');
 export const jiti = createJiti(import.meta.url, { alias, interopDefault: true, fsCache: false });
 export const load = path => jiti.import(join(root, path));

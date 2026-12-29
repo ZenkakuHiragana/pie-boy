@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { jiti, load } from './support.mjs';
+import { api, jiti, load, loadPi } from './support.mjs';
 
 export default async function () {
   const { parseQuota, gaugeRatios, quotaProvider } = await load('state/usage.ts');
@@ -106,14 +106,21 @@ export default async function () {
   const handlers = new Map();
   const state = {};
   let shown = false, onShown = () => {}, auth = async () => ({ auth: {} });
-  const ctx = { mode: 'tui', hasUI: true, model: undefined, modelRegistry: { getProviderAuth: (provider) => auth(provider) } };
-  setupUsage({ on: (name, fn) => handlers.set(name, fn) }, {
+  const official = { anthropic: 'https://api.anthropic.com', zai: 'https://api.z.ai/api/coding/paas/v4' };
+  let providerUrl;
+  const ctx = { mode: 'tui', hasUI: true, model: undefined, modelRegistry: {
+    getProvider: () => ({ baseUrl: providerUrl }),
+    getProviderAuth: (provider) => auth(provider),
+  } };
+  const start = () => setupUsage({ on: (name, fn) => handlers.set(name, fn) }, {
     state, context: () => ctx, shows: (id) => shown && (id === 'vitals' || id === 'usage'), onShownChange: (fn) => { onShown = fn; },
     changed: (data) => { data.version++; },
   });
+  start();
   const settled = () => new Promise((resolve) => setImmediate(resolve));
-  const select = (provider, id) => {
-    ctx.model = provider ? { provider, id } : undefined;
+  const select = (provider, id, baseUrl = official[provider], configured = official[provider]) => {
+    providerUrl = configured;
+    ctx.model = provider ? { provider, id, baseUrl } : undefined;
     handlers.get('model_select')({}, ctx);
   };
   try {
@@ -135,6 +142,22 @@ export default async function () {
     await settled();
     assert.equal(usageData(state).model, 'anthropic/claude-b');
     assert.equal(asked, 1);
+    assert.equal(usageData(state).error, 'anthropic: not signed in to Pi');
+    // A model override and a provider override can disagree. Neither may authorize the other.
+    const gateway = 'https://gateway.invalid';
+    for (const [modelUrl, providerBase] of [
+      [gateway, official.anthropic], [official.anthropic, gateway], [gateway, gateway],
+      ['https://api.anthropic.com.invalid', official.anthropic], ['', official.anthropic],
+      ['http://api.anthropic.com', official.anthropic],
+    ]) {
+      select('anthropic', 'claude-b', modelUrl, providerBase);
+      await settled();
+      assert.equal(usageData(state).error, 'anthropic: allowance not supported', modelUrl);
+      assert.equal(asked, 1, 'no credential lookup for ' + JSON.stringify([modelUrl, providerBase]));
+    }
+    select('anthropic', 'claude-b', official.anthropic + '/');
+    await settled();
+    assert.equal(asked, 2, 'returning to the official endpoint reads the account again');
     assert.equal(usageData(state).error, 'anthropic: not signed in to Pi');
     select('local', 'llama');
     await settled();
@@ -165,6 +188,20 @@ export default async function () {
     assert.deepEqual(lookups, ['anthropic', 'zai']);
     assert.equal(usageData(state).error, 'zai: not signed in to Pi');
 
+    // Same provider and model ID, but the gateway must not receive an old reading or trigger auth.
+    let finishAuth;
+    let requests = 0;
+    auth = () => {
+      requests++;
+      return new Promise(resolve => { finishAuth = resolve; });
+    };
+    select('anthropic', 'claude-a');
+    select('anthropic', 'claude-a', gateway);
+    finishAuth({ auth: { get apiKey() { assert.fail('do not use credentials after switching to a gateway'); } } });
+    await settled();
+    assert.equal(requests, 1);
+    assert.equal(usageData(state).error, 'anthropic: allowance not supported');
+
     // The session moves to another provider while Pi looks up the sign-in: what comes is dropped.
     let give;
     auth = () => new Promise((resolve) => { give = resolve; });
@@ -177,6 +214,48 @@ export default async function () {
     assert.equal(usageData(state).error, undefined, 'no reading for a provider left');
   } finally {
     handlers.get('session_shutdown')();
+  }
+  // Use Pi's actual provider and model URLs, but stop before any credential is read.
+  const cwd = mkdtempSync(join(process.env.PI_SCRATCHPAD, 'usage-models-'));
+  try {
+    start();
+    const { ModelRegistry } = await loadPi('pi-coding-agent/dist/core/model-registry.js');
+    const registry = async modelsPath => new ModelRegistry(await api.ModelRuntime.create({
+      modelsPath, authPath: join(cwd, 'auth.json'), modelsStorePath: join(cwd, 'catalog'),
+      allowModelNetwork: false,
+    }));
+    const builtins = await registry(null);
+    const lookups = [];
+    ctx.modelRegistry = builtins;
+    builtins.getProviderAuth = async id => { lookups.push(id); };
+    const selectModel = async model => {
+      ctx.model = model;
+      handlers.get('model_select')({}, ctx);
+      await settled();
+    };
+    for (const id of ['openai-codex', 'kimi-coding', 'zai', 'opencode-go', 'xai', 'minimax', 'deepseek', 'openrouter', 'anthropic']) {
+      const model = builtins.getAll().find(item => item.provider === id);
+      assert.ok(model, id);
+      await selectModel(model);
+      assert.equal(lookups.at(-1), id, 'official endpoint: ' + id);
+    }
+    const modelsPath = join(cwd, 'models.json');
+    writeFileSync(modelsPath, JSON.stringify({ providers: { anthropic: { baseUrl: 'https://gateway.invalid' } } }));
+    const gateway = await registry(modelsPath);
+    ctx.modelRegistry = gateway;
+    gateway.getProviderAuth = async id => { lookups.push(id); };
+    const overridden = gateway.find('anthropic', ctx.model.id);
+    assert.equal(overridden.baseUrl, 'https://gateway.invalid');
+    const before = lookups.length;
+    await selectModel(overridden);
+    assert.equal(lookups.length, before, 'a provider override must not trigger a credential lookup');
+    ctx.modelRegistry = builtins;
+    await selectModel({ ...overridden, baseUrl: undefined });
+    assert.equal(lookups.length, before, 'a missing endpoint is not proof of an official destination');
+    assert.equal(usageData(state).error, 'anthropic: allowance not supported');
+  } finally {
+    handlers.get('session_shutdown')();
+    rmSync(cwd, { recursive: true, force: true });
   }
   console.log('usage assertions passed');
 }

@@ -7,6 +7,7 @@
  * has no sign-in for is not asked about. Asking Pi for the sign-in may renew an
  * expiring OAuth token, which Pi saves as it does for a request.
  */
+import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { type PieBoyState, sanitize, type Versioned } from "../state/core.ts";
 import { quotaProvider, type QuotaReading, readQuota } from "../state/usage.ts";
@@ -42,11 +43,36 @@ export function usageData(state: PieBoyState): Readonly<UsageData> {
 
 const modelName = (ctx: ExtensionContext) => (ctx.model ? sanitize(`${ctx.model.provider}/${ctx.model.id}`) : undefined);
 
+// quota-axi contacts the vendor, not a configured gateway. Never infer the
+// credential's destination from the provider ID alone (ADR 0012).
+const endpoints = new Map<string, Set<string | undefined>>();
+const normalized = (url: string | undefined) => url?.replace(/\/+$/, "");
+
+function supportedProvider(ctx: ExtensionContext): string | undefined {
+  const model = ctx.model;
+  if (!model?.baseUrl || !quotaProvider(model.provider)) return undefined;
+  const id = model.provider;
+  const configured = ctx.modelRegistry.getProvider(id);
+  if (!configured) return undefined;
+  let urls = endpoints.get(id);
+  if (!urls) {
+    const builtin = builtinProviders().find(provider => provider.id === id);
+    if (!builtin) return undefined;
+    urls = new Set(builtin.getModels().map(item => normalized(item.baseUrl)));
+    urls.add(normalized(builtin.baseUrl));
+    endpoints.set(id, urls);
+  }
+  // Some providers (OpenCode Go) specify a URL only on each model.
+  if (!urls.has(normalized(configured.baseUrl))) return undefined;
+  return urls.has(normalized(model.baseUrl)) ? id : undefined;
+}
+
 export function setupUsage(pi: ExtensionAPI, env: FeatureEnv): void {
   const data: UsageData = { version: 0 };
   collected.set(env.state, data);
   const abort = new AbortController();
   let timer: ReturnType<typeof setInterval> | undefined;
+  let activeProvider: string | undefined;
   let busy = false;
   let again = false;
   /** Whether STAT was on screen at the last change of what is shown. */
@@ -68,8 +94,7 @@ export function setupUsage(pi: ExtensionAPI, env: FeatureEnv): void {
 
   /** One reading for the current model's provider, while STAT is on screen; asks while one runs make one more after it. */
   const query = async () => {
-    const ctx = env.context();
-    if (!ctx || !shown()) return;
+    if (!shown()) return;
     if (busy) {
       again = true;
       return;
@@ -78,7 +103,8 @@ export function setupUsage(pi: ExtensionAPI, env: FeatureEnv): void {
     try {
       do {
         again = false;
-        await readOnce(ctx);
+        const ctx = env.context();
+        if (ctx) await readOnce(ctx);
       } while (again && shown() && !abort.signal.aborted);
     } finally {
       busy = false;
@@ -88,13 +114,17 @@ export function setupUsage(pi: ExtensionAPI, env: FeatureEnv): void {
   const readOnce = async (ctx: ExtensionContext) => {
     const piProvider = ctx.model?.provider;
     data.model = modelName(ctx);
-    const provider = piProvider ? quotaProvider(piProvider) : undefined;
+    activeProvider = supportedProvider(ctx);
+    const provider = activeProvider ? quotaProvider(activeProvider) : undefined;
     if (!piProvider || !provider) {
       settle({ error: piProvider ? `${sanitize(piProvider)}: allowance not supported` : "no model selected" });
       return;
     }
     // A reading for a provider the session has since left is dropped.
-    const left = () => abort.signal.aborted || env.context()?.model?.provider !== piProvider;
+    const left = () => {
+      const current = env.context();
+      return abort.signal.aborted || !current || supportedProvider(current) !== piProvider;
+    };
     let auth: { apiKey?: string; headers?: Record<string, string | null> } | undefined;
     try {
       auth = (await ctx.modelRegistry.getProviderAuth(piProvider))?.auth;
@@ -135,15 +165,17 @@ export function setupUsage(pi: ExtensionAPI, env: FeatureEnv): void {
 
   pi.on("model_select", (_event, ctx) => {
     const model = modelName(ctx);
-    if (model === data.model) return;
-    const sameProvider = data.model !== undefined && data.model.split("/", 1)[0] === ctx.model?.provider;
+    const provider = supportedProvider(ctx);
+    if (model === data.model && provider === activeProvider) return;
+    const sameProvider = provider !== undefined && provider === activeProvider;
+    activeProvider = provider;
     data.model = model;
     if (sameProvider) {
       // The reading is the provider's account, whichever of its models is used.
       env.changed(data);
       return;
     }
-    // Another provider: the last reading is not its own; read it now if STAT is shown.
+    // Changing to or from a gateway also invalidates the reading, even for the same model ID.
     data.reading = undefined;
     data.error = undefined;
     data.at = undefined;
