@@ -117,7 +117,7 @@ export default async function statusArt() {
     const assets = join(dir, 'pie-boy', 'assets');
     mkdirSync(assets, { recursive: true });
     const { Image } = await import('imagescript');
-    writeFileSync(join(assets, 'logo.png'), await new Image(2, 2).fill(0xff0000ff).encode());
+    writeFileSync(join(assets, 'logo.png'), await new Image(2, 2).fill(0xff0000ff).encodePNG());
     process.env.PI_CODING_AGENT_DIR = dir;
     logo.setupLogo({ on: (name, fn) => handlers.set(name, fn) }, {
       state: h.state, changed: data => data.version++, requestRender() {}, shows: () => false, onShownChange() {},

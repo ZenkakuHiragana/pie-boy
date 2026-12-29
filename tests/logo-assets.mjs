@@ -54,7 +54,7 @@ async function until(ready, what) {
 export default async function logoAssets() {
   const { assetsFolder, setupLogo, logoData } = await load('features/logo.ts');
   const { Image } = await import('imagescript');
-  const png = (color) => new Image(2, 2).fill(color).encode();
+  const png = (color) => new Image(2, 2).fill(color).encodePNG();
   await mkdir(join(tmpdir(), 'pi'), { recursive: true });
   const dir = await mkdtemp(join(tmpdir(), 'pi', 'pie-boy-logo-'));
   try {
@@ -204,12 +204,13 @@ export default async function logoAssets() {
     // An animation is read (in a worker), its same frames as one picture; with Kitty
     // images, the scene's pictures are made, and then shown.
     const { Animation, Frame } = await import('imagescript');
-    const frame = (color) => Frame.from(new Image(2, 2).fill(color), 100);
+    const frame = (color) => new Frame(new Image(2, 2).fill(color), { duration: 100 });
     writeFileSync(join(assets, 'logo-tool.gif'), await new Animation([frame(0xff0000ff), frame(0x0000ffff), frame(0xff0000ff)]).encodeGIF());
     await read(() => logo.tick(), 'logo-tool.gif is read');
     const tool = logo.data().scenes.get('tool');
     assert.deepEqual(tool?.map((each) => each.key), [tool?.[0]?.key, tool?.[1]?.key, tool?.[0]?.key]);
     assert.notEqual(tool[0].key, tool[1].key);
+    assert.deepEqual(tool.map(frame => frame.duration), [100, 100, 100], 'GIF frame durations in milliseconds');
     // A file that cannot be read is that scene's error only.
     writeFileSync(join(assets, 'logo-standby.png'), 'not an image');
     await read(() => logo.tick(), 'the broken file is read');

@@ -19,7 +19,7 @@ for (const file of workerData.files) {
     results.push({
       frames: animation.frames.map((frame) => {
         // Pixels that look the same are the same picture: a transparent pixel's colour does not count.
-        const pixels = Uint8Array.from(frame.bitmap);
+        const pixels = Uint8Array.from(frame.image.bitmap);
         for (let i = 0; i < pixels.length; i += 4) if (!pixels[i + 3]) pixels.fill(0, i, i + 3);
         // Hashes narrow the candidates; a byte comparison makes equality exact.
         const hash = `${frame.width}x${frame.height}:${createHash("sha256").update(pixels).digest("hex")}`;
@@ -29,7 +29,7 @@ for (const file of workerData.files) {
           match = { index: images.length, pixels };
           candidates.push(match);
           unique.set(hash, candidates);
-          images.push({ width: frame.width, height: frame.height, bitmap: frame.bitmap.slice() });
+          images.push({ width: frame.width, height: frame.height, bitmap: frame.image.bitmap.slice() });
         }
         return { image: match.index, duration: frame.duration };
       }),

@@ -66,8 +66,8 @@ async function shrinking() {
   const capabilities = tui.getCapabilities();
   const cell = tui.getCellDimensions();
   try {
-    const big = await new Image(2000, 1000).fill(0x336699ff).encode();
-    const small = await new Image(40, 20).fill(0x996633ff).encode();
+    const big = await new Image(2000, 1000).fill(0x336699ff).encodePNG();
+    const small = await new Image(40, 20).fill(0x996633ff).encodePNG();
     await writeFile(join(dir, 'big.png'), big);
     await writeFile(join(dir, 'small.png'), small);
     await writeFile(join(dir, 'big.jpg'), await new Image(2000, 1000).fill(0x336699ff).encodeJPEG());
@@ -146,18 +146,22 @@ async function shrinking() {
     // Many replies with an image each, every reply drawn again when one is done: each is
     // shrunk once, one at a time, and in the end all are shown.
     const many = 20;
-    for (let i = 0; i < many; i++) await writeFile(join(dir, 'm' + i + '.png'), await new Image(400, 200).fill(0x10203000 + i).encode());
+    for (let i = 0; i < many; i++) await writeFile(join(dir, 'm' + i + '.png'), await new Image(400, 200).fill(0x10203000 + i).encodePNG());
     const before = invalidations;
     const all = () => Array.from({ length: many }, (_, i) => draw('m' + i + '.png', 20));
     all();
-    for (let i = 0; i < 300 && invalidations < before + many; i++) {
-      await wait(20);
+    // Wait for each worker, not a machine-dependent deadline for the whole queue.
+    for (let completed = 1; completed <= many; completed++) {
+      await until(before + completed);
       all();
     }
     await wait(200);
-    all();
+    for (const [i, lines] of all().entries()) {
+      const data = sent(lines);
+      assert.ok(data, `m${i}.png is shown`);
+      assert.deepEqual(await size(data), [180, 90], `m${i}.png is shrunk to 18 cells, not sent unchanged`);
+    }
     assert.equal(invalidations, before + many, 'each image shrunk once');
-    assert.ok(all().every((lines) => sent(lines) !== undefined), 'all of them shown');
 
     // A new session: what was kept goes, and an image is shrunk again for it.
     events.get('session_start')();
@@ -186,6 +190,7 @@ async function shrinking() {
     await until(counted + 1);
     const jpeg = sent(draw('big.jpg', 40));
     assert.deepEqual([...jpeg.subarray(0, 2)], [0xff, 0xd8], 'a JPEG');
+    assert.deepEqual(await size(jpeg), [380, 190], 'the worker shrinks the JPEG too');
     tui.setCapabilities({ ...capabilities, images: 'kitty' });
 
     // Without images there is nothing to shrink: pi-tui's text, at once.

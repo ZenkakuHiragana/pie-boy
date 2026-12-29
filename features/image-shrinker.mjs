@@ -12,8 +12,8 @@ try {
   // Turned upright as its orientation tag says, as Pi's PNG transcoder does.
   const image = await Image.decode(readFileSync(file));
   const fit = Math.min(1, widthPx / image.width, heightPx / image.height);
-  if (fit < 1) image.resize(Math.max(1, Math.round(image.width * fit)), Math.max(1, Math.round(image.height * fit)), Image.RESIZE_AREA);
-  const data = type === "image/jpeg" ? await image.encodeJPEG(90) : await image.encode();
+  if (fit < 1) image.resize(Math.max(1, Math.round(image.width * fit)), Math.max(1, Math.round(image.height * fit)), { mode: "area" });
+  const data = type === "image/jpeg" ? await image.encodeJPEG({ quality: 90 }) : await image.encodePNG();
   parentPort.postMessage({ data, widthPx: image.width, heightPx: image.height }, [data.buffer]);
 } catch (error) {
   parentPort.postMessage({ error: error instanceof Error ? error.message : String(error) });

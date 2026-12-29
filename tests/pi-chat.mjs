@@ -25,7 +25,7 @@ export default async function piChat() {
     globalThis.WebSocket = undefined;
     process.env.PI_CODING_AGENT_DIR = dir;
     themes.setThemeInstance(theme);
-    const png = Buffer.from(await new Image(8, 4).fill(0x336699ff).encode()).toString('base64');
+    const png = Buffer.from(await new Image(8, 4).fill(0x336699ff).encodePNG()).toString('base64');
     const sessionManager = api.SessionManager.inMemory(dir);
     sessionManager.appendMessage(user('Show the picture'));
     sessionManager.appendMessage(assistant('Reading it', {

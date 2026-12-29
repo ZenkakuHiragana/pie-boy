@@ -388,7 +388,7 @@ async function kittyPicture(image: Image, columns: number, accent: readonly [num
     const brightness = light / 255;
     for (let c = 0; c < 3; c++) pixels[i + c] = Math.round(accent[c]! * brightness);
   }
-  const png = await tinted.encode();
+  const png = await tinted.encodePNG();
   const result = renderImage(Buffer.from(png).toString("base64"), { widthPx: w, heightPx: h }, {
     maxWidthCells: columns,
     maxHeightCells: ROWS,
