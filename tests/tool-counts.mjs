@@ -32,6 +32,23 @@ export default async function () {
   assert.deepEqual([resumed.logOk, resumed.logFailed], [3000, 1000]);
   assert.deepEqual([resumed.ok, resumed.failed], [3000, 1000], 'a call without its result yet is not counted');
 
+  // An interrupted response does not invalidate a result Pi already recorded.
+  const interrupted = {
+    type: 'message', parentId: null,
+    message: { role: 'assistant', stopReason: 'aborted', content: [
+      { type: 'toolCall', id: 'done', name: 'read', arguments: { path: 'a' } },
+      { type: 'toolCall', id: 'pending', name: 'read', arguments: { path: 'b' } },
+    ] },
+  };
+  const recordedResult = {
+    type: 'message', parentId: 'response',
+    message: { role: 'toolResult', toolCallId: 'done', isError: false, content: [{ type: 'text', text: 'ok' }] },
+  };
+  const restored = createToolData();
+  rebuildFromBranch(restored, { getLeafEntry: () => recordedResult, getEntry: () => interrupted });
+  assert.deepEqual(restored.tools.map(tool => tool.status), ['ok', 'unfinished']);
+  assert.deepEqual([restored.ok, restored.failed, restored.logOk, restored.logFailed], [1, 0, 1, 0]);
+
   // In order, Pi's own objects, and the latest thinking.
   const small = [];
   const push = (message) => small.push({ type: 'message', id: `s${small.length}`, parentId: small.length ? `s${small.length - 1}` : null, message });

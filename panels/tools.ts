@@ -6,6 +6,10 @@ import { type LogItem, toggleLog } from "../state/tools.ts";
 import { Selection, selectionListPanel } from "./common.ts";
 import { type PanelEnv, registerPanel } from "./registry.ts";
 
+function isRunning(item: LogItem): boolean {
+  return !item.interruption && (!item.result || item.partial);
+}
+
 registerPanel("toollog", (env) => {
   const selection = new (class extends Selection {
     /** The default is the newest call, the last. */
@@ -77,8 +81,7 @@ class CallComponents {
     let inLog: Set<LogItem> | undefined;
     for (const [item, entry] of this.components) {
       if (entry.frame >= last) continue;
-      const finished = !!item.result && !item.partial;
-      if (!finished && (inLog ??= new Set(log)).has(item)) continue;
+      if (isRunning(item) && (inLog ??= new Set(log)).has(item)) continue;
       entry.stop();
       this.components.delete(item);
     }
@@ -89,7 +92,7 @@ class CallComponents {
     if (!entry) return [];
     entry.width = width;
     const lines = entry.component.render(width);
-    if (!item.result || item.partial) {
+    if (isRunning(item)) {
       entry.running = true;
       const clocks = toolData(this.env.state).clocks;
       let stops = clocks.get(item);
@@ -113,7 +116,7 @@ class CallComponents {
       // As Pi does: a running call is marked started with its arguments complete
       // (renderers may then preview, e.g. edit reads the file for its diff); a
       // finished call only gets its result, as when Pi rebuilds the transcript.
-      if (!item.result || item.partial) {
+      if (isRunning(item)) {
         // The component may be made long after the call started; Pi's renderers
         // start their clock (startToolTimer) at the first render unless the state
         // already holds a start time.
@@ -142,7 +145,8 @@ class CallComponents {
     }
     entry.frame = this.frame;
     if (entry.version !== item.version) {
-      if (item.result) entry.component.updateResult(item.result, item.partial);
+      const display = item.result ?? item.interruption;
+      if (display) entry.component.updateResult(display, item.partial);
       if (entry.expanded !== item.expanded) entry.component.setExpanded(item.expanded);
       entry.expanded = item.expanded;
       entry.version = item.version;

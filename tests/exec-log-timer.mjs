@@ -8,7 +8,7 @@ export default async function () {
   await load('panels/tools.ts');
   const { PANELS } = await load('panels/registry.ts');
   const { toolData, setupTools } = await load('features/tools.ts');
-  const { pushLog, updateLog, toolResult, toggleLog } = await load('state/tools.ts');
+  const { pushLog, updateLog, toolResult, toggleLog, rebuildFromBranch } = await load('state/tools.ts');
 
   // Pi's renderers draw with its global theme.
   api.initTheme('dark');
@@ -92,5 +92,24 @@ export default async function () {
   tall();
   for (let i = 0; i < 31; i++) panel.list.move(-1);
   assert.match(tall(), /output line 0\b/, 'still open after its component was made again');
+  // An interrupted assistant response can contain a call that never ran.
+  for (const [stopReason, errorMessage, expected] of [
+    ['aborted', undefined, 'Operation aborted'],
+    ['error', 'Provider disconnected', 'Provider disconnected'],
+    ['error', undefined, 'Error'],
+  ]) {
+    const call = { type: 'toolCall', id: 'pending', name: 'bash', arguments: { command: 'echo pending' } };
+    const message = { role: 'assistant', stopReason, errorMessage, content: [call] };
+    const scenario = errorMessage ?? stopReason;
+    rebuildFromBranch(data, { getLeafEntry: () => ({ type: 'message', parentId: null, message }) });
+    assert.deepEqual(data.tools.map(tool => tool.status), ['unfinished'], scenario);
+    assert.deepEqual([data.ok, data.failed, data.logOk, data.logFailed], [0, 0, 0, 0], scenario);
+    assert.equal(data.log[0].result, undefined, 'the assistant interruption is not a tool result');
+    const screen = text();
+    assert.ok(screen.includes(expected), `${scenario}: expected ${expected} in:
+${screen}`);
+    assert.doesNotMatch(screen, /Elapsed/, scenario);
+    assert.equal(data.clocks.size, 0, scenario);
+  }
   console.log('exec log timer assertions passed');
 }

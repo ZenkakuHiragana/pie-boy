@@ -34,6 +34,8 @@ export interface LogItem {
   name: string;
   args: unknown;
   result?: ToolResult;
+  /** The assistant stopped before a result arrived. For display only, never counted. */
+  interruption?: ToolResult;
   /** `result` is a streamed partial result. */
   partial: boolean;
   expanded: boolean;
@@ -203,6 +205,8 @@ interface BranchReader {
 
 type BranchMessage = {
   role?: string;
+  stopReason?: string;
+  errorMessage?: string;
   content?: unknown;
   details?: unknown;
   toolCallId?: string;
@@ -210,6 +214,13 @@ type BranchMessage = {
   isError?: boolean;
   durationMs?: number;
 };
+
+/** Match Pi's transcript without turning an interrupted response into a failed execution. */
+function interruptionOf(message: BranchMessage): ToolResult | undefined {
+  if (message.stopReason !== "aborted" && message.stopReason !== "error") return undefined;
+  const text = message.stopReason === "aborted" ? "Operation aborted" : message.errorMessage || "Error";
+  return { content: [{ type: "text", text }], isError: true };
+}
 
 /**
  * Rebuild the per-conversation parts of the tool data (thinking, tool lists,
@@ -240,6 +251,7 @@ export function rebuildFromBranch(data: ToolData, session: BranchReader): void {
           if (block?.type !== "toolCall" || typeof block.id !== "string") continue;
           const result = results.get(block.id);
           results.delete(block.id);
+          const interruption = result ? undefined : interruptionOf(msg);
           // Pi saves nested calls in start order on the parent's result. We
           // reverse the branch below, so append them backwards before the parent.
           // Even an incomplete record may have all the calls and only lack arguments.
@@ -266,7 +278,7 @@ export function rebuildFromBranch(data: ToolData, session: BranchReader): void {
             id: block.id,
             name,
             summary: summarizeArgs(block.arguments),
-            status: result === undefined ? "running" : result.isError ? "error" : "ok",
+            status: result ? (result.isError ? "error" : "ok") : (interruption ? "unfinished" : "running"),
             nested: false,
             durationMs: result?.durationMs,
           });
@@ -274,6 +286,7 @@ export function rebuildFromBranch(data: ToolData, session: BranchReader): void {
             id: block.id,
             name,
             args: block.arguments,
+            interruption,
             result: result && toolResult(result, Boolean(result.isError), result.durationMs),
             partial: false,
             expanded: false,
