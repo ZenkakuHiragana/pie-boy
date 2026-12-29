@@ -79,6 +79,7 @@ test('quest-ui: Align the quest list and detail with the inventory layout', suit
 test('quest-context: Include the quest provider instructions in context', suite('./quest-context.mjs'));
 test('quest-store: Preserve the original task file when a write fails', suite('./quest-store.mjs'));
 test('panel-keys: Show and accept the configured panel shortcuts', suite('./panel-keys.mjs'));
+test('tree-navigation: Jump to and label the chosen branch only when idle', suite('./tree-navigation.mjs'));
 test('detail: Keep LOADOUT, CONTEXT and LAST INPUT distinct', suite('./detail.mjs'));
 test('config-startup: Apply startup settings in a fresh Pi process', suite('./config-startup.mjs'));
 
