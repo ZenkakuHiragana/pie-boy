@@ -112,7 +112,7 @@ registerPanel("promptparts", (env) => {
       lines.push(alignedRow(`${picked(t, part === undefined)}${t.fg("text", t.bold("WHOLE PROMPT"))}`, tokens(t, p.tokens), width));
       p.parts.forEach((item, index) => {
         selection.place(index + 1, lines.length, 1);
-        lines.push(alignedRow(`${picked(t, part === item.key)}${t.fg("text", item.label)}`, tokens(t, item.tokens), width));
+        lines.push(alignedRow(`${picked(t, part === item.key)}${t.fg("text", sanitize(item.label))}`, tokens(t, item.tokens), width));
       });
       if (!p.parts.length) lines.push(t.fg("dim", " -- no part in this prompt --"));
       else lines.push(alignedRow(t.fg("dim", " rest: outside the parts"), tokens(t, p.rest, "dim"), width));
@@ -129,7 +129,7 @@ registerPanel("prompttext", (env) =>
     () => {
       const p = prompt(env.state);
       const key = picks(env.state).part;
-      return `TEXT  ${p?.parts.find((part) => part.key === key)?.label ?? "WHOLE PROMPT"}`;
+      return `TEXT  ${sanitize(p?.parts.find((part) => part.key === key)?.label ?? "WHOLE PROMPT")}`;
     },
     (width) => {
       const t = env.theme();
@@ -137,7 +137,8 @@ registerPanel("prompttext", (env) =>
       if (!p) return [t.fg("dim", " -- no prompt --")];
       const { part } = picks(env.state);
       const text = part === undefined ? p.text : (p.parts.find((item) => item.key === part)?.text ?? "");
-      return wrap(text.replace(/\t/g, "    "), width, (line) => t.fg("text", line));
+      // The prompt can carry controls from context files: drop them before they reach the terminal.
+      return wrap(sanitize(text).replace(/\t/g, "    "), width, (line) => t.fg("text", line));
     },
     () => [version(env.state)],
   ),

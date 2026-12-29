@@ -1,3 +1,4 @@
+// Panel contents fit the viewport and keep prompt text distinct from terminal controls.
 import assert from 'node:assert/strict';
 import { harness, load, tui, theme, renderLayoutFrame, plain, system, user, tool, api } from './support.mjs';
 
@@ -138,6 +139,37 @@ export default async function panels() {
   const twinText = frame(PANELS.get('prompttext')(twin.panelEnv), 60, false).join('\n');
   assert.match(twinText, /SECOND BODY/);
   assert.doesNotMatch(twinText, /FIRST BODY/);
+
+  // Prompt text is shown, not sent to the terminal: a title marker in a project context
+  // file must not reach the frame as a control sequence, while the prompt itself, its
+  // parts, its token counts and its line breaks stay as they are.
+  const marker = '\x1b]0;INERT TITLE\x07';
+  const hostileText = `<project>\nSAFE ${marker}AFTER\x9b2J\nNEXT LINE\n</project>`;
+  const hostile = await harness({messages: [system(hostileText), user('hi')]});
+  hostile.fallback = hostileText;
+  const hostilePrompt = hostile.inventory.prompt(hostile.state);
+  assert.equal(hostilePrompt.text, hostileText, 'the prompt itself keeps its controls');
+  const hostileList = PANELS.get('promptparts')(hostile.panelEnv);
+  const projectPart = hostilePrompt.parts.findIndex(part => part.text.includes(marker));
+  assert.ok(projectPart >= 0, 'the marker is in a part');
+  const projectTokens = hostilePrompt.parts[projectPart].tokens;
+  const controls = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/;
+  // Pi's own sequences are SGR styling and closing an empty link; anything else came from the prompt.
+  const raw = line => line.replace(/\x1b\[[0-9;]*m|\x1b\]8;;\x07/g, '');
+  const hostileFrame = id => {
+    const lines = renderLayoutFrame(PANELS.get(id)(hostile.panelEnv).component, 60, 12, () => {}).lines;
+    for (const line of lines) assert.doesNotMatch(raw(line), controls, `${id} passes a control: ${JSON.stringify(line)}`);
+    return lines.map(plain);
+  };
+  for (const pick of [0, projectPart + 1]) {
+    hostileList.list.pick(pick); hostileList.list.activate();
+    hostileFrame('promptparts');
+    const text = hostileFrame('prompttext');
+    const safe = text.findIndex(line => line.includes('SAFE ]0;INERT TITLEAFTER2J'));
+    assert.ok(safe >= 0, `pick ${pick} shows the marker as text: ${JSON.stringify(text)}`);
+    assert.match(text[safe + 1], /NEXT LINE/, `pick ${pick} keeps the line break`);
+  }
+  assert.equal(hostile.inventory.prompt(hostile.state).parts[projectPart].tokens, projectTokens, 'showing the part does not change its count');
 
   const shortTool = tool('short', 'short description');
   const control = await harness({messages: [system('BASE', [shortTool])], allTools: [shortTool]});
