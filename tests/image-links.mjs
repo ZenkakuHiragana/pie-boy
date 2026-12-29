@@ -232,6 +232,24 @@ async function shrinking() {
       }
     }
 
+    // POSIX names can contain a bell. Neither the waiting row nor Pi's
+    // fallback may emit it, and the worker must still open the original file.
+    if (process.platform !== 'win32') {
+      const name = 'beep\x07.png';
+      await writeFile(join(dir, name), big);
+      const before = invalidations;
+      const pending = draw('beep%07.png', 200);
+      assert.match(pending[0], /\[Image: /);
+      assert.doesNotMatch(pending[0], /beep\x07/);
+      await until(before + 1);
+      assert.deepEqual(await size(sent(draw('beep%07.png', 200))), [960, 480]);
+      tui.setCapabilities({ ...capabilities, images: null });
+      const fallback = draw('beep%07.png', 200)[0];
+      assert.match(fallback, /\[Image: /);
+      assert.doesNotMatch(fallback, /beep\x07/);
+      tui.setCapabilities({ ...capabilities, images: 'kitty' });
+    }
+
     // An image whose pixels would take too much memory to decode is sent as it is, at once,
     // for the terminal to scale: a PNG header of 10 000 x 10 000 pixels in a few bytes.
     const header = Buffer.alloc(33);

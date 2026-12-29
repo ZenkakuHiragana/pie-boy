@@ -33,6 +33,7 @@ import {
   truncateToWidth,
 } from "@earendil-works/pi-tui";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { sanitize } from "../state/core.ts";
 import { imageMargin } from "../pi-internals.ts";
 import type { FeatureEnv } from "./env.ts";
 import { imageType, replaceImageLinks } from "./image-links.ts";
@@ -67,6 +68,12 @@ interface Job {
   done: (shrunk: Shrunk | undefined) => void;
 }
 
+// Pi may turn a filename into both terminal text and a link. Do not link
+// to a different file by rewriting the path when it contains controls.
+function displayFilename(path: string): string | undefined {
+  return sanitize(path) === path && !/[\n\t]/.test(path) ? path : undefined;
+}
+
 export function setupImages(pi: ExtensionAPI, env: FeatureEnv): void {
   /**
    * The lines of each file, for the last revision, width, cell size and protocol it was
@@ -86,7 +93,7 @@ export function setupImages(pi: ExtensionAPI, env: FeatureEnv): void {
       data,
       mimeType,
       { fallbackColor: muted },
-      { maxWidthCells: width, maxHeightCells: MAX_HEIGHT_CELLS, filename: path },
+      { maxWidthCells: width, maxHeightCells: MAX_HEIGHT_CELLS, filename: displayFilename(path) },
       dimensions,
     );
     return image.render(width);
@@ -197,7 +204,7 @@ function placeholder(dimensions: ImageDimensions, box: ImageDimensions, mimeType
   // Without an image ID, renderImage only counts the cells: nothing is sent or kept
   // (checked as the session starts, pi-internals.ts).
   const rows = renderTerminalImage("", shrunk, { maxWidthCells: Math.max(1, width - imageMargin), maxHeightCells: MAX_HEIGHT_CELLS })?.rows ?? 1;
-  return [truncateToWidth(color(imageFallback(mimeType, dimensions, path)), width), ...Array.from({ length: rows - 1 }, () => "")];
+  return [truncateToWidth(color(imageFallback(mimeType, dimensions, displayFilename(path))), width), ...Array.from({ length: rows - 1 }, () => "")];
 }
 
 /**
