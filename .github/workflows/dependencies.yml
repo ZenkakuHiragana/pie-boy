@@ -1,0 +1,51 @@
+name: Dependency checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Install the PR lockfile
+        id: install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Run all tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          COLORTERM: truecolor
+        run: npm test
+      - name: Audit a clean install of the published files
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          consumer=$(mktemp -d)
+          checker="$PWD/.github/check-package-audit.mjs"
+          archive=$(npm pack --ignore-scripts --silent --pack-destination "$consumer")
+          cd "$consumer"
+          echo '{"private":true}' > package.json
+          # Pi supplies the peer dependencies. Do not inherit pie-boy's overrides.
+          npm install "./$archive" --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+          status=0
+          npm audit --legacy-peer-deps --json --audit-level=low > audit.json || status=$?
+          node "$checker" "$status" < audit.json
