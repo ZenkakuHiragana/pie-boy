@@ -4,15 +4,21 @@ on:
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
+    inputs:
+      probe_ip:
+        description: 'Test only: receiver tailnet IPv4. Leave empty for normal compatibility checks.'
+        type: string
+        required: false
 
 concurrency:
-  group: pi-compatibility
+  group: ${{ inputs.probe_ip && 'pi-compatibility-probe' || 'pi-compatibility' }}
   cancel-in-progress: false
 
 permissions: {}
 
 jobs:
   check:
+    if: ${{ !inputs.probe_ip }}
     runs-on: windows-latest
     timeout-minutes: 20
     permissions:
@@ -42,6 +48,8 @@ jobs:
           npm install --no-save --ignore-scripts --no-audit --no-fund "@earendil-works/pi-coding-agent@$pi" "@earendil-works/pi-ai@$ai" "@earendil-works/pi-tui@$tui"
           npm ls @earendil-works/pi-coding-agent @earendil-works/pi-ai @earendil-works/pi-tui --depth=0
           echo "pi=$pi" >> "$GITHUB_OUTPUT"
+      - name: Pi ${{ steps.install.outputs.pi }}
+        run: echo 'Dependency setup complete'
       - name: Typecheck
         id: types
         run: npm run typecheck
@@ -50,10 +58,56 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm test
 
-  report:
+  dispatch:
     needs: check
     if: >-
       ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (inputs.probe_ip || (vars.PIE_MAINTENANCE_IP != '' &&
+          (needs.check.outputs.types == 'failure' || needs.check.outputs.tests == 'failure'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      # No checkout, npm code, or write token on the tailnet runner.
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
+        with:
+          oauth-client-id: ${{ vars.PIE_TS_CLIENT_ID }}
+          audience: ${{ vars.PIE_TS_AUDIENCE }}
+          tags: tag:pie-compat
+          use-cache: 'false'
+      - name: Check the receiver without submitting a job
+        if: ${{ inputs.probe_ip }}
+        env:
+          ADDRESS: ${{ inputs.probe_ip }}
+        run: |
+          set -euo pipefail
+          python3 -c 'import ipaddress, sys; sys.exit(ipaddress.ip_address(sys.argv[1]) not in ipaddress.ip_network("100.64.0.0/10"))' "$ADDRESS"
+          # The receiver checks the tailnet tag (403) before validating the body.
+          # An empty object fails validation (400) and cannot enqueue a repair.
+          status=$(curl -sS --noproxy '*' --connect-timeout 10 --max-time 30 \
+            --json '{}' -o /dev/null -w '%{http_code}' "http://$ADDRESS:8788/repair")
+          echo "Receiver returned HTTP $status (expected 400)"
+          test "$status" = 400
+      - name: Hand off the failing check
+        if: ${{ !inputs.probe_ip }}
+        env:
+          ADDRESS: ${{ vars.PIE_MAINTENANCE_IP }}
+          PI_VERSION: ${{ needs.check.outputs.pi }}
+        run: |
+          set -euo pipefail
+          [[ $ADDRESS =~ ^100[.][0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}$ ]]
+          payload=$(jq -nc --arg sha "$GITHUB_SHA" --arg pi "$PI_VERSION" \
+            --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            '{sha:$sha,pi:$pi,run:$run,attempt:$attempt}')
+          status=$(curl -sS --noproxy '*' --connect-timeout 10 --max-time 90 \
+            --json "$payload" -o /dev/null -w '%{http_code}' "http://$ADDRESS:8788/repair")
+          test "$status" = 202
+
+  report:
+    needs: [check, dispatch]
+    if: >-
+      ${{ !cancelled() && !inputs.probe_ip && needs.dispatch.result != 'success' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
           (needs.check.outputs.types == 'failure' || needs.check.outputs.tests == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -64,6 +118,7 @@ jobs:
       - name: Open one issue while the compatibility check is failing
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_BOT: ${{ vars.PIE_APP_BOT }}
           REPO: ${{ github.repository }}
           PI_VERSION: ${{ needs.check.outputs.pi }}
           TYPES: ${{ needs.check.outputs.types }}
@@ -73,8 +128,8 @@ jobs:
           set -euo pipefail
           marker='<!-- pie-boy:pi-compatibility -->'
           open=$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" |
-            jq -r --arg marker "$marker" '
-              .[] | select(.pull_request == null and .user.login == "github-actions[bot]")
+            jq -r --arg bot "$APP_BOT" --arg marker "$marker" '
+              .[] | select(.pull_request == null and (.user.login == "github-actions[bot]" or .user.login == $bot))
               | select((.body // "") | contains($marker)) | .number')
           if [[ -n "$open" ]]; then
             echo "Already tracked in #$open"
