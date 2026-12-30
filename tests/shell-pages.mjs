@@ -96,6 +96,23 @@ export default async function () {
     assert.equal(shell.features.shows('pageslist'), true);
     assert.equal(shell.features.shows('pagesscroll'), false);
 
+    // On CHAT, only a playing radio marks the clock, without moving it.
+    const { radios } = await load('state/radio-lifetime.ts');
+    const clockRow = () => drawn().split('\n').find(line => line.includes('☢'));
+    const before = clockRow();
+    assert.doesNotMatch(before, /♪/);
+    const data = { status: 'tuning', version: 0 };
+    radios.set(shell.state, { data });
+    for (const status of ['tuning', 'playing', 'error', 'playing', 'idle']) {
+      data.status = status;
+      shell.features.changed(data);
+      const row = clockRow();
+      if (status === 'playing') assert.match(row, /♪ ☢ /);
+      else assert.doesNotMatch(row, /♪/, status);
+      assert.equal(row.indexOf('☢'), before.indexOf('☢'), status);
+    }
+    radios.delete(shell.state);
+
     // A click on a panel selects it and gives the panels the keys; choosing the tab
     // shown keeps that, another page drops it.
     env.focusPanel('pageslist');

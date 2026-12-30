@@ -32,7 +32,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { PieBoyState } from "../state/core.ts";
 import type { FeatureEnv } from "./env.ts";
-import { RADIO, stopRadio } from "../state/radio-lifetime.ts";
+import { RADIO, radios, stopRadio } from "../state/radio-lifetime.ts";
 import {
   heardFrames,
   idleData,
@@ -116,9 +116,6 @@ export interface RadioControl {
 const shared = globalThis as { [RADIO]?: RadioControl };
 
 /* ------------------------------------------------------------ for the panels */
-
-/** The radio by the PieBoyState of the pie-boy instance that shows it (see FeatureEnv). */
-const radios = new WeakMap<PieBoyState, RadioControl>();
 
 const NONE: RadioData = Object.freeze(idleData());
 

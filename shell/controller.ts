@@ -28,6 +28,7 @@ import {
   TuiAltScreen,
   TuiMainScreen,
   VStack,
+  visibleWidth,
 } from "@earendil-works/pi-tui";
 import {
   type CustomEditor,
@@ -47,6 +48,7 @@ import { buildArrangement, type BuiltArrangement, type PageDef, type Resized, ty
 import { noSignal } from "../screen/nosignal.ts";
 import { tabArea } from "../screen/tab-area.ts";
 import { TabBar } from "../screen/tabbar.ts";
+import { radios } from "../state/radio-lifetime.ts";
 import { type PieBoyState, createState, type Versioned } from "../state/core.ts";
 import { pieBoyEditor } from "./editor.ts";
 import { themeForeground } from "./foreground.ts";
@@ -256,13 +258,16 @@ export function createShell(pi: ExtensionAPI, tabs: readonly TabDef[] = defaultT
 
   const blinkOn = () => state.termAttention && every(480) % 2 === 0;
 
-  const clock = () => {
+  const clock = (available: number) => {
     const t = theme();
     const timeNow = now();
     redrawAt((Math.floor(timeNow / 60000) + 1) * 60000);
     const time = new Date(timeNow).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const rad = state.agentRunning ? t.fg(every(360) % 2 === 0 ? "warning" : "muted", "☢") : t.fg("dim", "☢");
-    return `${rad} ${t.fg("muted", time)}`;
+    const stamp = `${rad} ${t.fg("muted", time)}`;
+    if (radios.get(state)?.data.status !== "playing") return stamp;
+    const playing = `${t.fg("accent", "♪")} ${stamp}`;
+    return visibleWidth(playing) <= available ? playing : stamp;
   };
 
   // Every tab has the same two bars.

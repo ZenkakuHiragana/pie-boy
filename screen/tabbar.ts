@@ -18,7 +18,7 @@ export interface TabBarOptions {
   /** Whether tab `index` should blink to ask for attention right now. */
   blinking: (index: number) => boolean;
   /** Text at the right end of the row; it never moves the labels and is cut to fit. */
-  right?: () => string;
+  right?: (available: number) => string;
   /** A notice that takes precedence over labels and the usual right-hand text. */
   notice?: () => string | undefined;
   onSelect: (index: number) => void;
@@ -68,10 +68,11 @@ export class TabBar implements Component {
       return [left + (gap > 0 ? rule(gap - 1) + " " : "") + right];
     }
     const remaining = width - offset - x;
-    const right = this.options.right?.() ?? "";
+    const available = Math.max(0, remaining - 2);
+    const right = this.options.right?.(available) ?? "";
     let tail = rule(remaining);
     if (right && remaining >= 3) {
-      const fitted = truncateToWidth(right, remaining - 2);
+      const fitted = truncateToWidth(right, available);
       tail = rule(remaining - visibleWidth(fitted) - 1) + " " + fitted;
     }
     return [truncateToWidth(shown + tail, width)];
